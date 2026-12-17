@@ -150,7 +150,7 @@ export function quarryClient(options: QuarryClientOptions): QuarryClient {
             found: true,
             acl: d.acl as string[],
             ...(typeof d.version === "string" ? { version: d.version } : {}),
-            ...(typeof d.updated_at === "number" ? { updatedAt: unixToIso(d.updated_at) } : {}),
+            ...(isTime(d.updated_at) ? { updatedAt: unixToIso(d.updated_at) } : {}),
           });
         });
       }
@@ -161,15 +161,21 @@ export function quarryClient(options: QuarryClientOptions): QuarryClient {
       const q = new URLSearchParams({ limit: String(limit) });
       if (cursor !== undefined) q.set("cursor", cursor);
       const json = await call("GET", `/v1/changes?${q}`);
-      if (!Array.isArray(json.changes) || typeof json.cursor !== "string")
+      if (!Array.isArray(json.changes) || typeof json.cursor !== "string" || json.cursor.length === 0)
         throw new QuarryError("Quarry changes answered without changes and a cursor");
       const changes: QuarryChange[] = [];
       for (const c of json.changes) {
-        if (!isObj(c) || typeof c.uri !== "string" || c.uri.length === 0) continue;
+        // One bad entry fails the page: skipping it would move the cursor past a change for good.
+        if (!isObj(c) || typeof c.uri !== "string" || c.uri.length === 0)
+          throw new QuarryError("Quarry changes answered a change without a uri");
+        if (c.updated_at !== undefined && !isTime(c.updated_at))
+          throw new QuarryError(`Quarry changes answered a bad updated_at for ${c.uri}`);
+        if (c.version !== undefined && typeof c.version !== "string")
+          throw new QuarryError(`Quarry changes answered a version that isn't a string for ${c.uri}`);
         changes.push({
           uri: c.uri,
           ...(typeof c.version === "string" ? { version: c.version } : {}),
-          ...(typeof c.updated_at === "number" ? { at: unixToIso(c.updated_at) } : {}),
+          ...(isTime(c.updated_at) ? { at: unixToIso(c.updated_at) } : {}),
           ...(c.removed === true ? { removed: true } : {}),
         });
       }
@@ -233,6 +239,11 @@ export function quarryClient(options: QuarryClientOptions): QuarryClient {
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Unix seconds between 1970 and 9999. */
+function isTime(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 253402300800;
 }
 
 function unixToIso(seconds: number): string {

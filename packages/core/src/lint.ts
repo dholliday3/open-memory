@@ -51,7 +51,7 @@ export interface LintContext {
   live: (note: Note) => boolean;
   readLog: () => Promise<LogEntry[]>;
   /** Called after lint changes a note, for plug-ins that mirror notes elsewhere. */
-  changed?: (noteId: string) => void;
+  changed?: (noteId: string, action?: "stale" | "archive") => void;
 }
 
 /** How much of a note the contradiction checker sees, and how many notes it sees at once. */
@@ -347,10 +347,18 @@ async function feedCheck(ctx: LintContext, result: LintResult): Promise<void> {
       const got = await feed.changes(cursor);
       if (!got || !Array.isArray(got.changes) || typeof got.cursor !== "string")
         throw new Error("changes(cursor) must return { changes: [...], cursor: string }");
-      const changes = got.changes.filter(
-        (c): c is SourceChange =>
-          !!c && typeof c === "object" && typeof c.uri === "string" && c.uri.length > 0,
-      );
+      if (got.cursor.length === 0) throw new Error("changes(cursor) returned an empty cursor");
+      // A malformed change fails the page, so the cursor stays put rather than skipping it for good.
+      const changes = got.changes as SourceChange[];
+      for (const c of changes)
+        if (
+          !c ||
+          typeof c !== "object" ||
+          typeof c.uri !== "string" ||
+          c.uri.length === 0 ||
+          (c.at !== undefined && (typeof c.at !== "string" || Number.isNaN(Date.parse(c.at))))
+        )
+          throw new Error("changes(cursor) returned a change without a uri, or with a bad time");
       if (changes.length > 0) await applyChanges(ctx, changes, result);
       summary.changes += changes.length;
       // Saved only after the page is applied, so a crash replays it rather than skipping it.
@@ -379,19 +387,31 @@ async function applyChanges(ctx: LintContext, changes: SourceChange[], result: L
       const sources = note.sources.map((src) => {
         const c = latest.get(src.uri);
         if (!c || src.uri.startsWith("conversation:")) return src;
+        const version = typeof c.version === "string" ? c.version : undefined;
+        // A change from before the note cited the source never counts, whatever order the feed replays it in:
+        // at most it gives the version the note was based on, if none is recorded yet. A removal in the same
+        // instant as the citation still counts, since the note can't have been based on a document that is gone.
+        const at = typeof c.at === "string" ? Date.parse(c.at) : undefined;
+        const cited = Date.parse(src.citedAt);
+        if (at !== undefined && (c.removed === true ? at < cited : at <= cited)) {
+          if (c.removed !== true && src.seen === undefined && version !== undefined) {
+            baseline = true;
+            return { ...src, seen: version };
+          }
+          return src;
+        }
         if (c.removed === true) {
           changed.push({ uri: src.uri, gone: true });
           return src;
         }
-        const after = typeof c.at === "string" && Date.parse(c.at) > Date.parse(src.citedAt);
-        const version = typeof c.version === "string" ? c.version : undefined;
         if (src.seen !== undefined && version !== undefined) {
           if (src.seen !== version) changed.push({ uri: src.uri, gone: false });
           return src;
         }
-        // No version recorded yet: only a change made after the note cited the source counts.
-        if (after) changed.push({ uri: src.uri, gone: false });
-        else if (version !== undefined) {
+        // Dated after the citation, or undated with no version to compare: the source changed.
+        if (typeof c.at === "string" || version === undefined) changed.push({ uri: src.uri, gone: false });
+        else {
+          // Undated, with a version and none recorded yet: that version is the baseline.
           baseline = true;
           return { ...src, seen: version };
         }
@@ -470,7 +490,10 @@ async function duplicates(
         for (const copy of approved.slice(1)) {
           if (!sameNote(keep, copy)) continue;
           const next: Note = { ...copy, status: "archived", version: copy.version + 1 };
-          if (await ctx.config.storage.update(next, copy.version)) result.archived.push(copy.id);
+          if (await ctx.config.storage.update(next, copy.version)) {
+            result.archived.push(copy.id);
+            ctx.changed?.(copy.id, "archive");
+          }
         }
       if (sorted.filter((n) => !result.archived.includes(n.id)).length < 2) continue;
     }

@@ -74,7 +74,7 @@ function setup(extra: Partial<OpenMemoryOptions> = {}, companyDomains?: string[]
   const memory = openMemory({
     storage: memoryStorage(),
     people,
-    audience: quarryAudience(client, companyDomains ? { companyDomains } : {}),
+    audience: quarryAudience(client, companyDomains ? { companyDomains, people } : {}),
     tokens: quarryTokens(client),
     changes: quarryChanges(client),
     sources: quarrySources(client),

@@ -38,7 +38,7 @@ const memory = openMemory({
   storage,
   people: access.people,                // Dwight's access config
   departments: ["sales", "support"],
-  audience: quarryAudience(client, { companyDomains: ["servicepro.co"] }),
+  audience: quarryAudience(client, { companyDomains: ["servicepro.co"], people: access.people }),
   tokens: quarryTokens(client),
   search: quarrySearch(client, { fallback: storage }),
   changes: quarryChanges(client),
@@ -69,7 +69,7 @@ The push source must be named `memory`: a connector token may only report member
 | Option | Default | What it does |
 |---|---|---|
 | `quarryClient({ url, token, connectorToken?, timeoutMs?, fetch? })` | 5 s timeout | Every call has the timeout and throws `QuarryError` on anything but a well-formed answer |
-| `quarryAudience(client, { companyDomains })` | none | What was said in the current room gets the room's audience. Every other source is looked up in Quarry as the writer. `domain:<d>` for a listed domain means every company member (`public`); leave a domain out if guests or contractors get company emails. Quarry not answering, a document Quarry doesn't index, or one the writer can't read: unknown, so the note stays personal. It never guesses from the room |
+| `quarryAudience(client, { companyDomains, people })` | none | What was said in the current room gets the room's audience. Every other source is looked up in Quarry as the writer. `domain:<d>` for a listed domain means every company member (`public`), so `companyDomains` needs `people` too, and it throws on start if any person there has an email outside the listed domains (a member outside them couldn't read the document, but would read the note). Leave a domain out if guests or contractors get company emails. Quarry not answering, a document Quarry doesn't index, or one the writer can't read: unknown, so the note stays personal. It never guesses from the room |
 | `quarryTokens(client, { ttlMs })` | a minute | For the core `tokens` option: the ACL tokens each person holds in Quarry (`group:slack:C0123`, `domain:acme.com`), so a person can be counted as a reader of a group-shared document. `public` and `group:memory:` are never taken from Quarry |
 | `quarrySearch(client, { source, fallback })` | source `memory` | Searches as the person asking. With `fallback` (for example the Postgres storage), recall keeps working while Quarry is down; without it, a Quarry failure fails the search. Every hit is checked against the room again |
 | `quarryChanges(client, { pageSize })` | 500 | The change feed behind `memory.pollChanges()` and lint's stale check |
@@ -80,7 +80,9 @@ The push source must be named `memory`: a connector token may only report member
 
 - Each live approved, proposed or stale note is one document: `external_id` is the note id, `url` is `open-memory://notes/<id>`, `acl` is the note's audience.
 - A company note's `public` goes to Quarry as `group:memory:everyone`, whose members `sync()` pushes from `people`. So only people in the access config find company notes in Quarry; a service token with no person behind it never does.
-- A forgotten, archived or superseded note is deleted from Quarry. If a push fails, the next `sync()` catches up.
+- A forgotten, archived or superseded note is deleted from Quarry. A push that fails is tried again with the next change, and the next `sync()` catches up whatever is left.
+- `sync()` sends every group it has ever pushed, and every `group:memory:` group a note is shared with, so a group whose last member left is sent empty rather than keeping its old members in Quarry. It always ends with `retain`, even when a batch of notes failed (it then throws, naming how many).
+- A note that expires (`invalidAt`) sends no event, so it leaves Quarry at the next `sync()`.
 - Notes citing untrusted sources lose that label in Quarry's own search results. Through open-memory's recall the label stays.
 
 ## The Quarry routes open-memory needs (proposed)

@@ -2,22 +2,28 @@ import type {
   AudienceResolver,
   AudienceToken,
   ChangeFeed,
+  Person,
   Search,
   SourceReader,
   TokensResolver,
 } from "@open-memory/core";
 import { roomKey } from "@open-memory/core";
-import type { QuarryClient, QuarryLookup } from "./client.js";
+import { type QuarryClient, QuarryError, type QuarryLookup } from "./client.js";
 
 /** Where `pushNotes` points each note in Quarry, and how `quarrySearch` reads the note id back. */
 export const NOTE_URL_PREFIX = "open-memory://notes/";
 
 export interface QuarryAudienceOptions {
   /**
-   * Email domains whose `domain:<d>` token means "every company member" (Drive's "anyone at acme.com").
-   * Such a document can then back a company note. Leave it out if contractors or guests get company emails.
+   * Email domains whose `domain:<d>` token means "every company member" (Drive's "anyone at acme.com"), so
+   * such a document can back a company note. In open-memory a company note is read by everyone in `people`,
+   * so this needs `people` too, and every person in it must have an email at one of these domains: anyone
+   * else would read notes built from documents Quarry won't show them. Leave it out if guests or contractors
+   * get company emails; such documents then back notes read only by people Quarry says hold the token.
    */
   companyDomains?: string[];
+  /** The same `people` given to `openMemory()`. Needed with `companyDomains`. */
+  people?: Record<string, Person>;
 }
 
 /**
@@ -27,7 +33,20 @@ export interface QuarryAudienceOptions {
  * guessing from the room.
  */
 export function quarryAudience(client: QuarryClient, options: QuarryAudienceOptions = {}): AudienceResolver {
-  const domains = new Set((options.companyDomains ?? []).map((d) => d.toLowerCase()));
+  const domains = new Set((options.companyDomains ?? []).map((d) => d.trim().toLowerCase()));
+  if (domains.size > 0) {
+    if (!options.people)
+      throw new QuarryError(
+        "quarryAudience needs people with companyDomains, to check every member is at one",
+      );
+    const outside = Object.values(options.people)
+      .map((p) => p.email.toLowerCase())
+      .filter((e) => !domains.has(e.slice(e.lastIndexOf("@") + 1)));
+    if (outside.length > 0)
+      throw new QuarryError(
+        `companyDomains would let ${outside.length} people in \`people\` (such as ${outside[0]}) read notes built from documents shared only with ${[...domains].join(", ")}. Leave companyDomains out, or give those people emails at one of them.`,
+      );
+  }
   const toAudience = (l: QuarryLookup | undefined, writer: string): AudienceToken[] | "unknown" => {
     if (!l?.found || l.acl.length === 0) return "unknown";
     const tokens = l.acl.map((t) => {

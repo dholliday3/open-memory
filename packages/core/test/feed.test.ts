@@ -165,6 +165,54 @@ describe("pollChanges", () => {
   });
 });
 
+describe("pollChanges and the time a note cited its source", () => {
+  const cite = async (memory: ReturnType<typeof setup>["memory"], uri: string) =>
+    written(
+      await memory.write({ principal: ana, room: dm(ana), title: uri, body: "P.", sources: [{ uri }] }),
+    );
+
+  it("ignores every change from before the citation, even replayed one per page", async () => {
+    const { memory, log } = setup();
+    const note = await cite(memory, "doc:plan");
+    // Both changed before the note (cited at 08:00); the feed serves the backlog over several pages.
+    log.push(
+      { uri: "doc:plan", version: "v1", at: "2026-12-17T06:00:00.000Z" },
+      { uri: "doc:plan", version: "v2", at: "2026-12-17T07:00:00.000Z" },
+      { uri: "doc:plan", version: "v3", at: "2026-12-17T07:30:00.000Z" },
+    );
+    expect((await memory.pollChanges({ principal: app })).markedStale).toEqual([]);
+    expect((await memory.config.storage.get(note.id))?.status).toBe("approved");
+  });
+
+  it("counts a removal in the same instant as the citation", async () => {
+    const { memory, log } = setup();
+    const note = await cite(memory, "doc:plan");
+    log.push({ uri: "doc:plan", removed: true, at: "2026-12-17T08:00:00.000Z" });
+    expect((await memory.pollChanges({ principal: app })).markedStale).toEqual([note.id]);
+  });
+
+  it("keeps its place when a page holds a change it can't read", async () => {
+    const asked: Array<string | undefined> = [];
+    const memory = openMemory({
+      storage: memoryStorage(),
+      people,
+      audience: fromRoom({ known: () => ["public"] }),
+      changes: {
+        async changes(cursor) {
+          asked.push(cursor);
+          return { changes: [{ uri: "" } as SourceChange], cursor: "next" };
+        },
+      },
+      clock: fakeClock().clock,
+      ids,
+    });
+    const first = await memory.pollChanges({ principal: app });
+    expect(first.feed?.error).toBeDefined();
+    await memory.pollChanges({ principal: app });
+    expect(asked).toEqual([undefined, undefined]);
+  });
+});
+
 describe("change events", () => {
   it("fire on forget and archive", async () => {
     const { memory } = setup();
@@ -208,26 +256,57 @@ describe("the tokens option", () => {
     expect(note.audience.sort()).toEqual(["user:ana@acme.test", "user:bob@acme.test"]);
   });
 
-  it("never grants public, group:memory: or someone else's user token", async () => {
+  // Mallory isn't in people. Each case gives a source that only the token tokens() claims for her would cover.
+  const mallory: Principal = { id: "U-m", email: "mallory@acme.test", kind: "user" };
+  for (const [claimed, sourceAudience] of [
+    ["public", "public"],
+    ["group:memory:everyone", "group:memory:everyone"],
+    ["group:memory:dept-sales", "group:memory:dept-sales"],
+    ["Group:Memory:dept-sales", "group:memory:dept-sales"],
+    [" group:memory:dept-sales", "group:memory:dept-sales"],
+    ["user:ana@acme.test", "user:ana@acme.test"],
+    ["user:ANA@acme.test", "user:ana@acme.test"],
+  ] as const) {
+    it(`never grants ${JSON.stringify(claimed)} from a source system`, async () => {
+      const memory = openMemory({
+        storage: memoryStorage(),
+        people: {},
+        audience: fromRoom({ known: () => [sourceAudience] }),
+        tokens: () => [claimed],
+        clock: fakeClock().clock,
+        ids,
+      });
+      await expect(
+        memory.write({
+          principal: mallory,
+          room: dm(mallory),
+          title: "X",
+          body: "X.",
+          sources: [{ uri: "doc:x" }],
+        }),
+      ).rejects.toMatchObject({ code: "audience_too_wide" });
+    });
+  }
+
+  it("still grants a source system's own token next to ones it drops", async () => {
     const memory = openMemory({
       storage: memoryStorage(),
-      people: {},
-      audience: fromRoom({ known: () => ["public"] }),
-      tokens: () => ["public", "group:memory:everyone", "user:ana@acme.test", "group:slack:C0ENG"],
+      people: { "U-m": { email: "mallory@acme.test", groups: [] } },
+      audience: fromRoom({ known: () => ["group:slack:C0ENG"] }),
+      tokens: () => ["public", "group:memory:everyone", "group:slack:C0ENG"],
       clock: fakeClock().clock,
       ids,
     });
-    // Mallory isn't in people, so holds only her own token, whatever tokens() says.
-    const mallory: Principal = { id: "U-m", email: "mallory@acme.test", kind: "user" };
-    await expect(
-      memory.write({
+    const note = written(
+      await memory.write({
         principal: mallory,
         room: dm(mallory),
         title: "X",
         body: "X.",
         sources: [{ uri: "doc:x" }],
       }),
-    ).rejects.toMatchObject({ code: "audience_too_wide" });
+    );
+    expect(note.audience).toEqual(["user:mallory@acme.test"]);
   });
 
   it("gives no tokens when the lookup fails", async () => {
