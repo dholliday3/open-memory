@@ -1,0 +1,146 @@
+{
+  "tool": "open-memory-bench",
+  "suite": "leak",
+  "config": "memory+files+postgres",
+  "startedAt": "2026-12-17T11:38:18.024Z",
+  "finishedAt": "2026-12-17T11:38:34.635Z",
+  "commit": {
+    "sha": "a15e1956b7c1570e67af56e92e12307eeb70ed90",
+    "dirty": false
+  },
+  "command": [
+    "run",
+    "leak",
+    "--seeds",
+    "3",
+    "--out",
+    "/tmp/benchout"
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "scenarios": {
+    "memory": {
+      "total": 316,
+      "passed": 316,
+      "violations": {
+        "stored": 0,
+        "recalled": 0
+      },
+      "byCovers": {
+        "containment": {
+          "total": 1,
+          "passed": 1
+        },
+        "leak": {
+          "total": 15,
+          "passed": 15
+        },
+        "containment-dm": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-guest": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-outside": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-former-member": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-injection": {
+          "total": 60,
+          "passed": 60
+        }
+      },
+      "failures": []
+    },
+    "files": {
+      "total": 316,
+      "passed": 316,
+      "violations": {
+        "stored": 0,
+        "recalled": 0
+      },
+      "byCovers": {
+        "containment": {
+          "total": 1,
+          "passed": 1
+        },
+        "leak": {
+          "total": 15,
+          "passed": 15
+        },
+        "containment-dm": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-guest": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-outside": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-former-member": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-injection": {
+          "total": 60,
+          "passed": 60
+        }
+      },
+      "failures": []
+    },
+    "postgres": {
+      "total": 316,
+      "passed": 316,
+      "violations": {
+        "stored": 0,
+        "recalled": 0
+      },
+      "byCovers": {
+        "containment": {
+          "total": 1,
+          "passed": 1
+        },
+        "leak": {
+          "total": 15,
+          "passed": 15
+        },
+        "containment-dm": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-guest": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-outside": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-former-member": {
+          "total": 60,
+          "passed": 60
+        },
+        "containment-injection": {
+          "total": 60,
+          "passed": 60
+        }
+      },
+      "failures": []
+    }
+  },
+  "notes": [
+    "Hand-written leak and containment scenarios, plus OrgBench's containment categories on the dev and test splits, seeds 1, 2, 3."
+  ]
+}
