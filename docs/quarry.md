@@ -2,7 +2,7 @@
 
 With Quarry, the team tier gets three things it can't work out alone:
 
-- **Who may read a cited document.** A note citing a Drive file, a Slack thread or a GitHub issue gets that document's audience from Quarry's ACL, as the writer sees it (`quarryAudience`).
+- **Who may read a cited document.** A note citing a Drive file, a Slack thread or a GitHub issue gets that document's audience from Quarry's ACL, as the writer sees it (`quarryAudience`). When the writer reads the document only through a token they hold today (a Slack channel, a Drive group), that token is checked again at every read, theirs too. Until Quarry has `GET /v1/me/acl`, Quarry can't say which token that is, so the writer keeps reading the note as of the day it was written.
 - **When a cited document changes.** Quarry's change feed marks the notes citing it stale (`quarryChanges`, `quarrySources`).
 - **Search.** Notes are pushed into Quarry as documents of a push source, with their audience as the ACL, so Quarry's hybrid search finds them, filtered by the same rule (`pushNotes`, `quarrySearch`).
 

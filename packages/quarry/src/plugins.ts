@@ -47,15 +47,30 @@ export function quarryAudience(client: QuarryClient, options: QuarryAudienceOpti
         `companyDomains would let ${outside.length} people in \`people\` (such as ${outside[0]}) read notes built from documents shared only with ${[...domains].join(", ")}. Leave companyDomains out, or give those people emails at one of them.`,
       );
   }
-  const toAudience = (l: QuarryLookup | undefined, writer: string): AudienceToken[] | "unknown" => {
+  const toAudience = (
+    l: QuarryLookup | undefined,
+    writer: string,
+    held: Set<string> | undefined,
+  ): AudienceToken[] | "unknown" => {
     if (!l?.found || l.acl.length === 0) return "unknown";
-    const tokens = l.acl.map((t) => {
+    // Quarry ACLs are plain any-of tokens; anything shaped like open-memory's all-of tokens is no one's.
+    const acl = l.acl.filter((t) => !t.toLowerCase().startsWith("all:"));
+    if (acl.length === 0) return "unknown";
+    const tokens = acl.map((t) => {
       const lower = t.toLowerCase();
       if (lower.startsWith("domain:") && domains.has(lower.slice(7))) return "public";
       return lower.startsWith("user:") ? lower : t;
     });
-    // Quarry found it as the writer, so the writer reads it, even when `tokens` can't say how.
-    return [...new Set([...tokens, `user:${writer.toLowerCase()}`])];
+    const me = `user:${writer.toLowerCase()}`;
+    if (tokens.includes(me) || tokens.includes("public")) return [...new Set(tokens)];
+    // Quarry found it as the writer through a token they hold today (a group, a domain). Name that
+    // token with them, so open-memory checks it again at every read and leaving the group ends it.
+    if (held) {
+      const through = tokens.filter((t) => held.has(t));
+      return [...new Set([...tokens, ...through.map((t) => `all:${JSON.stringify([t, me].sort())}`)])];
+    }
+    // Quarry can't say which tokens the writer holds (no /v1/me/acl yet): the writer reads it, as of now.
+    return [...new Set([...tokens, me])];
   };
   return {
     async audienceOf(sources, context) {
@@ -65,14 +80,26 @@ export function quarryAudience(client: QuarryClient, options: QuarryAudienceOpti
         ...new Set(sources.map((s) => s.uri).filter((u) => !inRoom(u) && !u.startsWith("conversation:"))),
       ];
       const found = new Map<string, QuarryLookup>();
-      if (ask.length > 0)
+      let held: Set<string> | undefined;
+      if (ask.length > 0) {
         try {
           for (const l of await client.lookup(ask, context.principal.email)) found.set(l.uri, l);
         } catch {
           // Quarry is down or answered badly: every document is unknown, so the note stays personal.
         }
+        if (found.size > 0)
+          try {
+            held = new Set(
+              (await client.tokens(context.principal.email)).map((t) =>
+                t.toLowerCase().startsWith("user:") ? t.toLowerCase() : t,
+              ),
+            );
+          } catch {
+            held = undefined;
+          }
+      }
       return sources.map((s) =>
-        inRoom(s.uri) ? context.roomAudience : toAudience(found.get(s.uri), context.principal.email),
+        inRoom(s.uri) ? context.roomAudience : toAudience(found.get(s.uri), context.principal.email, held),
       );
     },
   };

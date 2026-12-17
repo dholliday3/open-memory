@@ -102,7 +102,7 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 ### Reading
 
 - You can read a note if you hold at least one of its audience tokens, and for an `all:` token every token it lists. Quarry's ACL rule works the same way for plain tokens; it has no `all:`, so those don't go to Quarry (see [quarry.md](quarry.md)).
-- Groups are resolved when the note is read, never copied onto it. Someone who leaves Sales loses access on their next request, and no note is rewritten. When a note is narrowed to the people of a room who can also read a group's document, each of them gets an `all:` token naming them and the group, not their user token alone, so the group is still checked at read time. The one group that is still copied is company membership (`public`): leaving the company ends access through offboarding.
+- Groups are resolved when the note is read, never copied onto it. Someone who leaves Sales loses access on their next request, and no note is rewritten. When a note is narrowed to the people of a room who can also read a group's document, each of them, the writer included, gets an `all:` token naming them and the group, not their user token alone, so the group is still checked at read time. A note written in your own DM from a Sales document is yours only while you're in Sales. For the same reason an edit can't bring a group's document into a note whose readers don't need the group. The one group that is still copied is company membership (`public`): leaving the company ends access through offboarding.
 - An `all:` token that doesn't parse is held by nobody.
 
 ### Writing: never widen an audience

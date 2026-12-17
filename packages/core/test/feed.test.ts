@@ -253,10 +253,10 @@ describe("the tokens option", () => {
         scope: "company",
       }),
     );
-    // Bob reads through the group token, checked again at every read; Ana wrote it.
+    // Bob and Ana (who wrote it) read through the group token, checked again at every read.
     expect(note.audience.sort()).toEqual([
+      'all:["group:slack:C0ENG","user:ana@acme.test"]',
       'all:["group:slack:C0ENG","user:bob@acme.test"]',
-      "user:ana@acme.test",
     ]);
   });
 
@@ -310,7 +310,8 @@ describe("the tokens option", () => {
         sources: [{ uri: "doc:x" }],
       }),
     );
-    expect(note.audience).toEqual(["user:mallory@acme.test"]);
+    // Mallory reads her note while she holds the source's token.
+    expect(note.audience).toEqual(['all:["group:slack:C0ENG","user:mallory@acme.test"]']);
   });
 
   it("gives no tokens when the lookup fails", async () => {

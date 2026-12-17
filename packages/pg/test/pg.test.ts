@@ -231,11 +231,13 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     for (const [id, audience] of [
       ["mixed", ['all:["user:Ben@Acme.test","group:memory:sales"]']],
       ["broken", ["all:nope", "all:[]", 'all:[1,"public"]']],
+      // Whitespace JSON allows reads the same as in core.
+      ["spaced", ['all: ["user:ben@acme.test", "group:memory:sales"]']],
     ] as const)
       await s.create({ ...base, id, audience: [...audience], title: `Floor ${id}`, body: "Floor." });
     const ids = async (readers: string[][]) =>
       (await s.search?.({ text: "floor", readers, limit: 10 }))?.map((h) => h.id).sort();
-    expect(await ids([["user:ben@acme.test", "public", "group:memory:sales"]])).toEqual(["mixed"]);
+    expect(await ids([["user:ben@acme.test", "public", "group:memory:sales"]])).toEqual(["mixed", "spaced"]);
     expect(await ids([["user:ben@acme.test", "public"]])).toEqual([]);
     expect(await ids([["public", "1"]])).toEqual([]);
   });

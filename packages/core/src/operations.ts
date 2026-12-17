@@ -356,7 +356,7 @@ export class Operations {
         ? { scope: "personal", audience: [writer] }
         : { scope: "personal", audience: [writer], narrowedFrom: requested };
     }
-    if (!(await access.covers(sourceAudience, writer)))
+    if (!(await access.readsNow(sourceAudience, writer)))
       throw new Refusal(
         "audience_too_wide",
         "You cited a source you can't read yourself, so the note can't be written for you. Cite sources you can open.",
@@ -365,8 +365,12 @@ export class Operations {
     let all = true;
     for (const t of wanted) if (!(await access.covers(sourceAudience, t))) all = false;
     if (all) return { scope: requested, audience: wanted };
-    const narrowed = await access.meet(sourceAudience, wanted);
-    return { scope: "personal", audience: simplify([...narrowed, writer]), narrowedFrom: requested };
+    // The writer reads it too, but through the same groups as everyone else: leaving one takes it away.
+    const narrowed = await access.meet(sourceAudience, [...wanted, writer]);
+    const audience = simplify(narrowed.length > 0 ? narrowed : [writer]);
+    return requested === "personal"
+      ? { scope: "personal", audience }
+      : { scope: "personal", audience, narrowedFrom: requested };
   }
 
   /**
@@ -872,14 +876,19 @@ export class Operations {
     return ceiling;
   }
 
-  /** Whether everyone in `audience` could read up to `ceiling`. */
+  /**
+   * Whether everyone in `audience` could read up to `ceiling`, whatever groups they leave later. With
+   * `now`, through the groups they're in today: for "can this person open the sources", not for sharing.
+   */
   private async within(
     access: Access,
     ceiling: AudienceToken[] | null,
     audience: readonly AudienceToken[],
+    now = false,
   ): Promise<boolean> {
     if (ceiling === null) return true;
-    for (const t of audience) if (!(await access.covers(ceiling, t))) return false;
+    for (const t of audience)
+      if (!(await (now ? access.readsNow(ceiling, t) : access.covers(ceiling, t)))) return false;
     return true;
   }
 
@@ -1063,7 +1072,10 @@ export class Operations {
       let next: Note;
       if (input.decision === "approve") {
         const ceiling = await this.ceiling(access, principal, room, note);
-        if (ceiling === "unknown" || !(await this.within(access, ceiling, [userToken(principal.email)])))
+        if (
+          ceiling === "unknown" ||
+          !(await this.within(access, ceiling, [userToken(principal.email)], true))
+        )
           throw new Refusal(
             "audience_too_wide",
             "You can't read everything this note is based on, so you can't approve sharing it. Ask someone who can.",
@@ -1144,7 +1156,10 @@ export class Operations {
           mine.push({ proposal, note });
         else if (await this.mayDecide(principal, access, proposal.targetScope)) {
           const ceiling = await this.ceiling(access, principal, room, note);
-          if (ceiling !== "unknown" && (await this.within(access, ceiling, [userToken(principal.email)])))
+          if (
+            ceiling !== "unknown" &&
+            (await this.within(access, ceiling, [userToken(principal.email)], true))
+          )
             toDecide.push({ proposal, note });
         }
       }
@@ -1217,7 +1232,7 @@ export class Operations {
         if (actorOf(who) === proposal.proposedBy) continue;
         if (!(await this.mayDecide(who, access, proposal.targetScope))) continue;
         const ceiling = await this.ceiling(access, who, { kind: "dm", principal: who }, note);
-        if (ceiling !== "unknown" && (await this.within(access, ceiling, [userToken(who.email)])))
+        if (ceiling !== "unknown" && (await this.within(access, ceiling, [userToken(who.email)], true)))
           deciders.push(who);
       }
       return { proposal, note, deciders };

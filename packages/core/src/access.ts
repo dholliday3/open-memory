@@ -95,31 +95,22 @@ export class Access {
     return this.tokensOf({ id: email.toLowerCase(), email, kind: "user" });
   }
 
-  /** Whether everyone holding `token` can read something whose audience is `audience`. */
+  /**
+   * Whether everyone holding `token` can read something whose audience is `audience`, whatever groups
+   * they join or leave later: a group they're in only today doesn't count (see `meet`).
+   */
   async covers(audience: readonly AudienceToken[], token: AudienceToken): Promise<boolean> {
     const t = normalize(token);
-    const set = new Set(audience.map(normalize));
-    if (set.has(t)) return true;
-    if (isAll(t)) {
-      // Whoever holds an all-of token holds each of its parts.
-      const parts = atomsOf(t);
-      for (const a of set) if (atomsOf(a).every((x) => impliedBy(parts, x))) return true;
-      for (const part of parts) if (await this.covers(audience, part)) return true;
-      return false;
-    }
-    if (set.has("public")) {
-      // Only company members hold group:memory: tokens, and every member holds public.
-      if (t.startsWith("group:memory:")) return true;
-      if (t.startsWith("user:")) return (await this.tokensOfEmail(t.slice(5))).has("public");
-      return false;
-    }
-    if (t.startsWith("user:")) {
-      // One person: covered when they hold any of the audience's tokens.
-      const held = await this.tokensOfEmail(t.slice(5));
-      for (const a of set) if (holds(held, a)) return true;
-    }
-    // Any other token is a group whose members open-memory can't list: covered only by itself (above).
-    return false;
+    const alternatives = await this.coverage(audience, t);
+    return !!alternatives?.some((extra) => extra.every((x) => impliedBy(atomsOf(t), x)));
+  }
+
+  /**
+   * Whether everyone holding `token` can read something whose audience is `audience` today, counting the
+   * groups they're in now. For "can you open what you cite", never for who a note is written for.
+   */
+  async readsNow(audience: readonly AudienceToken[], token: AudienceToken): Promise<boolean> {
+    return (await this.coverage(audience, normalize(token))) !== undefined;
   }
 
   /**
@@ -152,6 +143,8 @@ export class Access {
     if (set.has(t)) return [[]];
     if (isAll(t)) {
       const parts = atomsOf(t);
+      // A malformed all-of token is held by nobody, so it covers nothing and nothing covers it.
+      if (parts.length === 1 && parts[0] === t) return undefined;
       for (const a of set) if (atomsOf(a).every((x) => impliedBy(parts, x))) return [[]];
       const found: AudienceToken[][] = [];
       for (const part of parts)
@@ -269,7 +262,7 @@ export function atomsOf(t: AudienceToken): AudienceToken[] {
   return [t];
 }
 
-/** One token for "holds all of these": parts normalized, deduplicated and sorted; one part is itself. */
+/** One token for "holds all of these": parts normalized, deduplicated and sorted; one part is itself. `public` beside a `group:memory:` part is dropped. */
 export function allOf(parts: readonly AudienceToken[]): AudienceToken {
   const set = [...new Set(parts.flatMap(atomsOf).map(normalizeAtom))].sort();
   // public adds nothing beside a group:memory: or user token that already needed it.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Access, allOf, canRead, simplify } from "../src/access.js";
-import { memoryStorage } from "../src/index.js";
+import { fromRoom, memoryStorage, openMemory } from "../src/index.js";
 import { isAudienceToken } from "../src/note.js";
 import { resolveOptions } from "../src/options.js";
 
@@ -87,5 +87,84 @@ describe("Access.meet", () => {
       'all:["group:memory:sales","group:slack:C0ENG","user:ben@acme.test"]',
     ]);
     expect(await access().meet(once, once)).toEqual([BEN_SALES]);
+  });
+});
+
+describe("narrowed notes, end to end", () => {
+  const ana = { id: "U-ana", email: "ana@acme.test", kind: "user" as const };
+  const ben = { id: "U-ben", email: "ben@acme.test", kind: "user" as const };
+  const setup = (
+    known: (uri: string) => string[] | undefined = (u) =>
+      u === "doc:pricing" ? ["group:memory:sales"] : undefined,
+  ) => {
+    const groups: Record<string, string[]> = {
+      "ana@acme.test": ["everyone", "sales"],
+      "ben@acme.test": ["everyone", "sales"],
+    };
+    const memory = openMemory({
+      storage: memoryStorage(),
+      groups: (p) => groups[p.email.toLowerCase()] ?? [],
+      audience: fromRoom({ known }),
+    });
+    const titles = async (who: typeof ana) =>
+      (await memory.recall({ principal: who, room: { kind: "dm", principal: who } })).notes.map(
+        (r) => r.note.title,
+      );
+    return { memory, groups, titles };
+  };
+  const dm = (p: typeof ana) => ({ kind: "dm" as const, principal: p });
+
+  it("takes a note from its writer too when they leave the group it came from", async () => {
+    const { memory, groups, titles } = setup();
+    const r = await memory.write({
+      principal: ana,
+      room: dm(ana),
+      title: "Pro floor",
+      body: "The Pro floor is $40.",
+      sources: [{ uri: "doc:pricing" }],
+    });
+    expect(r.written && r.note.audience).toEqual(['all:["group:memory:sales","user:ana@acme.test"]']);
+    expect(r.written && r.narrowedFrom).toBeUndefined();
+    expect(await titles(ana)).toEqual(["Pro floor"]);
+    groups["ana@acme.test"] = ["everyone"];
+    expect(await titles(ana)).toEqual([]);
+  });
+
+  it("refuses an edit that would put a group's content into a note read without the group", async () => {
+    const { memory } = setup();
+    const r = await memory.write({ principal: ana, room: dm(ana), title: "Pro floor", body: "About $40." });
+    if (!r.written) throw new Error("expected a write");
+    expect(r.note.audience).toEqual(["user:ana@acme.test"]);
+    await expect(
+      memory.edit({
+        principal: ana,
+        room: dm(ana),
+        noteId: r.note.id,
+        change: "fix",
+        body: "The Pro floor is $40.",
+        sources: [{ uri: "doc:pricing" }],
+      }),
+    ).rejects.toMatchObject({ code: "audience_too_wide" });
+  });
+
+  it("treats a malformed all-of token from a source as nobody's, without crashing", async () => {
+    const { memory } = setup(() => ["all:nope", "public"]);
+    const r = await memory.write({
+      principal: ana,
+      room: {
+        kind: "channel",
+        id: "C-gen",
+        visibility: "public",
+        members: [ana, ben].map((p) => ({ principal: p, kind: "member" as const })),
+      },
+      title: "Holidays",
+      body: "Closed Dec 24.",
+      scope: "company",
+      sources: [{ uri: "doc:x" }],
+    });
+    expect(r.written && r.note.audience).toEqual(["public"]);
+    const access = new Access(resolveOptions({ storage: memoryStorage(), groups: () => ["everyone"] }));
+    expect(await access.covers(["public"], "all:nope")).toBe(false);
+    expect(await access.meet(["user:ana@acme.test"], ["all:nope"])).toEqual([]);
   });
 });

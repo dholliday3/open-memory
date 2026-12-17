@@ -129,10 +129,10 @@ describe("quarryAudience: a note inherits the audience of the Quarry documents i
         sources: [{ uri: "slack://C0ENG/p1" }],
       }),
     );
-    // Of the room's members, those who hold the group token when they read; Ana wrote it.
+    // Of the room's members, those who hold the group token when they read, Ana (who wrote it) included.
     expect(note.audience.sort()).toEqual([
+      'all:["group:slack:C0ENG","user:ana@acme.test"]',
       'all:["group:slack:C0ENG","user:bob@acme.test"]',
-      "user:ana@acme.test",
     ]);
     expect(await titles(memory, bob)).toContain("Deploy freeze");
     expect(await titles(memory, carol)).not.toContain("Deploy freeze");
@@ -141,38 +141,38 @@ describe("quarryAudience: a note inherits the audience of the Quarry documents i
     advance(61_000); // past the token cache
     expect(await titles(memory, bob)).not.toContain("Deploy freeze");
     expect(await titles(memory, ana)).toContain("Deploy freeze");
+    // The writer too.
+    q.groups.set("group:slack:C0ENG", new Set());
+    advance(61_000);
+    expect(await titles(memory, ana)).not.toContain("Deploy freeze");
   });
 
   it("pushes only the plain tokens of a note, and removes one nobody could find in Quarry", async () => {
     const { q, client, memory } = setup();
-    q.groups.set("group:slack:C0ENG", new Set(["ana@acme.test", "bob@acme.test"]));
-    q.put("slack://C0ENG/p1", ["group:slack:C0ENG"]);
     const pusher = pushNotes(memory, client, { sourceId: q.memorySourceId, people });
     await pusher.sync();
-    const note = written(
+    const base = written(
       await memory.write({
         principal: ana,
-        room: deals,
+        room: dm(ana),
         title: "Deploy freeze",
         body: "No deploys on Fridays.",
-        scope: "company",
-        sources: [{ uri: "slack://C0ENG/p1" }],
       }),
     );
-    await pusher.flush();
+    const bobWhileInEng = 'all:["group:slack:C0ENG","user:bob@acme.test"]';
     // Quarry's ACL is any-of, so Bob's all-of token can't go: Bob finds it through open-memory, not Quarry.
+    await memory.config.storage.create({
+      ...base,
+      id: "mixed",
+      audience: [bobWhileInEng, "user:ana@acme.test"],
+    });
+    await memory.config.storage.create({ ...base, id: "only-all-of", audience: [bobWhileInEng] });
+    await pusher.sync();
     const inQuarry = (id: string) =>
       [...q.docs.values()].find((d) => d.source === "memory" && d.externalId === id);
-    expect(inQuarry(note.id)?.acl).toEqual(["user:ana@acme.test"]);
-    const onlyAllOf = {
-      ...note,
-      id: "only-all-of",
-      audience: ['all:["group:slack:C0ENG","user:bob@acme.test"]'],
-    };
-    await memory.config.storage.create(onlyAllOf);
-    await pusher.sync();
+    expect(inQuarry("mixed")?.acl).toEqual(["user:ana@acme.test"]);
     expect(inQuarry("only-all-of")).toBeUndefined();
-    expect(inQuarry(note.id)).toBeDefined();
+    expect(inQuarry(base.id)).toBeDefined();
   });
 
   it("narrows to the writer when Quarry can't say who holds a group token", async () => {
@@ -206,7 +206,8 @@ describe("quarryAudience: a note inherits the audience of the Quarry documents i
         sources: [{ uri: PLAN }],
       }),
     );
-    expect(a.audience).toEqual(["user:ana@acme.test"]);
+    // Ana reads it through her own domain, as Quarry does; nobody else does.
+    expect(a.audience).toEqual(['all:["domain:acme.test","user:ana@acme.test"]']);
     expect(await titles(plain.memory, bob)).not.toContain("Holiday calendar");
 
     const withDomain = setup({}, ["acme.test"]);
