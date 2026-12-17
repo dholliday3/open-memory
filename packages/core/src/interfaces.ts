@@ -73,6 +73,8 @@ export interface Storage {
 export interface AudienceContext {
   principal: Principal;
   room: Room;
+  /** Who could read what was said in this room, as open-memory worked it out. */
+  roomAudience: AudienceToken[] | "unknown";
 }
 
 /** Who may read each source. `"unknown"` makes the note personal. */

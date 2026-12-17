@@ -109,6 +109,14 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 - If one source is narrower (a private channel, a DM), the note drops to the narrowest scope that fits, ending at personal. open-memory works this out itself through the audience resolver, never from what the model claims.
 - A source whose audience can't be determined counts as personal. This fails closed.
 - With no document behind it, a claim cites the conversation it came from ("said by Alice in #pricing on 2026-12-16"), and that conversation's audience applies.
+- **What was said in the room always counts as a source.** A note written in a DM is personal, even when it also cites a public document. A note can be a company note only when it's written where the whole company could read the conversation (a public channel) and every cited source is public.
+- **Narrowing keeps the readers who could read everything.** A note written in a private channel that cites a public document can be read by that channel's members who are company members, and nobody else. Its scope becomes personal (owned by the writer), and the result says `narrowedFrom`.
+- **The writer must be able to read what they cite.** Otherwise the write is refused (`audience_too_wide`).
+- **Edits never narrow a note silently.** A correction (`change: "fix"`) or a changed fact (`change: "fact"`) must come from somewhere every current reader could read, or it's refused with `audience_too_wide`. A changed fact is a new note with exactly the old note's audience, so the old fact never disappears for some readers while the new one stays hidden from them. Edits and archives are also refused (`not_found`) from a room that can't read the note, because the result goes back into that conversation.
+- **A room's guests stay guests.** When a room marks someone as a guest or outside member, they hold only their `user:` token for that request, even if the groups resolver would call them a company member.
+- **Repeated operations are scoped and re-checked.** An `operationId` is keyed by who acts, for whom and which operation. Reusing it for a different request is refused (`bad_request`). A replay returns the earlier note only if it still exists and the room may read it, otherwise `not_found`; a forgotten note never comes back.
+- **Forget takes older versions too.** Forgetting a note deletes the notes it replaced that the caller may also change.
+- **Only company members hold group tokens.** A principal who doesn't hold `everyone` holds only their own `user:` token, so every holder of a `group:memory:` token also holds `public`. An agent or app acting for someone carries that person's email and holds exactly what they hold. A `beforeWrite` hook can't move a note's scope or audience during an edit; the attempt is ignored and logged.
 
 ### Promoting
 
@@ -119,7 +127,8 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 ### Recall follows the room
 
 - **In a DM:** notes the person may read.
-- **In a shared channel:** only notes that every member of the channel may read. This is Connie's R4.4 rule.
+- **In a shared channel:** only notes that every member of the channel may read. This is Connie's R4.4 rule. A public channel also counts a company member with no groups as a reader, because anyone in the company can open its history, so personal and department notes are never recalled there. A channel whose members are unknown, or listed as none, recalls nothing.
+- `recall.filter` applies to everything a room is shown: recalled notes, the index and search.
 - **In a scheduled run:** notes the run's owner may read, limited to where its output goes.
 - The agent never recalls with a "sees everything" identity of its own.
 

@@ -167,12 +167,16 @@ describe("openMemory options", () => {
     ]);
   });
 
-  it("gives a groups function's principals the everyone group too", async () => {
-    const m = openMemory({ storage: stubStorage(), groups: () => ["sales"] });
+  it("lets a groups function decide who holds everyone", async () => {
+    const m = openMemory({
+      storage: stubStorage(),
+      groups: (p) => (p.email.endsWith("@acme.test") ? ["everyone", "sales", "sales"] : ["sales"]),
+    });
     expect(await m.config.groupsOf({ id: "U1", email: "a@acme.test", kind: "user" })).toEqual([
       "everyone",
       "sales",
     ]);
+    expect(await m.config.groupsOf({ id: "G1", email: "g@guest.test", kind: "user" })).toEqual(["sales"]);
   });
 
   it("leaves the objects you pass in alone and keeps defaults fixed", () => {

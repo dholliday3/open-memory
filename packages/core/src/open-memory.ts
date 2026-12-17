@@ -1,10 +1,39 @@
+import type { LogEntry } from "./interfaces.js";
+import {
+  type EditInput,
+  type EditResult,
+  type IndexResult,
+  Operations,
+  type RecallInput,
+  type RecallResult,
+  type SearchInput,
+  type WriteInput,
+  type WriteResult,
+} from "./operations.js";
 import { type OpenMemoryOptions, type ResolvedOptions, resolveOptions } from "./options.js";
+import type { Note, Principal, Room } from "./types.js";
 
 export type MemoryEvent = "write" | "recall" | "refusal" | "lint";
 
 export interface OpenMemory {
   /** The options after validation and the tier preset. Frozen; the objects you passed in are not. */
   readonly config: Readonly<ResolvedOptions>;
+  /** Writes a note. The audience is worked out from the sources and the room, never taken as input. */
+  write(input: WriteInput): Promise<WriteResult>;
+  /** Corrects a note (`change: "fix"`) or records that its fact changed (`change: "fact"`). */
+  edit(input: EditInput): Promise<EditResult>;
+  /** Stops recalling a note; it stays in history. */
+  archive(input: { principal: Principal; room: Room; noteId: string }): Promise<Note>;
+  /** Deletes a note and its history. */
+  forget(input: { principal: Principal; noteId: string }): Promise<void>;
+  /** The notes this room may read, ranked and within the budget, plus the always-loaded index. */
+  recall(input: RecallInput): Promise<RecallResult>;
+  /** Notes this room may read that match a query, most relevant first. */
+  search(input: SearchInput): Promise<Array<{ note: Note; score: number }>>;
+  /** Titles of the notes this room may read, by scope. */
+  index(input: { principal: Principal; room: Room }): Promise<IndexResult>;
+  /** The append-only log, oldest first. */
+  log(): Promise<LogEntry[]>;
   /** Subscribes to telemetry events. Returns a function that unsubscribes. */
   on(event: MemoryEvent, handler: (payload: Record<string, unknown>) => void): () => void;
 }
@@ -13,8 +42,26 @@ export interface OpenMemory {
 export function openMemory(options: OpenMemoryOptions): OpenMemory {
   const config = resolveOptions(options);
   const handlers = new Map<MemoryEvent, Set<(payload: Record<string, unknown>) => void>>();
+  const emit = (event: MemoryEvent, payload: Record<string, unknown>) => {
+    for (const h of handlers.get(event) ?? []) {
+      try {
+        h(payload);
+      } catch (error) {
+        config.logger.warn?.("event handler threw", { event, error: String(error) });
+      }
+    }
+  };
+  const ops = new Operations(config, emit);
   return {
     config,
+    write: (input) => ops.write(input),
+    edit: (input) => ops.edit(input),
+    archive: (input) => ops.archive(input),
+    forget: (input) => ops.forget(input),
+    recall: (input) => ops.recall(input),
+    search: (input) => ops.search(input),
+    index: (input) => ops.index(input),
+    log: () => ops.readLog(),
     on(event, handler) {
       const set = handlers.get(event) ?? new Set();
       handlers.set(event, set);

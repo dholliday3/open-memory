@@ -14,7 +14,7 @@ open-memory owns only the rules that keep memory safe.
   - Two `openMemory()` instances in one process never share anything.
   - Storage, search, the clock, ids, the logger and every model come in as options.
 - **No network in `core`.** Only a plug-in the app passes in talks to the outside world.
-- **Works with no model at all.** Storage, permissions, recall, search and the log are deterministic. Models are optional and only for model-assisted steps: contradiction checks, merge proposals, contextual index keys, time-range parsing and embeddings. They're passed in as AI SDK `LanguageModel` and `EmbeddingModel` values, so any provider works.
+- **Works with no model at all.** Storage, permissions, recall, search and the log are deterministic. Models are optional and only for model-assisted steps: contradiction checks, merge proposals, contextual index keys, time-range parsing and embeddings. Core takes a model as an `Assistant` (`complete({ system, prompt })`), so it has no AI SDK dependency; `@open-memory/ai`'s `aiSdkAssistant(model)` wraps any AI SDK `LanguageModel`, so any provider works.
 - **Options are checked at construction.** `openMemory()` validates its options and throws one clear error naming every bad field, instead of failing on the first request.
 - **Presets are bundles of defaults.** `tier: "small" | "team"` fills in defaults, and any option set explicitly wins.
 - **Every option is documented** in this file, with its default and where the default came from (`docs/defaults.md` for measured ones).
@@ -40,26 +40,26 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 | Option | Default | What it does |
 |---|---|---|
 | `storage` | **required** | `files(...)`, `postgres(...)`, `memoryStorage()` or your own `Storage` |
-| `people` or `groups` | **required** | Dwight's `access.people` shape, or a function `principal → group names` |
-| `grants` | preset | Capability → group names (design section 4) |
+| `people` or `groups` | **required** | Dwight's `access.people` shape (people are matched by email), or a function `principal → group names`. Every person in `people` holds `everyone`; a function must return `everyone` for company members and leave it out for guests. A principal without `everyone` holds only their own `user:` token |
+| `grants` | preset | Capability → bare group names (design section 4). Merged over the preset key by key; set a key to `[]` to take a preset grant away. Non-`notes.` keys (Dwight's own grants) are kept and ignored |
 | `tier` | `"small"` | Preset for scopes, write rules and lint |
 | `departments` | `[]` | Department names in the team tier (groups `dept-<name>`) |
-| `members` | none | `room → members`, each marked `member`, `guest` or `outside`. Without it, a channel recall returns only the caller's personal notes |
-| `audience` | `fromRoom()` | `AudienceResolver`; `quarryAudience(client)` in the team tier |
+| `members` | none | `room → members`, each marked `member`, `guest` or `outside`. Without it (and without `members` on the room), a channel recall returns nothing, because the room's readers are unknown |
+| `audience` | `fromRoom()` | `AudienceResolver`; `quarryAudience(client)` in the team tier. `fromRoom({ known })` gives the current room's audience to `conversation:<room>/…` sources, and asks `known(uri)` about others (for example a public handbook → `["public"]`); anything else is unknown |
 | `search` | the storage's own | `Search`; `quarrySearch(client)`, or hybrid (section 5) |
 | `changes` | none | `ChangeFeed`; `quarryChanges(client)` |
 | `sources` | none | `SourceReader` that lint uses to re-read a cited source |
-| `models` | none | `{ assist?: LanguageModel, embed?: EmbeddingModel }` for the model-assisted steps |
-| `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and for your own logging |
+| `models` | none | `{ assist?: Assistant }` for the model-assisted steps |
+| `clock`, `ids`, `logger`, `tracer` | system clock, slug plus 6 random hex characters, silent, none | For tests and for your own logging and tracing |
 
 ### Writing
 
 | Option | Default | What it does |
 |---|---|---|
-| `write.requireSources` | preset: `true` in team, `true` for company scope in small | Refuse a write with no source (`source_unknown`) |
+| `write.requireSources` | preset: `true` in team, `"shared"` (company and department notes) in small | Refuse a write with no source (`source_unknown`) |
 | `write.dedupe` | `"update-on-write"` | Before adding a note, look for similar notes the writer can see and return them, so the agent updates one instead of adding a duplicate. Mem0's update step, and the best performer in MERIT. `"off"` to disable |
-| `write.dedupeThreshold` | measured | How similar counts as "similar" |
-| `write.maxNoteChars` | measured | Long notes are refused with a hint to split them by topic |
+| `write.dedupeThreshold` | unset until measured: only the same `entity` or the same title counts | Title-word overlap (0–1) that also counts as similar. A write that finds similar notes returns them instead of writing (`{ written: false, duplicates }`); write again with `duplicateOk: true` to add it anyway |
+| `write.maxNoteChars` | 25,000 until measured | Long notes are refused with a hint to split them by topic |
 | `write.directScopes` | preset | Scopes written without a proposal: personal and company in small, personal only in team |
 | `write.beforeWrite` | none | `(note, ctx) → note or Refusal`. Redact, classify, or refuse. It may narrow scope and may not widen it |
 
@@ -67,14 +67,14 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 
 | Option | Default | What it does |
 |---|---|---|
-| `recall.budget` | measured, as a share of the model's context window | How much room notes may take per turn |
+| `recall.budget` | 25,000 characters until measured | How many characters of searched notes recall returns per turn, after the always-loaded index |
 | `recall.alwaysLoaded` | the index, within 200 lines or 25 KB until measured (the limits Claude Code uses for `MEMORY.md`) | The small layer loaded every turn: the index of note titles the room may read, plus pinned notes |
-| `recall.k` | measured | How many notes search returns before the budget cut |
+| `recall.k` | 20 until measured | How many notes search returns before the budget cut |
 | `recall.rank` | built-in: relevance, then recency, pinned first, nearer scope first | A function, or `{ weights }` for the built-in ranker |
 | `recall.includeStale` | measured; until then `"flagged"` | `"exclude"`, `"flagged"` (shown with a stale marker), or `"include"` |
 | `recall.timeAware` | `true` when `models.assist` is set | Parse a time range from the query and filter by it. LongMemEval measured +11.3% recall from this |
 | `recall.format` | built-in | `(note) → string` for how a note reads to the model. The default shows title, body, sources, `checked_at` and status |
-| `recall.filter` | none | `(note, room) → boolean`. May only drop notes |
+| `recall.filter` | none | `(note, room) → boolean`. May only drop notes. Applies to recall, the index and search |
 
 ### Lint and consolidation ("dreaming")
 

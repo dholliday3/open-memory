@@ -359,12 +359,8 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
         if (o.logger[level] !== undefined && !isFn(o.logger[level]))
           fail(`logger.${level}`, "must be a function");
   }
-  if (
-    isObj(o.storage) &&
-    o.storage.search !== undefined &&
-    !(isObj(o.storage.search) && isFn(o.storage.search.search))
-  )
-    fail("storage.search", "must have a search(query) method");
+  if (isObj(o.storage) && o.storage.search !== undefined && !isFn(o.storage.search))
+    fail("storage.search", "must be a function: (query) → hits");
   if (o.tracer !== undefined && !(isObj(o.tracer) && isFn(o.tracer.startSpan)))
     fail("tracer", "must be an OpenTelemetry tracer");
 
@@ -475,13 +471,14 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
         return p ? ["everyone", ...p.groups.filter((g) => g !== "everyone")] : [];
       }
     : async (principal) => {
-        // Everyone who has groups holds the reserved group "everyone", whichever way groups are given.
+        // The function decides who is a company member: return "everyone" for them, and leave it out
+        // for guests and outside users, who then hold only their own user token.
         const groups = await (groupsFn as GroupsResolver)(principal);
         if (!Array.isArray(groups) || groups.some((g) => typeof g !== "string"))
           throw new OpenMemoryError("config_error", "groups(principal) must return a list of group names", [
             "groups",
           ]);
-        return ["everyone", ...groups.filter((g) => g !== "everyone")];
+        return [...new Set(groups)];
       };
 
   const t = tier as Tier;
