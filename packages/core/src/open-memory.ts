@@ -23,7 +23,7 @@ export interface OpenMemory {
   /** Corrects a note (`change: "fix"`) or records that its fact changed (`change: "fact"`). */
   edit(input: EditInput): Promise<EditResult>;
   /** Stops recalling a note; it stays in history. */
-  archive(input: { principal: Principal; noteId: string }): Promise<Note>;
+  archive(input: { principal: Principal; room: Room; noteId: string }): Promise<Note>;
   /** Deletes a note and its history. */
   forget(input: { principal: Principal; noteId: string }): Promise<void>;
   /** The notes this room may read, ranked and within the budget, plus the always-loaded index. */

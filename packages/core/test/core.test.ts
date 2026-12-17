@@ -420,7 +420,7 @@ describe("edit, archive and forget", () => {
     const note = written(
       await memory.write({ principal: ana, room: dm(ana), title: "Old process", body: "Fax it." }),
     );
-    await memory.archive({ principal: ana, noteId: note.id });
+    await memory.archive({ principal: ana, room: dm(ana), noteId: note.id });
     expect((await memory.recall({ principal: ana, room: dm(ana), query: "process" })).notes).toEqual([]);
   });
 

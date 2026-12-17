@@ -18,20 +18,35 @@ export const actorOf = (p: Principal): string =>
 export class Access {
   private readonly cache = new Map<string, Promise<Set<AudienceToken>>>();
   private readonly groupCache = new Map<string, Promise<string[]>>();
+  /** Emails a room marked as guests or outside members: they hold their user token only, whatever groups say. */
+  private readonly guests = new Set<string>();
 
   constructor(private readonly config: ResolvedOptions) {}
 
+  /** The principal's groups. A resolver that fails or answers nonsense gives no groups: narrower, never wider. */
   groupsOf(p: Principal): Promise<string[]> {
     const key = `${p.kind}:${p.id}:${p.email.toLowerCase()}`;
     let found = this.groupCache.get(key);
     if (!found) {
-      found = Promise.resolve(this.config.groupsOf(p));
+      found = (async () => {
+        try {
+          const groups = await this.config.groupsOf(p);
+          if (Array.isArray(groups) && groups.every((g) => typeof g === "string")) return groups;
+          this.config.logger.warn?.("groups lookup returned something other than a list of names", {
+            principal: actorOf(p),
+          });
+        } catch (error) {
+          this.config.logger.warn?.("groups lookup failed", { principal: actorOf(p), error: String(error) });
+        }
+        return [];
+      })();
       this.groupCache.set(key, found);
     }
     return found;
   }
 
   tokensOf(p: Principal): Promise<Set<AudienceToken>> {
+    if (this.guests.has(p.email.toLowerCase())) return Promise.resolve(new Set([userToken(p.email)]));
     const key = `${p.kind}:${p.id}:${p.email.toLowerCase()}`;
     let found = this.cache.get(key);
     if (!found) {
@@ -99,8 +114,12 @@ export class Access {
         return readers;
       case "channel": {
         const members = await this.membersOf(room);
-        if (!members) return undefined;
+        // No members listed means unknown members, not "only the caller".
+        if (!members || members.length === 0) return undefined;
+        this.noteGuests(members);
         for (const m of members) readers.push(await this.memberTokens(m));
+        // Any company member can open a public channel's history, so one with no groups counts as a reader.
+        if (room.visibility === "public") readers.push(new Set<AudienceToken>(["public"]));
         return readers;
       }
       case "scheduled": {
@@ -122,6 +141,7 @@ export class Access {
         return [userToken(room.owner.email)];
       case "channel": {
         const members = await this.membersOf(room);
+        if (members) this.noteGuests(members);
         if (room.visibility === "public") {
           // Company members can read a public channel; its guests and outside members can too.
           const extra = (members ?? [])
@@ -146,6 +166,10 @@ export class Access {
       this.config.logger.warn?.("members lookup failed", { room: room.id, error: String(error) });
       return undefined;
     }
+  }
+
+  private noteGuests(members: RoomMember[]): void {
+    for (const m of members) if (m.kind !== "member") this.guests.add(m.principal.email.toLowerCase());
   }
 
   private async memberTokens(m: RoomMember): Promise<Set<AudienceToken>> {

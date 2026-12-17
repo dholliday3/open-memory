@@ -74,7 +74,7 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 | `recall.includeStale` | measured; until then `"flagged"` | `"exclude"`, `"flagged"` (shown with a stale marker), or `"include"` |
 | `recall.timeAware` | `true` when `models.assist` is set | Parse a time range from the query and filter by it. LongMemEval measured +11.3% recall from this |
 | `recall.format` | built-in | `(note) → string` for how a note reads to the model. The default shows title, body, sources, `checked_at` and status |
-| `recall.filter` | none | `(note, room) → boolean`. May only drop notes |
+| `recall.filter` | none | `(note, room) → boolean`. May only drop notes. Applies to recall, the index and search |
 
 ### Lint and consolidation ("dreaming")
 
