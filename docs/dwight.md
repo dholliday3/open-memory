@@ -37,8 +37,8 @@ import {
 import { slackFindings, slackMembers, slackProposals } from "@open-memory/eve";
 
 export const people = {
-  U0DANIEL: { name: "Daniel", email: "daniel@servicepro.co", groups: ["admins", "dept-sales"] },
-  U0TIM: { name: "Tim", email: "tim@servicepro.co", groups: ["admins", "dept-sales", "sales-leads"] },
+  U0DANIEL: { name: "Daniel", email: "daniel@example.com", groups: ["admins", "dept-sales"] },
+  U0TIM: { name: "Tim", email: "tim@example.com", groups: ["admins", "dept-sales", "sales-leads"] },
 };
 const token = process.env.SLACK_BOT_TOKEN!;
 
@@ -60,7 +60,7 @@ export const memory = openMemory({
     "notes.edit:company": ["admins"],
   },
   members: slackMembers({ token, people }),
-  audience: quarryAudience(client, { companyDomains: ["servicepro.co"], people }),
+  audience: quarryAudience(client, { companyDomains: ["example.com"], people }),
   tokens: quarryTokens(client),
   search: quarrySearch(client, { fallback: storage }),
   changes: quarryChanges(client),
@@ -83,7 +83,7 @@ import { openMemoryProvider, slackCallerKind } from "@open-memory/eve";
 import { memory, people } from "../lib/memory";
 export default defineMemory({
   description: "Notes the team wrote on purpose, with sources.",
-  scope: "servicepro",
+  scope: "my-company",
   provider: openMemoryProvider({
     memory,
     people,
@@ -112,7 +112,7 @@ export default lintSchedule({ memory, timezone: "America/Los_Angeles" });
 Two more jobs, on whatever runs Dwight's schedules, both as an app principal:
 
 ```ts
-const app = { id: "schedule", email: "dwight@servicepro.co", kind: "app" } as const;
+const app = { id: "schedule", email: "dwight@example.com", kind: "app" } as const;
 await memory.pollChanges({ principal: app });   // every few minutes: marks notes stale when a source changes
 await cards.sync();                             // every few minutes: cards for proposals made or decided elsewhere
 await pusher.sync();                            // on start, then hourly: catches Quarry up

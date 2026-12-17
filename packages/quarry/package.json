@@ -2,7 +2,7 @@
   "name": "@open-memory/quarry",
   "version": "0.1.0",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "description": "Quarry plug-ins for open-memory: audiences from document ACLs, search, a change feed and notes pushed into Quarry.",
   "exports": {
     ".": {

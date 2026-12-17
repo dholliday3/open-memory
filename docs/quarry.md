@@ -38,7 +38,7 @@ const memory = openMemory({
   storage,
   people: access.people,                // Dwight's access config
   departments: ["sales", "support"],
-  audience: quarryAudience(client, { companyDomains: ["servicepro.co"], people: access.people }),
+  audience: quarryAudience(client, { companyDomains: ["example.com"], people: access.people }),
   tokens: quarryTokens(client),
   search: quarrySearch(client, { fallback: storage }),
   changes: quarryChanges(client),
@@ -48,7 +48,7 @@ const memory = openMemory({
 const pusher = pushNotes(memory, client, { sourceId: process.env.QUARRY_MEMORY_SOURCE_ID!, people: access.people });
 await pusher.sync();                    // on start, then on a schedule (hourly is plenty)
 // and on a schedule, as an app principal:
-await memory.pollChanges({ principal: { id: "schedule", email: "dwight@servicepro.co", kind: "app" } });
+await memory.pollChanges({ principal: { id: "schedule", email: "dwight@example.com", kind: "app" } });
 ```
 
 In Quarry, once:

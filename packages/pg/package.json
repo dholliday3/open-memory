@@ -2,7 +2,7 @@
   "name": "@open-memory/pg",
   "version": "0.1.0",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "exports": {
     ".": {
       "@open-memory/source": "./src/index.ts",
