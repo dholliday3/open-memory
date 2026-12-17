@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { anthropicModel } from "./anthropic.js";
@@ -60,7 +60,7 @@ suites with a model (paid): locomo, longmemeval-s
   --allow-unpinned          accept a dataset with no pinned checksum (LongMemEval for now)
   --cache-dir <dir>         downloads and the reply cache (default ~/.cache/open-memory-bench)
   --no-reply-cache          don't reuse earlier replies
-  --price-in <n> --price-out <n>   dollars per million tokens, overriding the built-in prices
+  --price-in <n> --price-out <n>   dollars per million tokens for --model, overriding its built-in prices
   --predictions <file>      also write every prediction (holds dataset text; don't commit it)
 
 either:
@@ -188,8 +188,7 @@ async function runCommand(argv: string[], world: RunEnvironment): Promise<number
   const seeds = Array.from({ length: seedCount }, (_, i) => i + 1);
   const out = resolve(world.cwd, values.out ?? "bench/results");
   const databaseUrl = values["database-url"] ?? world.env.DATABASE_URL;
-  // The database URL can hold a password: keep it out of the report.
-  const command = ["run", ...argv.map((a) => (/^postgres(ql)?:\/\//.test(a) ? "<database-url>" : a))];
+  const command = ["run", ...redactArgs(argv)];
   const commit = gitCommit(world.cwd);
 
   if ((DETERMINISTIC as readonly string[]).includes(suite)) {
@@ -286,8 +285,14 @@ async function runCommand(argv: string[], world: RunEnvironment): Promise<number
   const make = async (id: string): Promise<Model> => {
     const existing = made.get(id);
     if (existing) return existing;
-    const prices = priceOverride ?? pricesFor(id);
-    if (!prices) throw new UsageError(`No built-in prices for ${id}; give --price-in and --price-out.`);
+    // The override prices the answering model only; a judge or writer on another model keeps list prices.
+    const prices = (id === modelId ? priceOverride : undefined) ?? pricesFor(id);
+    if (!prices)
+      throw new UsageError(
+        id === modelId
+          ? `No built-in prices for ${id}; give --price-in and --price-out.`
+          : `No built-in prices for ${id}; --price-in and --price-out price --model only, so use a judge or writer with list prices.`,
+      );
     let real: Model;
     if (dryRun) {
       const shaped = provider === "anthropic" ? anthropicModel({ id, prices, client: NO_CLIENT }) : undefined;
@@ -442,7 +447,30 @@ async function runCommand(argv: string[], world: RunEnvironment): Promise<number
     );
   world.log(markdown(report));
   world.progress(`wrote ${paths.json} and ${paths.md}`);
+  if (result.overall.n === 0) {
+    world.log(
+      budget.stopped
+        ? "No pass finished under the cap, so there's no score. Raise --budget-usd or narrow the run."
+        : "No pass finished without errors, so there's no score.",
+    );
+    return 1;
+  }
   return result.errors.count > 0 ? 1 : 0;
+}
+
+/**
+ * The command line as the report keeps it: no password in a database URL (`--database-url` in either form,
+ * or any URL with `user:pass@`), and only the file name of a `--data` path.
+ */
+export function redactArgs(argv: string[]): string[] {
+  return argv.map((a, i) => {
+    const prev = argv[i - 1];
+    if (prev === "--database-url") return "<database-url>";
+    if (a.startsWith("--database-url=")) return "--database-url=<database-url>";
+    if (prev === "--data") return basename(a);
+    if (a.startsWith("--data=")) return `--data=${basename(a.slice("--data=".length))}`;
+    return a.replace(/:\/\/[^/@\s]*@/g, "://");
+  });
 }
 
 /** The command line. Returns the exit code: 0 ok, 1 a failure or violation, 2 a usage error. */

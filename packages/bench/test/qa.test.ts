@@ -106,7 +106,8 @@ describe("LoCoMo adapter", () => {
   it("reads sessions, captions and categories", () => {
     expect(bench.conversations).toHaveLength(2);
     expect(a?.sessions.map((s) => s.id)).toEqual(["session_1", "session_2"]);
-    expect(a?.sessions[0]?.turns[1]?.text).toContain("[shared a painting of a sunrise]");
+    expect(a?.sessions[0]?.turns[1]?.caption).toBe("a painting of a sunrise");
+    expect(a?.sessions[0]?.turns[1]?.text).not.toContain("[shared");
     expect(a?.questions.map((q) => q.category)).toEqual([
       "temporal",
       "multi-hop",
@@ -120,6 +121,15 @@ describe("LoCoMo adapter", () => {
       abstain: true,
       distractor: "a sunrise",
     });
+  });
+
+  it("lays out the history like the official script: newest session first, captions after the turn", () => {
+    const text = bench.formatHistory(a?.sessions ?? []);
+    const [s1, s2] = a?.sessions ?? [];
+    expect(text.startsWith(`DATE: ${s2?.date}\nCONVERSATION:\n`)).toBe(true);
+    expect(text.indexOf(`DATE: ${s2?.date}`)).toBeLessThan(text.indexOf(`DATE: ${s1?.date}`));
+    expect(text).toContain('"\n and shared a painting of a sunrise.\n');
+    expect(text.endsWith("\n\n\n\n")).toBe(true);
   });
 
   it("asks with the official prompts and maps option letters back", async () => {
@@ -161,6 +171,24 @@ describe("LongMemEval adapter", () => {
     expect(bench.formatHistory(bench.conversations[0]!.sessions)).toContain(
       "### Session 1:\nSession Date: 2023/05/20",
     );
+  });
+
+  it("sorts each haystack by session date, as run_generation.py does", () => {
+    const [c] = longMemEval(
+      JSON.stringify([
+        {
+          question_id: "q",
+          question_type: "multi-session",
+          question: "?",
+          answer: "x",
+          question_date: "2023/06/01 (Thu) 10:00",
+          haystack_session_ids: ["late", "early"],
+          haystack_dates: ["2023/05/21 (Sun) 09:00", "2023/05/20 (Sat) 02:21"],
+          haystack_sessions: [[{ role: "user", content: "b" }], [{ role: "user", content: "a" }]],
+        },
+      ]),
+    ).conversations;
+    expect(c?.sessions.map((s) => s.id)).toEqual(["early", "late"]);
   });
 
   it("picks the official judge prompt for each question type", () => {
@@ -210,7 +238,8 @@ describe("cost control", () => {
       },
     };
     const m = budget.wrap(slow);
-    // Each call's worst case is about 600 tokens = $0.0006, so the second can't fit beside the first.
+    // Each call's worst case is 200 input tokens (2 characters a token) + 500 output = $0.0007, so the
+    // second can't fit beside the first.
     const first = m.complete({ prompt: "x".repeat(400), maxTokens: 500 });
     await expect(m.complete({ prompt: "x".repeat(400), maxTokens: 500 })).rejects.toBeInstanceOf(
       BudgetExceeded,
@@ -220,6 +249,23 @@ describe("cost control", () => {
     await first;
     expect(budget.calls).toBe(1);
     expect(budget.spentUsd).toBeCloseTo(501 / 1e6);
+  });
+
+  it("prices the worst case at the dearer tier when a dense prompt could pass its threshold", async () => {
+    const tiered = {
+      inputPerMTok: 1,
+      outputPerMTok: 1,
+      above: { inputTokens: 100, inputPerMTok: 100, outputPerMTok: 100 },
+    };
+    // 300 characters: 75 tokens at 4 a token, but up to 150 at 2, which is over the threshold.
+    const model = dryRunModel("m", tiered);
+    await expect(
+      new Budget(0.0005).wrap(model).complete({ prompt: "x".repeat(300), maxTokens: 1 }),
+    ).rejects.toBeInstanceOf(BudgetExceeded);
+    // The call itself is charged for what it used: 75 tokens at the lower rate.
+    const budget = new Budget(1);
+    await budget.wrap(model).complete({ prompt: "x".repeat(300), maxTokens: 1 });
+    expect(budget.spentUsd).toBeCloseTo(76 / 1e6);
   });
 
   it("counts thinking allowance in the worst case", async () => {
@@ -260,6 +306,9 @@ describe("cost control", () => {
       expect(calls).toBe(1);
       await b.complete({ prompt: "hi", maxTokens: 6 });
       expect(calls).toBe(2);
+      // A different cache tag (one per seed in a run) is a different call.
+      await b.complete({ prompt: "hi", maxTokens: 6, cacheTag: "seed:2" });
+      expect(calls).toBe(3);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -294,7 +343,7 @@ describe("Anthropic models", () => {
   it("turns thinking off on Haiku 5.5 and sends no sampling parameters", async () => {
     const sent: Array<Record<string, unknown>> = [];
     const m = anthropicModel({ id: "claude-haiku-5-5", client: fakeClient(sent) });
-    const out = await m.complete({ system: "s", prompt: "p", maxTokens: 32 });
+    const out = await m.complete({ system: "s", prompt: "p", maxTokens: 32, cacheTag: "seed:1" });
     expect(out).toEqual({ text: "Biscuit!", inputTokens: 13, outputTokens: 3, stopReason: "end_turn" });
     expect(sent[0]).toEqual({
       model: "claude-haiku-5-5",
@@ -435,6 +484,18 @@ describe("systems", () => {
     expect(closed).toBe(1);
   });
 
+  it("open-memory closes its storage when the writer fails", async () => {
+    let closed = 0;
+    const system = openMemorySystem(bench, {
+      storage: async () => ({ storage: memoryStorage(), close: async () => void closed++ }),
+      writer: scriptedModel("w", () => {
+        throw new Error("overloaded");
+      }),
+    });
+    await expect(system.prepare(conv)).rejects.toThrow(/overloaded/);
+    expect(closed).toBe(1);
+  });
+
   it("open-memory reports a setup where every write is refused", async () => {
     const writer = scriptedModel("w", () => '{"title":"T","body":"a fact"}');
     const broken = openMemorySystem(bench, {
@@ -528,8 +589,41 @@ describe("runQa", () => {
       concurrency: 1,
     });
     expect(r.errors).toEqual({ count: 1, first: "overloaded" });
-    expect(r.seeds[0]?.answered).toBe(6);
-    expect(r.overall.n).toBe(1);
+    expect(r.seeds[0]).toMatchObject({ answered: 6, errors: 1 });
+    // A pass with a failed call isn't complete, so it isn't in the overall score.
+    expect(r.overall.n).toBe(0);
+
+    n = 0;
+    const two = await runQa({
+      benchmark: bench,
+      system: fullReplay(bench),
+      answerer: flaky,
+      seeds: [1, 2],
+      concurrency: 1,
+    });
+    expect(two.seeds.map((s) => s.errors)).toEqual([1, 0]);
+    expect(two.overall.n).toBe(1);
+  });
+
+  it("gives each seed its own replies through the reply cache", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "om-seed-cache-"));
+    try {
+      let calls = 0;
+      const counted = scriptedModel("c", () => {
+        calls++;
+        return "a sunrise";
+      });
+      const cached = await cachedModel(counted, join(dir, "replies.jsonl"));
+      const run = () => runQa({ benchmark: bench, system: noMemory, answerer: cached, seeds: [1, 2] });
+      await run();
+      // Six questions, two passes: every call is made, even where the prompts match.
+      expect(calls).toBe(12);
+      await run();
+      expect(calls).toBe(12);
+      expect(cached.hits()).toBe(12);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("stops at the cap and leaves cut-short passes out of the overall score", async () => {

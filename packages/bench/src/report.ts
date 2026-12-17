@@ -130,9 +130,11 @@ export function markdown(r: Report): string {
     lines.push("| Category | Questions | Score |", "|---|---|---|");
     for (const [category, n] of Object.entries(q.questionsByCategory))
       lines.push(`| ${category} | ${n} | ${q.byCategory[category] ? ci(q.byCategory[category]) : "–"} |`);
-    lines.push("", "| Seed | Answered | Score | Refusals | Cut off |", "|---|---|---|---|---|");
+    lines.push("", "| Seed | Answered | Score | Refusals | Cut off | Failed |", "|---|---|---|---|---|---|");
     for (const s of q.seeds)
-      lines.push(`| ${s.seed} | ${s.answered} | ${pct(s.overall)} | ${s.refusals} | ${s.truncated} |`);
+      lines.push(
+        `| ${s.seed} | ${s.answered} | ${pct(s.overall)} | ${s.refusals} | ${s.truncated} | ${s.errors} |`,
+      );
     lines.push("");
     if (Object.keys(q.systemStats).length)
       lines.push(
@@ -142,7 +144,10 @@ export function markdown(r: Report): string {
         "",
       );
     if (q.errors.count)
-      lines.push(`${q.errors.count} calls failed and scored 0. First: ${q.errors.first}`, "");
+      lines.push(
+        `${q.errors.count} calls failed. A failed answer scored 0, and a pass with one isn't in the overall score. First: ${q.errors.first}`,
+        "",
+      );
   }
 
   if (r.notes.length) {

@@ -16,6 +16,11 @@ export interface CompleteRequest {
   prompt: string;
   /** Most tokens the reply may use. */
   maxTokens: number;
+  /**
+   * Not sent to the model. Only the reply cache reads it, as part of a call's key, so passes that make the
+   * same call (one per seed) each get their own reply instead of the first pass's.
+   */
+  cacheTag?: string;
 }
 
 export interface Model {
@@ -71,10 +76,17 @@ export class BudgetExceeded extends Error {
 export const estimateTokens = (text: string) => Math.ceil(text.length / 4);
 
 /**
+ * Tokens a text could take at most, for the cap: 2 characters a token, about twice what English prose
+ * takes, so dense text (code, numbers, other scripts) stays inside it too.
+ */
+export const worstCaseTokens = (text: string) => Math.ceil(text.length / 2);
+
+/**
  * Tracks spend across every model in a run. Before each call it checks that the call's worst case
- * (its estimated input plus `maxTokens` of output), added to what's spent and what calls still running
- * might spend, fits under the cap, so a run never passes it. Input is estimated at 4 characters a token,
- * so a prompt that tokenizes much denser than that could pass the cap by the difference.
+ * (its input at 2 characters a token, priced at the dearer rates if that count passes their threshold,
+ * plus `maxTokens` of output and any thinking allowance), added to what's spent and what calls still
+ * running might spend, fits under the cap, so a run never passes it. A real call usually costs well under
+ * its worst case, so a run stops a little before the cap, not at it.
  */
 export class Budget {
   spentUsd = 0;
@@ -98,7 +110,7 @@ export class Budget {
       complete: async (request) => {
         const worst = costOf(
           prices,
-          estimateTokens((request.system ?? "") + request.prompt),
+          worstCaseTokens((request.system ?? "") + request.prompt),
           request.maxTokens + (model.extraOutputTokens ?? 0),
         );
         // Calls run side by side, so each holds its worst case until it returns.

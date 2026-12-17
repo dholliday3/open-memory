@@ -54,11 +54,11 @@ Worst case from `--dry-run` (every reply at its token limit), all 10 conversatio
 | System | Haiku 5.5 | Sonnet 5.5 |
 |---|---|---|
 | none | $0.16 | $3.25 |
-| full | $13.97 | $279.41 |
-| lexical | $0.98 | $19.68 |
-| open-memory | $1.11 | $22.11 |
+| full | $14.12 | $282.33 |
+| lexical | $0.99 | $19.83 |
+| open-memory | $1.13 | $22.64 |
 
-Real runs cost less: answers are a few words, not 32 tokens. Use `--limit-conversations` and `--limit-questions` (with a fixed `--sample-seed`, so every system gets the same questions) for a cheap slice.
+Real runs cost less: answers are a few words, not 32 tokens. The cap itself is stricter than the dry run: before each call it sets aside that call's worst case with the prompt counted at 2 characters a token, so a run stops a little before the cap, never after it. Use `--limit-conversations` and `--limit-questions` (with a fixed `--sample-seed`, so every system gets the same questions) for a cheap slice.
 
 ### Datasets
 
@@ -69,7 +69,7 @@ Downloaded once into `~/.cache/open-memory-bench` (`--cache-dir`) and checked ag
 
 ### Replies are cached
 
-Every reply goes into `replies.jsonl` in the cache folder, keyed by model and request. A rerun (after the cap, or to add a system) pays only for calls it hasn't made. `--no-reply-cache` turns it off.
+Every reply goes into `replies.jsonl` in the cache folder, keyed by model, request and seed, so each pass makes its own calls. A rerun (after the cap, or to add a system) pays only for calls it hasn't made. `--no-reply-cache` turns it off.
 
 ### How the models are asked
 

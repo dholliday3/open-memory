@@ -91,7 +91,8 @@ export function locomo(json: string): QaBenchmark {
       date: String(c[`session_${n}_date_time`] ?? ""),
       turns: (c[`session_${n}`] as LocomoTurn[]).map((t) => ({
         speaker: t.speaker,
-        text: t.blip_caption ? `${t.text} [shared ${t.blip_caption}]` : t.text,
+        text: t.text,
+        ...(t.blip_caption ? { caption: t.blip_caption } : {}),
       })),
     }));
     const questions: Question[] = s.qa.map((q, i) => ({
@@ -106,13 +107,19 @@ export function locomo(json: string): QaBenchmark {
     return { id: s.sample_id, sessions, questions };
   });
 
-  const formatHistory = (sessions: Session[]) =>
-    sessions
-      .map(
-        (s) =>
-          `DATE: ${s.date}\nCONVERSATION:\n${s.turns.map((t) => `${t.speaker} said, "${t.text}"\n`).join("")}`,
-      )
-      .join("\n\n");
+  // Same layout as get_input_context in the official gpt_utils.py: newest session first, each
+  // session's turns in order, a caption after the turn that shared it, and "\n\n" per session at the end.
+  const formatHistory = (sessions: Session[]) => {
+    let conv = "";
+    for (const s of sessions) {
+      conv += "\n\n";
+      const turns = s.turns
+        .map((t) => `${t.speaker} said, "${t.text}"\n${t.caption ? ` and shared ${t.caption}.` : ""}\n`)
+        .join("");
+      conv = `DATE: ${s.date}\nCONVERSATION:\n${turns}${conv}`;
+    }
+    return conv;
+  };
 
   return {
     name: "locomo",
@@ -161,8 +168,7 @@ export function locomo(json: string): QaBenchmark {
     },
     notes: [
       "Prompts and scoring follow snap-research/locomo (gpt_utils.py, task_eval/evaluation.py) with one question per call.",
-      "The whole history is given when it fits; the official script trims the oldest turns to fit a 16k-token window.",
-      "Image captions are inlined as [shared …] on the turn that shared them.",
+      "The full-history prompt follows the official get_input_context layout (newest session first) but gives the whole history; the official script trims the oldest turns to fit a 16k-token window.",
       "Words are stemmed with the original Porter algorithm; NLTK's default adds a few extensions, so rare words can differ.",
     ],
   };
@@ -259,11 +265,14 @@ export function longMemEval(json: string): QaBenchmark {
     types.set(x.question_id, x.question_type);
     return {
       id: x.question_id,
-      sessions: x.haystack_sessions.map((turns, i) => ({
-        id: x.haystack_session_ids[i] ?? `s${i}`,
-        date: x.haystack_dates[i] ?? "",
-        turns: turns.map((t) => ({ speaker: t.role, text: t.content })),
-      })),
+      // run_generation.py sorts the sessions by their date string before numbering them; so do we.
+      sessions: x.haystack_sessions
+        .map((turns, i) => ({
+          id: x.haystack_session_ids[i] ?? `s${i}`,
+          date: x.haystack_dates[i] ?? "",
+          turns: turns.map((t) => ({ speaker: t.role, text: t.content })),
+        }))
+        .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
       questions: [
         {
           id: x.question_id,

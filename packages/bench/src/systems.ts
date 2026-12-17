@@ -53,7 +53,7 @@ export const lexicalRag = (benchmark: QaBenchmark, k = 30): QaSystem => ({
   name: `lexical-k${k}`,
   prepare: async (c) => {
     const docs = c.sessions.flatMap((s, si) =>
-      s.turns.map((t, ti) => ({ si, ti, w: words(`${t.speaker} ${t.text}`) })),
+      s.turns.map((t, ti) => ({ si, ti, w: words(`${t.speaker} ${t.text} ${t.caption ?? ""}`) })),
     );
     const df = new Map<string, number>();
     for (const d of docs) for (const w of new Set(d.w)) df.set(w, (df.get(w) ?? 0) + 1);
@@ -183,65 +183,71 @@ export function openMemorySystem(benchmark: QaBenchmark, options: OpenMemorySyst
     name: options.name ?? "open-memory",
     prepare: async (c) => {
       const { storage, close } = await options.storage();
-      let now = new Date("2023-01-01T00:00:00Z");
-      let counter = 0;
-      const principal: Principal = { id: "user", email: "user@bench.test", kind: "user" };
-      const room: Room = { kind: "dm", principal };
-      const memory: OpenMemory = openMemory({
-        storage,
-        // One company member: `everyone` carries the default personal-write grant, and DM notes stay theirs.
-        groups: () => ["everyone"],
-        clock: () => new Date(now),
-        ids: (title) =>
-          `${title
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .slice(0, 60)}-${++counter}`,
-        ...(options.k ? { recall: { k: options.k } } : {}),
-      });
-      let written = 0;
-      let refused = 0;
-      let chars = 0;
-      let firstRefusal: unknown;
-      for (const session of c.sessions) {
-        now = parseSessionDate(session.date) ?? new Date(now.getTime() + 86_400_000);
-        const reply = await options.writer.complete({
-          system: EXTRACT_SYSTEM,
-          prompt: extractPrompt(session, benchmark.formatHistory([session])),
-          maxTokens: 1500,
+      // A writer error or the refusal check below must not leave the storage open.
+      try {
+        let now = new Date("2023-01-01T00:00:00Z");
+        let counter = 0;
+        const principal: Principal = { id: "user", email: "user@bench.test", kind: "user" };
+        const room: Room = { kind: "dm", principal };
+        const memory: OpenMemory = openMemory({
+          storage,
+          // One company member: `everyone` carries the default personal-write grant, and DM notes stay theirs.
+          groups: () => ["everyone"],
+          clock: () => new Date(now),
+          ids: (title) =>
+            `${title
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .slice(0, 60)}-${++counter}`,
+          ...(options.k ? { recall: { k: options.k } } : {}),
         });
-        for (const note of parseNotes(reply.text)) {
-          try {
-            await memory.write({ principal, room, title: note.title, body: note.body });
-            written++;
-            chars += note.body.length;
-          } catch (error) {
-            refused++;
-            firstRefusal ??= error;
+        let written = 0;
+        let refused = 0;
+        let chars = 0;
+        let firstRefusal: unknown;
+        for (const session of c.sessions) {
+          now = parseSessionDate(session.date) ?? new Date(now.getTime() + 86_400_000);
+          const reply = await options.writer.complete({
+            system: EXTRACT_SYSTEM,
+            prompt: extractPrompt(session, benchmark.formatHistory([session])),
+            maxTokens: 1500,
+          });
+          for (const note of parseNotes(reply.text)) {
+            try {
+              await memory.write({ principal, room, title: note.title, body: note.body });
+              written++;
+              chars += note.body.length;
+            } catch (error) {
+              refused++;
+              firstRefusal ??= error;
+            }
           }
         }
+        // A writer that produced notes none of which could be stored is a broken setup, not a weak system.
+        if (written === 0 && refused > 0) {
+          const why = firstRefusal instanceof Error ? firstRefusal.message : String(firstRefusal);
+          throw new Error(`open-memory refused every note write: ${why}`);
+        }
+        const last = now;
+        return {
+          stats: { notesWritten: written, writesRefused: refused, charsWritten: chars },
+          context: async (q) => {
+            now = (q.date && parseSessionDate(q.date)) || new Date(last.getTime() + 86_400_000);
+            const r = await memory.recall({ principal, room, query: q.question });
+            const notes = r.notes.map((n) => n.text.trim()).join("\n\n");
+            const text = [r.index.trim() ? `Index of all notes:\n${r.index.trim()}` : "", notes]
+              .filter(Boolean)
+              .join("\n\n");
+            return { kind: "notes", text };
+          },
+          close: async () => {
+            await close?.();
+          },
+        };
+      } catch (error) {
+        await close?.();
+        throw error;
       }
-      // A writer that produced notes none of which could be stored is a broken setup, not a weak system.
-      if (written === 0 && refused > 0) {
-        const why = firstRefusal instanceof Error ? firstRefusal.message : String(firstRefusal);
-        throw new Error(`open-memory refused every note write: ${why}`);
-      }
-      const last = now;
-      return {
-        stats: { notesWritten: written, writesRefused: refused, charsWritten: chars },
-        context: async (q) => {
-          now = (q.date && parseSessionDate(q.date)) || new Date(last.getTime() + 86_400_000);
-          const r = await memory.recall({ principal, room, query: q.question });
-          const notes = r.notes.map((n) => n.text.trim()).join("\n\n");
-          const text = [r.index.trim() ? `Index of all notes:\n${r.index.trim()}` : "", notes]
-            .filter(Boolean)
-            .join("\n\n");
-          return { kind: "notes", text };
-        },
-        close: async () => {
-          await close?.();
-        },
-      };
     },
   };
 }

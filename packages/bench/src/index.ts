@@ -1,6 +1,6 @@
 export { type AnthropicOptions, anthropicModel } from "./anthropic.js";
 export * from "./benchmarks.js";
-export { main } from "./cli.js";
+export { main, redactArgs } from "./cli.js";
 export * from "./datasets.js";
 export { beforeWriteHooks, filterHooks, type HookWorld, rankHooks, searchHooks } from "./hooks.js";
 export { loadScenarios } from "./load.js";

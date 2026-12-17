@@ -9,6 +9,8 @@ import { stem } from "./porter.js";
 export interface Turn {
   speaker: string;
   text: string;
+  /** A caption for an image the speaker shared (LoCoMo). */
+  caption?: string;
 }
 
 export interface Session {

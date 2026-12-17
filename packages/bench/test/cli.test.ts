@@ -8,7 +8,10 @@ import {
   main,
   ORGBENCH_CATEGORIES,
   orgbenchScenarios,
+  type Prices,
+  pricesFor,
   type Report,
+  redactArgs,
   runScenarioSuite,
   scriptedModel,
   storageConfig,
@@ -239,5 +242,80 @@ describe("model suites on a scripted model", () => {
     const [report] = await reports("out-url");
     expect(report?.command.join(" ")).not.toContain("secret");
     expect(report?.command).toContain("<database-url>");
+  });
+
+  it("redacts every form of a database URL and shortens a data path", () => {
+    expect(
+      redactArgs([
+        "--database-url=postgres://u:secret@h/db",
+        "--data",
+        "/home/me/private/locomo10.json",
+        "--data=/tmp/x/lme.json",
+        "--note",
+        "https://user:pw@example.test/path",
+      ]),
+    ).toEqual([
+      "--database-url=<database-url>",
+      "--data",
+      "locomo10.json",
+      "--data=lme.json",
+      "--note",
+      "https://example.test/path",
+    ]);
+  });
+
+  it("applies --price-in and --price-out to the answering model only", async () => {
+    // The run hands each model the prices it chose.
+    const priced = { ...world(), model: (id: string, prices: Prices) => ({ ...scripted(id), prices }) };
+    const args = (judge: string, out: string) => [
+      "run",
+      "longmemeval-s",
+      "--data",
+      file(),
+      "--allow-unpinned",
+      "--budget-usd",
+      "1",
+      "--seeds",
+      "1",
+      "--system",
+      "full",
+      "--no-reply-cache",
+      "--model",
+      "custom-model",
+      "--price-in",
+      "3",
+      "--price-out",
+      "3",
+      "--judge",
+      judge,
+      "--out",
+      out,
+    ];
+    expect(await main(args("claude-haiku-5-5", "out-price"), priced)).toBe(0);
+    const [report] = await reports("out-price");
+    expect(report?.models?.answerer?.prices).toEqual({ inputPerMTok: 3, outputPerMTok: 3 });
+    expect(report?.models?.judge?.prices).toEqual(pricesFor("claude-haiku-5-5"));
+    expect(await main(args("another-custom-model", "out-price2"), priced)).toBe(2);
+  });
+
+  it("exits 1 when the cap stops the run before any pass finishes", async () => {
+    lines.length = 0;
+    const code = await main(
+      [
+        "run",
+        "longmemeval-s",
+        "--data",
+        file(),
+        "--allow-unpinned",
+        "--budget-usd",
+        "0.000001",
+        "--no-reply-cache",
+        "--out",
+        "out-capped",
+      ],
+      { ...world(), model: (id) => scripted(id) },
+    );
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain("No pass finished under the cap");
   });
 });

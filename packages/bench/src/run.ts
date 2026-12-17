@@ -143,6 +143,8 @@ export interface QaSeedResult {
   /** Replies the model ended by refusing, or cut off at the token limit. */
   refusals: number;
   truncated: number;
+  /** Questions whose answer or judging failed (they scored 0). A pass with any isn't complete. */
+  errors: number;
 }
 
 export interface QaRunResult {
@@ -242,6 +244,14 @@ export async function runQa(o: QaRunOptions): Promise<QaRunResult> {
       const scores: Array<{ category: string; score: number }> = [];
       let refusals = 0;
       let truncated = 0;
+      let passErrors = 0;
+      // Each pass's calls carry its seed, so the reply cache keeps one reply per pass, not one per run.
+      const tag = (m: Model): Model => ({
+        ...m,
+        complete: (r) => m.complete({ ...r, cacheTag: `seed:${seed}` }),
+      });
+      const answerer = tag(o.answerer);
+      const judge = o.judge ? tag(o.judge) : undefined;
       const work = asked.flatMap((a) => a.questions.map((q) => ({ c: a.conversation, q })));
       await pool(
         work,
@@ -251,11 +261,11 @@ export async function runQa(o: QaRunOptions): Promise<QaRunResult> {
           if (!context) return;
           try {
             const ask = o.benchmark.answer(c, q, context, streamFor(seed, `${c.id}/${q.id}`));
-            const reply = await o.answerer.complete(ask.request);
+            const reply = await answerer.complete(ask.request);
             if (reply.stopReason === "refusal") refusals++;
             if (reply.stopReason === "max_tokens" || reply.stopReason === "length") truncated++;
             const prediction = ask.prediction(reply.text);
-            const { score } = await o.benchmark.score(q, prediction, o.judge);
+            const { score } = await o.benchmark.score(q, prediction, judge);
             scores.push({ category: q.category, score });
             if (o.keepPredictions)
               predictions.push({
@@ -270,7 +280,10 @@ export async function runQa(o: QaRunOptions): Promise<QaRunResult> {
             fail(error);
             // A call that failed for any reason but the cap scores 0, as an empty answer would, so one
             // flaky call doesn't void the pass.
-            if (!(error instanceof BudgetExceeded)) scores.push({ category: q.category, score: 0 });
+            if (!(error instanceof BudgetExceeded)) {
+              passErrors++;
+              scores.push({ category: q.category, score: 0 });
+            }
           } finally {
             o.onProgress?.(++done, total * o.seeds.length);
           }
@@ -289,9 +302,10 @@ export async function runQa(o: QaRunOptions): Promise<QaRunResult> {
         answered: scores.length,
         refusals,
         truncated,
+        errors: passErrors,
       };
       seeds.push(result);
-      if (scores.length === total) complete.push(result);
+      if (scores.length === total && passErrors === 0) complete.push(result);
     }
 
     const byCategory: Record<string, Interval> = {};
