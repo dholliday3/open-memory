@@ -121,13 +121,27 @@ async function loadConfig(
       ? `Config file ${file} not found.`
       : "No open-memory.config.ts, .js or .mjs here. Pass --config <file>; its default export is your openMemory options.";
   const mod = (await import(pathToFileURL(found).href)) as { default?: unknown; close?: () => unknown };
-  const exported = typeof mod.default === "function" ? await (mod.default as () => unknown)() : mod.default;
-  if (!exported || typeof exported !== "object")
-    return `${found} must export default the openMemory options, or a function returning them.`;
-  return {
-    options: exported as OpenMemoryOptions,
-    ...(typeof mod.close === "function" ? { close: mod.close } : {}),
-  };
+  const close = typeof mod.close === "function" ? mod.close : undefined;
+  try {
+    const exported = typeof mod.default === "function" ? await (mod.default as () => unknown)() : mod.default;
+    if (!exported || typeof exported !== "object") {
+      await safeClose(close);
+      return `${found} must export default the openMemory options, or a function returning them.`;
+    }
+    return { options: exported as OpenMemoryOptions, ...(close ? { close } : {}) };
+  } catch (error) {
+    await safeClose(close);
+    throw error;
+  }
+}
+
+/** Runs the config's close(); a failure there is reported, not thrown over the real result. */
+async function safeClose(close: (() => unknown) | undefined, io?: Io): Promise<void> {
+  try {
+    await close?.();
+  } catch (error) {
+    io?.err(`The config's close() failed: ${(error as Error).message}`);
+  }
 }
 
 async function lint(args: string[], io: Io): Promise<number> {
@@ -168,6 +182,10 @@ async function lint(args: string[], io: Io): Promise<number> {
       for (const f of result.findings)
         io.out(`${f.owner}  ${f.check}  ${f.noteIds.join(", ")}\n  ${f.message}`);
       for (const u of result.unread) io.err(`couldn't read ${u.uri} for ${u.noteId}: ${u.reason}`);
+      for (const f of result.undelivered)
+        io.err(
+          `not reported to ${f.owner} (${f.check}, ${f.noteIds.join(", ")}): they can't read every note in it`,
+        );
       const n = result.findings.length;
       io.out(
         `${n} ${n === 1 ? "finding" : "findings"}; ${result.markedStale.length} marked stale; ` +
@@ -180,6 +198,6 @@ async function lint(args: string[], io: Io): Promise<number> {
     io.err(`Lint failed: ${(error as Error).message}`);
     return 2;
   } finally {
-    await loaded.close?.();
+    await safeClose(loaded.close, io);
   }
 }

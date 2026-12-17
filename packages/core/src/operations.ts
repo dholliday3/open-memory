@@ -5,7 +5,7 @@ import { OpenMemoryError, Refusal } from "./errors.js";
 import type { LogEntry, Proposal, RankCandidate, SearchHit } from "./interfaces.js";
 import { type LintInput, type LintResult, runLint } from "./lint.js";
 import { departmentOf, isIsoDate, isScope } from "./note.js";
-import { DEFAULTS, type ResolvedOptions } from "./options.js";
+import { DEFAULTS, LINT_CHECKS, type ResolvedOptions } from "./options.js";
 import { defaultFormat, weightedRanker } from "./rank.js";
 import { keywordSearch, terms } from "./search.js";
 import type { AudienceToken, Note, Principal, Room, Scope, SourceInput, SourceRef } from "./types.js";
@@ -734,6 +734,12 @@ export class Operations {
         checkedAt: now,
         version: old.version + 1,
       };
+      if (old.status === "stale") {
+        // The owner checked the note against its sources: it's current again, and lint takes the sources'
+        // present versions as the new baseline.
+        next.status = "approved";
+        next.sources = next.sources.map(({ seen: _seen, ...rest }) => rest);
+      }
       if (origin === undefined) delete next.origin;
       else next.origin = origin;
       if (input.entity !== undefined) next.entity = input.entity;
@@ -890,6 +896,12 @@ export class Operations {
         throw new Refusal(
           "not_found",
           `Note "${note.id}" is archived or replaced; propose the current note.`,
+        );
+      if (note.status === "stale")
+        throw new OpenMemoryError(
+          "bad_request",
+          `"${note.title}" is marked stale because a source it cites changed. Check it and edit it first.`,
+          ["noteId"],
         );
       if (note.scope === target)
         throw new OpenMemoryError("bad_request", `"${note.title}" is already a ${target} note.`, ["scope"]);
@@ -1115,6 +1127,18 @@ export class Operations {
   async lint(input: LintInput): Promise<LintResult> {
     this.checkCall(input?.principal);
     const { principal } = input;
+    if (principal.kind !== "app")
+      throw new Refusal(
+        "not_granted",
+        "Lint reads every note to check it, so only an app principal can run it (a schedule or the CLI).",
+      );
+    if (
+      input.checks !== undefined &&
+      !(Array.isArray(input.checks) && input.checks.every((c) => LINT_CHECKS.includes(c)))
+    )
+      throw new OpenMemoryError("bad_request", `checks must list checks from ${LINT_CHECKS.join(", ")}.`, [
+        "checks",
+      ]);
     return this.run("lint", principal, () =>
       runLint(
         {
@@ -1124,6 +1148,7 @@ export class Operations {
           emit: (payload) => this.emit("lint", payload),
           closeProposals: (noteId, reason) => this.closeProposals(noteId, principal, reason),
           live: (note) => live(note, this.config.clock()),
+          readLog: () => this.config.storage.readLog(),
         },
         input,
       ),

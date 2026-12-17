@@ -100,7 +100,7 @@ export interface OpenMemoryOptions {
   };
 }
 
-const LINT_CHECKS: readonly LintCheck[] = [
+export const LINT_CHECKS: readonly LintCheck[] = [
   "stale",
   "contradictions",
   "duplicates",
