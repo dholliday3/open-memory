@@ -14,6 +14,8 @@ describe("schema names", () => {
     for (const bad of ['x"; drop table y; --', "Open", "1abc", "", "a".repeat(64)])
       expect(() => checkSchemaName(bad)).toThrow();
     expect(() => postgres({} as pg.Pool, { schema: 'a"b' })).toThrow();
+    for (const reserved of ["public", "information_schema", "pg_catalog", "pg_anything"])
+      expect(() => checkSchemaName(reserved)).toThrow(/pick a schema of its own/);
   });
 });
 
@@ -26,6 +28,22 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     expect([...a, ...b].sort()).toEqual([1]);
     expect(await migrate(db, { schema })).toEqual([]);
     await db.query(`drop schema "${schema}" cascade`);
+  });
+
+  it("refuses a schema another app already keeps tables in", async () => {
+    const schema = `om_test_${randomBytes(5).toString("hex")}`;
+    await db.query(`create schema "${schema}"`);
+    await db.query(`create table "${schema}".orders (id int)`);
+    await db.query(`grant usage on schema "${schema}" to public`);
+    try {
+      await expect(migrate(db, { schema })).rejects.toThrow(/didn't make/);
+      const { rows } = await db.query("select has_schema_privilege('pg_monitor', $1, 'usage') as usage", [
+        schema,
+      ]);
+      expect(rows[0].usage).toBe(true);
+    } finally {
+      await db.query(`drop schema "${schema}" cascade`);
+    }
   });
 
   it("refuses a schema newer than it knows", async () => {
@@ -138,5 +156,69 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     const hits = await s.search?.({ text: "refund", readers: [["public"]], limit: 10 });
     expect(hits?.map((h) => h.id)).toEqual(["b", "a"]);
     expect(await s.search?.({ text: "!!! ''' &|", readers: [["public"]], limit: 10 })).toEqual([]);
+  });
+
+  const base = {
+    scope: "company" as const,
+    audience: ["public"],
+    owner: "user:ana@acme.test",
+    sources: [],
+    tags: [] as string[],
+    validFrom: "2026-12-17T00:00:00.000Z",
+    status: "approved" as const,
+    pinned: false,
+    createdBy: "user:ana@acme.test",
+    version: 1,
+  };
+
+  it("finds notes by tag, and doesn't match every note on short or common words", async () => {
+    const s = postgres(db, { schema: await freshSchema(db) });
+    await s.create({ ...base, id: "t", title: "Discounts", body: "Ask Sam.", tags: ["pricing"] });
+    await s.create({ ...base, id: "u", title: "A note", body: "It is what it is." });
+    expect(
+      (await s.search?.({ text: "pricing", readers: [["public"]], limit: 10 }))?.map((h) => h.id),
+    ).toEqual(["t"]);
+    expect(await s.search?.({ text: "what is a", readers: [["public"]], limit: 10 })).toEqual([]);
+    // A fractional limit is rounded down rather than sent to Postgres.
+    expect(await s.search?.({ text: "pricing", readers: [["public"]], limit: 1.5 })).toHaveLength(1);
+    expect(await s.search?.({ text: "pricing", readers: [["public"]], limit: Number.NaN })).toEqual([]);
+  });
+
+  it("doesn't let archived notes crowd live ones out of search", async () => {
+    const schema = await freshSchema(db);
+    const storage = postgres(db, { schema });
+    for (const id of ["old-1", "old-2", "old-3"])
+      await storage.create({ ...base, id, title: "Refund", body: "Old refund rule.", status: "archived" });
+    await storage.create({ ...base, id: "live", title: "Refund policy", body: "30 days." });
+    expect(
+      (await storage.search?.({ text: "refund", readers: [["public"]], limit: 2 }))?.map((h) => h.id),
+    ).toEqual(["live"]);
+    const om = openMemory({ people, storage });
+    const room = {
+      kind: "channel" as const,
+      id: "C-general",
+      visibility: "public" as const,
+      members: [{ principal: ana, kind: "member" as const }],
+    };
+    expect(
+      (await om.search({ principal: ana, room, query: "refund", limit: 1 })).map((r) => r.note.id),
+    ).toEqual(["live"]);
+    await expect(om.search({ principal: ana, room, query: "refund", limit: 2.5 })).rejects.toMatchObject({
+      code: "bad_request",
+    });
+  });
+
+  it("refuses NUL as bad input, and keeps every version's history", async () => {
+    const s = postgres(db, { schema: await freshSchema(db) });
+    await expect(s.create({ ...base, id: "n", title: "T", body: "a\u0000b" })).rejects.toMatchObject({
+      code: "bad_request",
+    });
+    await s.create({ ...base, id: "v", title: "T", body: "one" });
+    // Two updates that don't bump the version would both snapshot version 1: the second fails rather than
+    // overwriting the first one's history.
+    expect(await s.update({ ...base, id: "v", title: "T", body: "two" }, 1)).toBe(true);
+    await expect(s.update({ ...base, id: "v", title: "T", body: "three" }, 1)).rejects.toThrow();
+    expect((await s.versions("v")).map((n) => n.body)).toEqual(["one"]);
+    expect((await s.get("v"))?.body).toBe("two");
   });
 });

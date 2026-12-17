@@ -3,10 +3,17 @@ import pg, { type Pool, type PoolClient } from "pg";
 /** A schema name open-memory accepts: lowercase letters, digits and underscores. */
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
+/** Schemas other software owns. open-memory revokes PUBLIC's access to its schema, so it must never use one. */
+const RESERVED = /^(public|information_schema|pg_.*)$/;
+
 export function checkSchemaName(schema: string): string {
   if (typeof schema !== "string" || !SCHEMA_NAME.test(schema))
     throw new Error(
       `schema must be lowercase letters, digits and underscores (got ${JSON.stringify(schema)})`,
+    );
+  if (RESERVED.test(schema))
+    throw new Error(
+      `schema ${JSON.stringify(schema)} belongs to Postgres or other apps; pick a schema of its own`,
     );
   return schema;
 }
@@ -17,6 +24,10 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
     version: 1,
     name: "tables",
     sql: `
+      -- array_to_string is only stable, and a generated column needs an immutable function.
+      create function $s.tags_text(tags text[]) returns text language sql immutable parallel safe
+        as $f$ select coalesce(array_to_string(tags, ' '), '') $f$;
+
       create table $s.notes (
         id text primary key,
         scope text not null,
@@ -38,6 +49,7 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
         search tsvector generated always as (
           setweight(to_tsvector('simple', coalesce(title, '')), 'A') ||
           setweight(to_tsvector('simple', coalesce(entity, '')), 'A') ||
+          setweight(to_tsvector('simple', $s.tags_text(tags)), 'A') ||
           setweight(to_tsvector('simple', coalesce(body, '')), 'B')
         ) stored
       );
@@ -61,7 +73,6 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
         note_id text not null references $s.notes (id) on delete cascade,
         version integer not null,
         note jsonb not null,
-        edited_by text not null,
         edited_at timestamptz not null default now(),
         primary key (note_id, version)
       );
@@ -117,6 +128,17 @@ export async function migrate(pool: Pool, options: { schema?: string } = {}): Pr
     await client.query("begin");
     // One key per schema, so migrating two schemas in one database doesn't serialise them.
     await client.query("select pg_advisory_xact_lock(hashtext($1))", [`open-memory:${schema}`]);
+    // Refuse a schema some other app already uses: migrate revokes PUBLIC's access to it below.
+    const existing = await client.query<{ tables: string }>(
+      `select (select count(*) from pg_tables where schemaname = $1) as tables,
+              (select count(*) from pg_tables where schemaname = $1 and tablename = 'schema_migrations') as ours`,
+      [schema],
+    );
+    const row = existing.rows[0] as unknown as { tables: string; ours: string };
+    if (Number(row.tables) > 0 && Number(row.ours) === 0)
+      throw new Error(
+        `schema ${schema} already has tables that open-memory didn't make; pick a schema of its own`,
+      );
     await client.query(`create schema if not exists ${s}`);
     await client.query(`revoke all on schema ${s} from public`);
     await client.query(

@@ -94,9 +94,9 @@ or from code, `await migrate(pool, { schema })`. Migrating is safe to run from s
 
 | Option | Default | What it does |
 |---|---|---|
-| `schema` | `open_memory` | The schema holding `notes`, `note_sources`, `note_versions`, `proposals`, `log` and `operations`. Lowercase letters, digits and underscores |
+| `schema` | `open_memory` | The schema holding `notes`, `note_sources`, `note_versions`, `proposals`, `log` and `operations`. Lowercase letters, digits and underscores. It must be a schema of its own: `public`, `information_schema` and `pg_*` are refused, and so is an existing schema holding tables open-memory didn't make |
 
-- **Search** is Postgres full-text search (`simple` configuration, title and entity weighted above the body, words matched by prefix), filtered in the query to notes every reader may read. The library checks every hit again either way.
+- **Search** is Postgres full-text search (`simple` configuration; title, entity and tags weighted above the body; common words like "the" and "what" dropped; words of three or more letters also matched by prefix), filtered in the query to live notes every reader may read, comparing audiences exactly as the library does. The library checks every hit again either way. It doesn't use `index.keys`; those only feed the built-in keyword search.
 - **Concurrent edits:** an update locks the note's row and checks its version, so of two edits from the same version one wins and the other gets `stale_version`.
 - **Who can read it:** migrating revokes the schema from `PUBLIC`, so a role that can connect to the database still can't read memory. Give your app's role what it needs: `grant usage on schema open_memory to app; grant select, insert, update, delete on all tables in schema open_memory to app; grant usage on all sequences in schema open_memory to app;`. Anyone with direct access to these tables can read every note, whatever its audience; the audience is enforced by the library, not by the database.
 

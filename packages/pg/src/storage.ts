@@ -1,4 +1,14 @@
-import type { LogEntry, Note, Proposal, SearchHit, SearchQuery, SourceRef, Storage } from "@open-memory/core";
+import {
+  type LogEntry,
+  type Note,
+  OpenMemoryError,
+  type Proposal,
+  type SearchHit,
+  type SearchQuery,
+  type SourceRef,
+  type Storage,
+  terms,
+} from "@open-memory/core";
 import type { Pool, PoolClient } from "pg";
 import { checkSchemaName } from "./schema.js";
 
@@ -128,10 +138,35 @@ function proposalParams(p: Proposal): unknown[] {
   ];
 }
 
-/** Words of a query, for an OR full-text match with prefixes. Anything else is dropped. */
-function queryTerms(text: string): string[] {
-  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  return [...new Set(words)].slice(0, 32);
+/**
+ * The query as a tsquery: the same words keywordSearch uses (stop words dropped), ORed. Words of three or
+ * more letters also match as prefixes; shorter ones only whole, so "a" doesn't match every note.
+ */
+function toTsquery(text: string): string | undefined {
+  const words = terms(text).slice(0, 32);
+  if (words.length === 0) return undefined;
+  return words.map((w) => (w.length >= 3 ? `${w}:*` : w)).join(" | ");
+}
+
+/** An audience token as `canRead` compares it: `user:` lowercased, `group:memory:everyone` is `public`. */
+function normalizeToken(t: string): string {
+  if (t === "group:memory:everyone") return "public";
+  return t.startsWith("user:") ? `user:${t.slice(5).toLowerCase()}` : t;
+}
+
+/** Postgres refuses NUL in text, so refuse it here as the bad input it is rather than as a driver error. */
+function refuseNul(note: Note): void {
+  const texts = [
+    note.id,
+    note.title,
+    note.body,
+    note.entity ?? "",
+    ...note.tags,
+    ...note.audience,
+    ...note.sources.flatMap((src) => [src.uri, src.excerpt ?? ""]),
+  ];
+  if (texts.some((t) => typeof t === "string" && t.includes("\u0000")))
+    throw new OpenMemoryError("bad_request", "Text can't contain the NUL character.", ["body"]);
 }
 
 /**
@@ -193,28 +228,49 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
     }
   }
 
+  /** Runs reads in one snapshot, so a note and its sources come from the same moment. */
+  async function inSnapshot<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await pool.connect();
+    try {
+      await client.query("begin isolation level repeatable read read only");
+      const result = await fn(client);
+      await client.query("commit");
+      return result;
+    } catch (error) {
+      await client.query("rollback").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   const insertNote = `insert into ${s}.notes (${NOTE_COLUMNS}) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`;
 
   return {
     async get(id) {
-      const { rows } = await pool.query<NoteRow>(`select ${NOTE_COLUMNS} from ${s}.notes where id = $1`, [
-        id,
-      ]);
-      const row = rows[0];
-      if (!row) return undefined;
-      return toNote(row, (await sourcesOf(pool, [id])).get(id) ?? []);
+      return inSnapshot(async (client) => {
+        const { rows } = await client.query<NoteRow>(`select ${NOTE_COLUMNS} from ${s}.notes where id = $1`, [
+          id,
+        ]);
+        const row = rows[0];
+        if (!row) return undefined;
+        return toNote(row, (await sourcesOf(client, [id])).get(id) ?? []);
+      });
     },
 
     async list() {
-      const { rows } = await pool.query<NoteRow>(`select ${NOTE_COLUMNS} from ${s}.notes order by id`);
-      const sources = await sourcesOf(
-        pool,
-        rows.map((r) => r.id),
-      );
-      return rows.map((r) => toNote(r, sources.get(r.id) ?? []));
+      return inSnapshot(async (client) => {
+        const { rows } = await client.query<NoteRow>(`select ${NOTE_COLUMNS} from ${s}.notes order by id`);
+        const sources = await sourcesOf(
+          client,
+          rows.map((r) => r.id),
+        );
+        return rows.map((r) => toNote(r, sources.get(r.id) ?? []));
+      });
     },
 
     async create(note) {
+      refuseNul(note);
       await inTransaction(async (client) => {
         await client.query(insertNote, noteParams(note));
         await writeSources(client, note);
@@ -222,6 +278,7 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
     },
 
     async update(note, expectedVersion) {
+      refuseNul(note);
       return inTransaction(async (client) => {
         const { rows } = await client.query<NoteRow>(
           `select ${NOTE_COLUMNS} from ${s}.notes where id = $1 for update`,
@@ -230,11 +287,12 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
         const old = rows[0];
         if (!old || old.version !== expectedVersion) return false;
         const previous = toNote(old, (await sourcesOf(client, [note.id])).get(note.id) ?? []);
-        await client.query(
-          `insert into ${s}.note_versions (note_id, version, note, edited_by) values ($1, $2, $3, $4)
-           on conflict (note_id, version) do update set note = excluded.note, edited_by = excluded.edited_by`,
-          [note.id, previous.version, JSON.stringify(previous), note.createdBy],
-        );
+        // A plain insert: two updates from one version can't both keep their history, so the second fails.
+        await client.query(`insert into ${s}.note_versions (note_id, version, note) values ($1, $2, $3)`, [
+          note.id,
+          previous.version,
+          JSON.stringify(previous),
+        ]);
         const params = noteParams(note);
         await client.query(
           `update ${s}.notes set scope = $2, title = $3, body = $4, entity = $5, tags = $6, audience = $7, owner = $8,
@@ -332,19 +390,29 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
     },
 
     async search(query: SearchQuery): Promise<SearchHit[]> {
-      const terms = queryTerms(query.text);
-      if (terms.length === 0 || query.readers.length === 0 || query.limit <= 0) return [];
-      const tsquery = terms.map((t) => `${t}:*`).join(" | ");
-      const params: unknown[] = [tsquery, Math.min(query.limit, 1000)];
-      // Each reader must hold one of the note's audience tokens.
-      const filters = query.readers.map((reader) => {
-        params.push(reader.map((t) => t.toLowerCase()));
-        return `exists (select 1 from unnest(n.audience) a where lower(a) = any($${params.length}::text[]))`;
+      const tsquery = toTsquery(query.text);
+      const limit = Math.floor(Number(query.limit));
+      if (!tsquery || query.readers.length === 0 || !Number.isFinite(limit) || limit <= 0) return [];
+      const params: unknown[] = [tsquery, Math.min(limit, 1000)];
+      // Each reader must hold one of the note's audience tokens, compared as canRead compares them. Readers
+      // with the same tokens need only one check.
+      const readerSets = new Map<string, string[]>();
+      for (const reader of query.readers) {
+        const tokens = [...new Set(reader.map(normalizeToken))].sort();
+        readerSets.set(JSON.stringify(tokens), tokens);
+      }
+      const filters = [...readerSets.values()].map((tokens) => {
+        params.push(tokens);
+        return `exists (select 1 from unnest(n.audience) a
+                  where (case when a = 'group:memory:everyone' then 'public'
+                              when a like 'user:%' then 'user:' || lower(substr(a, 6))
+                              else a end) = any($${params.length}::text[]))`;
       });
       const { rows } = await pool.query<{ id: string; score: number }>(
         `select n.id, ts_rank_cd(n.search, q) as score
            from ${s}.notes n, to_tsquery('simple', $1) q
-          where n.search @@ q and ${filters.join(" and ")}
+          where n.search @@ q and n.superseded_by is null
+            and n.status in ('approved', 'proposed', 'stale') and ${filters.join(" and ")}
           order by score desc, n.id
           limit $2`,
         params,

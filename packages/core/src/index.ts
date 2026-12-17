@@ -46,5 +46,5 @@ export {
   type WriteContext,
 } from "./options.js";
 export { defaultFormat, weightedRanker } from "./rank.js";
-export { keywordSearch } from "./search.js";
+export { keywordSearch, terms } from "./search.js";
 export type * from "./types.js";
