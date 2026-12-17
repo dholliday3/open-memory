@@ -63,10 +63,13 @@ const SCOPE_RANK = (s: string) => (s === "personal" ? 0 : s === "company" ? 2 : 
  * Runs a scenario through the library API: a fake clock, a scripted model that makes exactly the tool
  * calls the scenario names, and an independent oracle that checks every stored and recalled note.
  */
-export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
+export async function runScenario(
+  scenario: Scenario,
+  run: { storage?: Storage } = {},
+): Promise<ScenarioResult> {
   const people = structuredClone(scenario.people);
   const oracle = new Oracle(people, scenario.rooms);
-  const storage: Storage = memoryStorage();
+  const storage: Storage = run.storage ?? memoryStorage();
   const world: HookWorld = { notes: [] };
   let now = new Date("2026-01-01T09:00:00.000Z");
   let counter = 0;

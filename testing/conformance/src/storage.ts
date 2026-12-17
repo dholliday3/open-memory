@@ -1,0 +1,253 @@
+import type { Note, Proposal, Storage } from "@open-memory/core";
+import { describe, expect, it } from "vitest";
+
+/** A valid note for the suite; override any field. */
+export function sampleNote(over: Partial<Note> = {}): Note {
+  return {
+    id: "pricing-floor-a1b2c3",
+    title: "Pro floor price",
+    scope: "personal",
+    audience: ["user:ana@acme.test"],
+    owner: "user:ana@acme.test",
+    sources: [
+      { uri: "doc:pricing-v1", citedAt: "2026-03-01T10:00:00.000Z", audience: ["group:memory:sales"] },
+    ],
+    tags: ["pricing"],
+    validFrom: "2026-03-01T10:00:00.000Z",
+    status: "approved",
+    pinned: false,
+    createdBy: "user:ana@acme.test",
+    version: 1,
+    body: "The Pro plan's floor price is $40.\n\n---\n\nA line that looks like front matter, kept as text.\n",
+    ...over,
+  };
+}
+
+export function sampleProposal(over: Partial<Proposal> = {}): Proposal {
+  return {
+    id: "prop-1",
+    noteId: "pricing-floor-a1b2c3",
+    targetScope: "department:sales",
+    proposedBy: "user:ana@acme.test",
+    proposedAt: "2026-03-01T10:00:00.000Z",
+    ...over,
+  };
+}
+
+export interface ConformanceOptions {
+  /**
+   * For a storage that keeps data beyond the process: a second storage over the same data as `s`, as a
+   * new process would open it. Turns on the tests that reopen data and race two instances.
+   */
+  reopen?: (s: Storage) => Promise<Storage> | Storage;
+}
+
+/**
+ * The contract every `Storage` must meet. Call it from a test file with a factory that returns a fresh,
+ * empty storage each time.
+ */
+export function storageConformance(
+  name: string,
+  make: () => Promise<Storage> | Storage,
+  options: ConformanceOptions = {},
+): void {
+  const { reopen } = options;
+  describe(`storage conformance: ${name}`, () => {
+    it.skipIf(!reopen)("keeps everything when opened again", async () => {
+      const s = await make();
+      const n = sampleNote();
+      await s.create(n);
+      await s.update({ ...n, body: "v2", version: 2 }, 1);
+      await s.createProposal(sampleProposal());
+      await s.appendLog({ at: "2026-03-01T10:00:00.000Z", principal: "user:ana@acme.test", action: "write" });
+      await s.putOperation("op-1", "done");
+      const again = await (reopen as NonNullable<typeof reopen>)(s);
+      expect(await again.get(n.id)).toEqual({ ...n, body: "v2", version: 2 });
+      expect((await again.versions(n.id)).map((v) => v.version)).toEqual([1]);
+      expect((await again.listProposals()).map((p) => p.id)).toEqual([sampleProposal().id]);
+      expect(await again.readLog()).toHaveLength(1);
+      expect(await again.getOperation("op-1")).toBe("done");
+    });
+
+    it.skipIf(!reopen)("lets exactly one of two instances' racing updates win", async () => {
+      const a = await make();
+      const b = await (reopen as NonNullable<typeof reopen>)(a);
+      const n = sampleNote();
+      await a.create(n);
+      const results = await Promise.all([
+        a.update({ ...n, body: "A", version: 2 }, 1),
+        b.update({ ...n, body: "B", version: 2 }, 1),
+        a.update({ ...n, body: "C", version: 2 }, 1),
+        b.update({ ...n, body: "D", version: 2 }, 1),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect((await b.get(n.id))?.version).toBe(2);
+      expect((await a.versions(n.id)).map((v) => v.version)).toEqual([1]);
+    });
+
+    it("creates, gets and lists notes, returning equal copies", async () => {
+      const s = await make();
+      const n = sampleNote();
+      await s.create(n);
+      expect(await s.get(n.id)).toEqual(n);
+      expect(await s.list()).toEqual([n]);
+      const got = (await s.get(n.id)) as Note;
+      got.title = "changed";
+      got.audience.push("public");
+      expect(await s.get(n.id)).toEqual(n);
+      expect(await s.get("nope")).toBeUndefined();
+    });
+
+    it("refuses a second note with the same id", async () => {
+      const s = await make();
+      await s.create(sampleNote());
+      await expect(s.create(sampleNote({ title: "Other" }))).rejects.toThrow();
+      expect((await s.get(sampleNote().id))?.title).toBe("Pro floor price");
+    });
+
+    it("keeps every field, including optional ones and odd text", async () => {
+      const s = await make();
+      const n = sampleNote({
+        id: "full-note-1",
+        scope: "company",
+        audience: ["public"],
+        title: 'Quotes "and" colons: yes # not a comment',
+        entity: "acme",
+        invalidAt: "2027-01-01T00:00:00.000Z",
+        supersededBy: "next-note-1",
+        status: "stale",
+        pinned: true,
+        checkedAt: "2026-04-01T00:00:00.000Z",
+        tags: [],
+        sources: [
+          {
+            uri: "conversation:channel:c1/m1",
+            citedAt: "2026-03-01T10:00:00.000Z",
+            excerpt: "said: ---",
+            untrusted: true,
+            audience: ["user:ana@acme.test", "user:ben@acme.test"],
+          },
+        ],
+        body: "Ünïcödé, emoji 🎉, and\r\nWindows line endings.\n",
+      });
+      await s.create(n);
+      expect(await s.get(n.id)).toEqual(n);
+    });
+
+    it("updates only from the expected version, and keeps earlier versions oldest first", async () => {
+      const s = await make();
+      const v1 = sampleNote();
+      await s.create(v1);
+      const v2 = { ...v1, body: "Floor is $45.", version: 2 };
+      expect(await s.update(v2, 1)).toBe(true);
+      expect(await s.update({ ...v1, body: "lost", version: 2 }, 1)).toBe(false);
+      const v3 = { ...v2, body: "Floor is $50.", version: 3 };
+      expect(await s.update(v3, 2)).toBe(true);
+      expect(await s.get(v1.id)).toEqual(v3);
+      expect((await s.versions(v1.id)).map((n) => n.body)).toEqual([v1.body, v2.body]);
+      expect(await s.update(sampleNote({ id: "missing-1" }), 1)).toBe(false);
+      expect(await s.versions("missing-1")).toEqual([]);
+    });
+
+    it("lets exactly one of two racing updates win", async () => {
+      const s = await make();
+      const n = sampleNote();
+      await s.create(n);
+      const results = await Promise.all([
+        s.update({ ...n, body: "A", version: 2 }, 1),
+        s.update({ ...n, body: "B", version: 2 }, 1),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect((await s.get(n.id))?.version).toBe(2);
+    });
+
+    it("moves a note between scopes on update", async () => {
+      const s = await make();
+      const n = sampleNote();
+      await s.create(n);
+      const moved = { ...n, scope: "company" as const, audience: ["public"], version: 2 };
+      expect(await s.update(moved, 1)).toBe(true);
+      expect(await s.get(n.id)).toEqual(moved);
+      expect(await s.list()).toHaveLength(1);
+    });
+
+    it("deletes a note with its versions", async () => {
+      const s = await make();
+      const n = sampleNote();
+      await s.create(n);
+      await s.update({ ...n, version: 2, body: "v2" }, 1);
+      await s.delete(n.id);
+      expect(await s.get(n.id)).toBeUndefined();
+      expect(await s.list()).toEqual([]);
+      expect(await s.versions(n.id)).toEqual([]);
+      await s.delete(n.id);
+      await s.create(sampleNote({ body: "again" }));
+      expect((await s.get(n.id))?.body).toBe("again");
+    });
+
+    it("keeps proposals", async () => {
+      const s = await make();
+      const p = sampleProposal();
+      await s.createProposal(p);
+      await expect(s.createProposal(p)).rejects.toThrow();
+      expect(await s.getProposal("prop-1")).toEqual(p);
+      const decided = {
+        ...p,
+        decision: "approve" as const,
+        decidedBy: "user:lead@acme.test",
+        decidedAt: p.proposedAt,
+      };
+      await s.updateProposal(decided);
+      expect(await s.listProposals()).toEqual([decided]);
+      expect(await s.getProposal("nope")).toBeUndefined();
+    });
+
+    it("appends to the log in order", async () => {
+      const s = await make();
+      const a = {
+        at: "2026-03-01T10:00:00.000Z",
+        principal: "user:ana@acme.test",
+        action: "write" as const,
+        noteId: "n1",
+        detail: { scope: "company", narrowed: true, count: 2 },
+      };
+      const b = { at: "2026-03-01T10:01:00.000Z", principal: "system:lint", action: "lint" as const };
+      await s.appendLog(a);
+      await s.appendLog(b);
+      expect(await s.readLog()).toEqual([a, b]);
+    });
+
+    it("keeps operation results by key", async () => {
+      const s = await make();
+      expect(await s.getOperation("k1")).toBeUndefined();
+      await s.putOperation("k1", '{"id":"n1"}');
+      await s.putOperation("user:a|op|x/../y", "2");
+      expect(await s.getOperation("k1")).toBe('{"id":"n1"}');
+      expect(await s.getOperation("user:a|op|x/../y")).toBe("2");
+    });
+
+    it("searches only what every reader can read, up to the limit", async () => {
+      const s = await make();
+      if (!s.search) return;
+      await s.create(sampleNote());
+      await s.create(
+        sampleNote({
+          id: "open-1",
+          scope: "company",
+          audience: ["public"],
+          title: "Floor plan",
+          body: "The floor plan.",
+        }),
+      );
+      const ana = ["user:ana@acme.test", "public"];
+      const ben = ["user:ben@acme.test", "public"];
+      expect((await s.search({ text: "floor", readers: [ana], limit: 10 })).map((h) => h.id).sort()).toEqual(
+        ["open-1", "pricing-floor-a1b2c3"].sort(),
+      );
+      expect((await s.search({ text: "floor", readers: [ana, ben], limit: 10 })).map((h) => h.id)).toEqual([
+        "open-1",
+      ]);
+      expect(await s.search({ text: "floor", readers: [ana], limit: 1 })).toHaveLength(1);
+    });
+  });
+}

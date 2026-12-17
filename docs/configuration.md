@@ -52,6 +52,35 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 | `models` | none | `{ assist?: Assistant }` for the model-assisted steps |
 | `clock`, `ids`, `logger`, `tracer` | system clock, slug plus 6 random hex characters, silent, none | For tests and for your own logging and tracing |
 
+### File storage (`@open-memory/files`)
+
+`files({ dir, git?, logger?, lockWaitMs? })` keeps notes in a folder that people can read and edit:
+
+```
+memory/
+  company/<id>.md               one note per file, front matter on top
+  departments/<name>/<id>.md
+  personal/<email>/<id>.md
+  <each folder>/index.md        generated list of live notes; don't edit it
+  log.md                        append-only log, one JSON entry per line
+  .open-memory/                 state, earlier versions, proposals; ignored by people
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `dir` | **required** | The memory folder. It's created if missing |
+| `git` | `false` | `true` (or `{ author: { name, email }, sharedRepo }`) commits each logged change. If the folder isn't in a repository, one is started there. If it's inside another repository (your app's, say), nothing is committed and you get a warning, because every note, personal ones included, would land in that repository's history and wherever it's pushed. Set `sharedRepo: true` to commit there anyway; only paths inside the memory folder are committed, never your own staged work |
+| `logger` | silent | Gets a warning for each file it can't read, once per problem |
+| `lockWaitMs` | 10000 | How long a write waits for another process holding the folder's lock |
+
+**People editing files.** A change to a note's file is picked up on the next read: it becomes a new version (the old one is kept), the file is left as the person saved it, and the log records the edit as `by: hand`. A new file in the right folder is adopted; a deleted file is forgotten.
+
+A file the library can't read is left out of every read, kept untouched, and reported by `open-memory check <dir>` and `storage.problems()`: broken front matter, an id that doesn't match its file name, a note in the wrong folder, the same id twice, a symbolic link (never followed), or a markdown file outside the note folders. If a note's file is renamed, or its folder can't be read, the note is left out but not forgotten; putting the file back brings it back with its history.
+
+**Ids** are file names: letters, digits, `-` and `_`, up to 128 characters. `index` is reserved, and two ids that differ only in case count as the same id, since macOS and Windows would give them one file. The default ids always qualify.
+
+**Two things to know.** Anyone who can write to the memory folder can change who may read a note, because the audience is in the file; treat write access to the folder as admin access. And with `git: true`, forgetting a note removes its file and versions from the folder, but git history still has them; rewrite history if a note must be gone for good.
+
 ### Writing
 
 | Option | Default | What it does |

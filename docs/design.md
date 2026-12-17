@@ -216,7 +216,7 @@ The core has no eve dependency, so other runtimes can use it through the same ca
 | `proposals` | note id, target scope, proposed by, decided by, decision, decided at |
 | `log` | time, principal, action, note id, detail |
 
-In the file tier, the same data is a git repository: one markdown file per note with its front matter, the index generated per scope, the log as an append-only file, and versions as git history.
+In the file tier, the same data is a git repository: one markdown file per note with its front matter, the index generated per scope, the log as an append-only file, and versions kept beside the notes (and in git history when git is on).
 
 ## 10. Built on what works
 
