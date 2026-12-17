@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Access, actorOf, canRead, roomKey, userToken } from "./access.js";
 import { fromRoom } from "./audience.js";
 import { OpenMemoryError, Refusal } from "./errors.js";
-import type { LogEntry, RankCandidate, SearchHit } from "./interfaces.js";
+import type { LogEntry, Proposal, RankCandidate, SearchHit } from "./interfaces.js";
 import { departmentOf, isIsoDate, isScope } from "./note.js";
 import { DEFAULTS, type ResolvedOptions } from "./options.js";
 import { defaultFormat, weightedRanker } from "./rank.js";
@@ -59,6 +59,35 @@ export interface EditResult {
   superseded?: Note;
   narrowedFrom?: Scope;
   replayed?: boolean;
+}
+
+export interface ProposeInput {
+  principal: Principal;
+  /** Where the proposal is made. Default: a DM with the principal. */
+  room?: Room;
+  noteId: string;
+  /** A department or `company`: where the note should be read. */
+  scope: Scope;
+}
+
+export interface DecideInput {
+  principal: Principal;
+  /** Where the decision is made. Default: a DM with the principal. */
+  room?: Room;
+  proposalId: string;
+  decision: "approve" | "reject";
+  reason?: string;
+}
+
+export interface DecideResult {
+  proposal: Proposal;
+  /** The note's id, scope and version after the decision. The body isn't returned. */
+  note: Pick<Note, "id" | "scope" | "version">;
+}
+
+export interface PendingProposal {
+  proposal: Proposal;
+  note: Note;
 }
 
 export interface RecallInput {
@@ -177,7 +206,7 @@ export class Operations {
         "not_granted",
         scope === "personal"
           ? "You don't have a grant to write notes (notes.write:personal)."
-          : `You can't write ${scope} notes directly. Write it as a personal note, or ask someone with the grant.`,
+          : `You can't write ${scope} notes directly. Write it as a personal note and propose it for ${scope}, or ask someone with the grant.`,
       );
   }
 
@@ -236,7 +265,7 @@ export class Operations {
       throw new OpenMemoryError("bad_request", "tags must be a list of strings.", ["tags"]);
   }
 
-  private requireSources(scope: Scope, sources: SourceInput[]): void {
+  private requireSources(scope: Scope, sources: readonly unknown[]): void {
     const rule = this.config.write.requireSources;
     const needed = rule === true || (rule === "shared" && scope !== "personal");
     if (needed && sources.length === 0)
@@ -255,7 +284,11 @@ export class Operations {
     principal: Principal,
     room: Room,
     sources: SourceInput[],
-  ): Promise<{ audience: AudienceToken[] | "unknown"; refs: SourceRef[] }> {
+  ): Promise<{
+    audience: AudienceToken[] | "unknown";
+    refs: SourceRef[];
+    roomAudience: AudienceToken[] | "unknown";
+  }> {
     const roomAudience = await access.roomAudience(room);
     const resolver = this.config.audience ?? fromRoom();
     let each: Array<AudienceToken[] | "unknown">;
@@ -284,7 +317,7 @@ export class Operations {
       }
       audience = await access.meet(audience, r.audience as AudienceToken[]);
     }
-    return { audience, refs };
+    return { audience, refs, roomAudience };
   }
 
   /**
@@ -461,7 +494,7 @@ export class Operations {
     const filter = this.config.recall.filter;
     return (await this.config.storage.list()).filter((n) => {
       if (!live(n, this.config.clock()) || !canRead(n.audience, readers)) return false;
-      if (n.status !== "approved" && n.status !== "stale") return false;
+      if (n.status !== "approved" && n.status !== "stale" && n.status !== "proposed") return false;
       if (filter && !safeFilter(filter, n, room)) return false;
       if (entity !== undefined && n.entity === entity) return true;
       const have = terms(n.title);
@@ -507,7 +540,11 @@ export class Operations {
         if (dupes.length > 0) return { written: false, duplicates: dupes };
       }
 
-      const { audience: fromSources, refs } = await this.sourceAudience(access, principal, room, sources);
+      const {
+        audience: fromSources,
+        refs,
+        roomAudience,
+      } = await this.sourceAudience(access, principal, room, sources);
       const placed = await this.place(access, principal, requested, fromSources);
       await this.requireGrant(principal, access, placed.scope);
       const now = this.now();
@@ -526,6 +563,7 @@ export class Operations {
         createdBy: actorOf(principal),
         version: 1,
         body: input.body,
+        origin: roomAudience === "unknown" ? "unknown" : [...roomAudience],
       };
       if (input.entity !== undefined) note.entity = input.entity;
       note = await this.hook(note, principal, room, access);
@@ -595,7 +633,12 @@ export class Operations {
           "not_found",
           `Note "${old.id}" is archived or replaced; edit the current note instead.`,
         );
-      const { audience: fromSources, refs } = await this.sourceAudience(access, principal, room, sources);
+      const {
+        audience: fromSources,
+        refs,
+        roomAudience,
+      } = await this.sourceAudience(access, principal, room, sources);
+      const origin = await this.joinOrigin(access, principal, old.origin, roomAudience);
       const now = this.now();
       if (input.change === "fact") this.requireSources(old.scope, sources);
       // An edit, a fix or a changed fact, keeps the note's readers, so its evidence (and the room it was
@@ -633,6 +676,8 @@ export class Operations {
           createdBy: actorOf(principal),
           version: 1,
         };
+        if (origin === undefined) delete fresh.origin;
+        else fresh.origin = origin;
         delete fresh.invalidAt;
         delete fresh.supersededBy;
         if (input.entity !== undefined) fresh.entity = input.entity;
@@ -647,6 +692,7 @@ export class Operations {
             "The note changed while you were editing it. Read it again and redo the change.",
           );
         }
+        await this.closeProposals(old.id, principal, "The note was replaced by a newer one.");
         await this.log({
           principal: actorOf(principal),
           action: "edit",
@@ -676,6 +722,8 @@ export class Operations {
         checkedAt: now,
         version: old.version + 1,
       };
+      if (origin === undefined) delete next.origin;
+      else next.origin = origin;
       if (input.entity !== undefined) next.entity = input.entity;
       next = await this.hook(next, principal, room, access, "edit");
       if (next.scope !== old.scope) await this.requireGrant(principal, access, next.scope);
@@ -696,6 +744,361 @@ export class Operations {
     });
   }
 
+  /**
+   * The conversations a note has been worked on in: who could read all of them. An edit made where only the
+   * editor reads (their own DM) adds no limit, because it's the editor's own words. Taking the meet there would
+   * turn any note into one that looks written in its owner's DM, which the own-words rule would then share.
+   */
+  private async joinOrigin(
+    access: Access,
+    principal: Principal,
+    old: Note["origin"],
+    room: AudienceToken[] | "unknown",
+  ): Promise<Note["origin"]> {
+    if (old === undefined) return undefined;
+    if (old === "unknown" || room === "unknown") return "unknown";
+    if (room.length === 1 && room[0]?.toLowerCase() === userToken(principal.email)) return [...old];
+    return access.meet(old, room);
+  }
+
+  /** Closes the pending proposals of a note that was replaced, archived or forgotten. */
+  private async closeProposals(noteId: string, principal: Principal, reason: string): Promise<void> {
+    for (const p of await this.config.storage.listProposals())
+      if (p.noteId === noteId && p.decision === undefined)
+        await this.config.storage.updateProposal({
+          ...p,
+          decision: "reject",
+          decidedBy: actorOf(principal),
+          decidedAt: this.now(),
+          reason,
+        });
+  }
+
+  /** Whether the principal may propose notes for a scope. */
+  private async mayPropose(principal: Principal, access: Access, scope: Scope): Promise<boolean> {
+    if (await this.mayWriteDirect(principal, access, scope)) return true;
+    if (scope === "company") return this.holds(principal, access, "notes.propose:company");
+    const dept = departmentOf(scope) as string;
+    if (await this.holds(principal, access, `notes.propose:dept:${dept}`)) return true;
+    // notes.propose:dept: into your own departments only.
+    return (
+      (await this.holds(principal, access, "notes.propose:dept")) &&
+      (await access.groupsOf(principal)).includes(`dept-${dept}`)
+    );
+  }
+
+  /** Whether the principal may approve or reject proposals for a scope. */
+  private async mayDecide(principal: Principal, access: Access, scope: Scope): Promise<boolean> {
+    if (scope === "company") return this.holds(principal, access, "notes.edit:company");
+    return this.holds(principal, access, `notes.approve:dept:${departmentOf(scope) as string}`);
+  }
+
+  /**
+   * Who a note could be promoted to: everyone who could read every source it cites (looked up again now)
+   * and the conversation it was written in. `null` means nothing limits it. A personal note written where
+   * only its owner could read the conversation (their own DM) counts the conversation as the owner's own
+   * words, which the owner may share by proposing.
+   */
+  private async ceiling(
+    access: Access,
+    principal: Principal,
+    room: Room,
+    note: Note,
+  ): Promise<AudienceToken[] | "unknown" | null> {
+    const origin = note.origin;
+    if (origin === undefined || origin === "unknown") return "unknown";
+    const ownWords =
+      note.scope === "personal" &&
+      note.owner.startsWith("user:") &&
+      origin.length === 1 &&
+      origin[0]?.toLowerCase() === note.owner.toLowerCase();
+    let ceiling: AudienceToken[] | null = ownWords ? null : [...origin];
+    if (note.sources.length > 0) {
+      const roomAudience = await access.roomAudience(room);
+      const resolver = this.config.audience ?? fromRoom();
+      let each: Array<AudienceToken[] | "unknown">;
+      try {
+        each = await resolver.audienceOf(
+          note.sources.map((s) => ({ uri: s.uri, citedAt: s.citedAt })),
+          { principal, room, roomAudience },
+        );
+      } catch (error) {
+        this.config.logger.warn?.("audience resolver failed", { error: String(error) });
+        each = note.sources.map(() => "unknown");
+      }
+      for (const [i, ref] of note.sources.entries()) {
+        let a = each[i];
+        // A conversation elsewhere can't be looked up from here; who could read it then still holds.
+        if ((!Array.isArray(a) || a.length === 0) && ref.uri.startsWith("conversation:")) a = ref.audience;
+        if (!Array.isArray(a) || a.length === 0) return "unknown";
+        // The owner's own DM: their own words again.
+        if (
+          ownWords &&
+          ref.uri.startsWith("conversation:") &&
+          a.length === 1 &&
+          a[0]?.toLowerCase() === note.owner.toLowerCase()
+        )
+          continue;
+        ceiling = ceiling === null ? [...a] : await access.meet(ceiling, a);
+      }
+    }
+    return ceiling;
+  }
+
+  /** Whether everyone in `audience` could read up to `ceiling`. */
+  private async within(
+    access: Access,
+    ceiling: AudienceToken[] | null,
+    audience: readonly AudienceToken[],
+  ): Promise<boolean> {
+    if (ceiling === null) return true;
+    for (const t of audience) if (!(await access.covers(ceiling, t))) return false;
+    return true;
+  }
+
+  /**
+   * Asks for a note to be read more widely: a personal note in a department or the company, or a
+   * department note in the company. Someone with the grant then approves or rejects it. Proposing again
+   * for the same scope while one is pending returns that proposal.
+   */
+  async propose(input: ProposeInput): Promise<Proposal> {
+    this.checkCall(input?.principal, input?.room);
+    const { principal } = input;
+    const room: Room = input.room ?? { kind: "dm", principal };
+    return this.run("propose", principal, async () => {
+      const target = input.scope;
+      if (!isScope(target) || target === "personal")
+        throw new OpenMemoryError("bad_request", "scope must be company or department:<name>.", ["scope"]);
+      const dept = departmentOf(target);
+      if (dept !== undefined && !this.config.departments.includes(dept))
+        throw new OpenMemoryError("bad_request", `There's no department "${dept}".`, ["scope"]);
+      const access = new Access(this.config);
+      const note = await this.changeable(access, principal, input.noteId, room);
+      if (note.status === "archived" || note.supersededBy)
+        throw new Refusal(
+          "not_found",
+          `Note "${note.id}" is archived or replaced; propose the current note.`,
+        );
+      if (note.scope === target)
+        throw new OpenMemoryError("bad_request", `"${note.title}" is already a ${target} note.`, ["scope"]);
+      if (note.scope === "company")
+        throw new OpenMemoryError("bad_request", "A company note is already read by everyone.", ["scope"]);
+      if (note.scope !== "personal" && target !== "company")
+        throw new OpenMemoryError(
+          "bad_request",
+          "A department note can only be proposed for the company; to move it to another department, write a new note there.",
+          ["scope"],
+        );
+      let pending = (await this.config.storage.listProposals()).filter(
+        (p) => p.noteId === note.id && p.decision === undefined,
+      );
+      // A decision that was saved on the note but not on its proposal (a crash between the two) leaves a
+      // proposal pending for a note that isn't proposed. Close it rather than let it block.
+      if (note.status !== "proposed" && pending.length > 0) {
+        await this.closeProposals(note.id, principal, "Left pending after the note was decided.");
+        pending = [];
+      }
+      const same = pending.find((p) => p.targetScope === target && p.proposedBy === actorOf(principal));
+      if (same && same.noteVersion === note.version) return same;
+      if (pending.length > 0 && !same)
+        throw new OpenMemoryError(
+          "bad_request",
+          `"${note.title}" already has a proposal waiting for a decision.`,
+          ["noteId"],
+        );
+      if (!(await this.mayPropose(principal, access, target)))
+        throw new Refusal(
+          "not_granted",
+          dept !== undefined
+            ? `You can propose notes only for your own departments (notes.propose:dept), and you're not in ${dept}.`
+            : "You don't have a grant to propose company notes (notes.propose:company).",
+        );
+      this.requireSources(target, note.sources);
+      const ceiling = await this.ceiling(access, principal, room, note);
+      if (
+        ceiling === "unknown" ||
+        !(await this.within(access, ceiling, access.scopeAudience(target, principal)))
+      )
+        throw new Refusal(
+          "audience_too_wide",
+          ceiling === "unknown"
+            ? note.origin === undefined
+              ? `"${note.title}" was written before notes recorded where they came from, so it can't be shared more widely. Write it again as a new note.`
+              : `Who can read the sources of "${note.title}", or the conversation it came from, can't be worked out, so it can't be shared more widely. Cite documents the ${target} readers can open.`
+            : `Not everyone in ${target} can read what "${note.title}" is based on (its sources or the conversation it came from), so it can't be shared there.`,
+        );
+      const now = this.now();
+      const proposal: Proposal = same
+        ? { ...same, noteVersion: note.version + (note.status === "proposed" ? 0 : 1), proposedAt: now }
+        : {
+            id: `prop-${randomBytes(6).toString("hex")}`,
+            noteId: note.id,
+            targetScope: target,
+            proposedBy: actorOf(principal),
+            proposedAt: now,
+            noteVersion: note.version + (note.status === "proposed" ? 0 : 1),
+          };
+      if (note.status !== "proposed") {
+        const marked: Note = { ...note, status: "proposed", version: note.version + 1 };
+        if (!(await this.config.storage.update(marked, note.version)))
+          throw new Refusal(
+            "stale_version",
+            "The note changed just now. Read it again and propose it again.",
+          );
+      }
+      if (same) {
+        const current = await this.config.storage.getProposal(same.id);
+        if (current?.decision !== undefined)
+          throw new Refusal("stale_version", "This proposal was decided just now. Read it again.");
+        await this.config.storage.updateProposal(proposal);
+      } else await this.config.storage.createProposal(proposal);
+      await this.log({
+        principal: actorOf(principal),
+        action: "propose",
+        noteId: note.id,
+        detail: { proposal: proposal.id, scope: target },
+      });
+      return proposal;
+    });
+  }
+
+  /**
+   * Approves or rejects a proposal. Approving needs `notes.approve:dept:<name>` (or `notes.edit:company`),
+   * and is refused with `audience_too_wide` if the note's sources or conversation don't allow the scope,
+   * checked again now. Rejecting keeps the note personal to its owner. The proposer may also reject (withdraw)
+   * their own proposal. A repeat of the same decision by the same person returns it.
+   */
+  async decide(input: DecideInput): Promise<DecideResult> {
+    this.checkCall(input?.principal, input?.room);
+    const { principal } = input;
+    const room: Room = input.room ?? { kind: "dm", principal };
+    return this.run("decide", principal, async () => {
+      if (input.decision !== "approve" && input.decision !== "reject")
+        throw new OpenMemoryError("bad_request", 'decision must be "approve" or "reject".', ["decision"]);
+      if (input.reason !== undefined && typeof input.reason !== "string")
+        throw new OpenMemoryError("bad_request", "reason must be text.", ["reason"]);
+      const access = new Access(this.config);
+      const proposal =
+        typeof input.proposalId === "string"
+          ? await this.config.storage.getProposal(input.proposalId)
+          : undefined;
+      const withdrawing = input.decision === "reject" && proposal?.proposedBy === actorOf(principal);
+      if (!proposal || !(withdrawing || (await this.mayDecide(principal, access, proposal.targetScope))))
+        throw new Refusal(
+          proposal ? "not_granted" : "not_found",
+          proposal
+            ? `Deciding ${proposal.targetScope} proposals needs a grant (${proposal.targetScope === "company" ? "notes.edit:company" : `notes.approve:dept:${departmentOf(proposal.targetScope)}`}).`
+            : `There's no proposal "${input.proposalId}".`,
+        );
+      const note = await this.config.storage.get(proposal.noteId);
+      if (proposal.decision !== undefined) {
+        if (proposal.decision === input.decision && proposal.decidedBy === actorOf(principal) && note)
+          return { proposal, note: { id: note.id, scope: note.scope, version: note.version } };
+        throw new OpenMemoryError("bad_request", `This proposal was already ${proposal.decision}d.`, [
+          "proposalId",
+        ]);
+      }
+      if (!note || note.status === "archived" || note.supersededBy)
+        throw new Refusal(
+          "not_found",
+          "The proposed note is gone or replaced; the proposal can't be decided.",
+        );
+      if (
+        input.decision === "approve" &&
+        proposal.noteVersion !== undefined &&
+        note.version !== proposal.noteVersion
+      )
+        throw new Refusal(
+          "stale_version",
+          "The note changed after it was proposed. Ask its owner to propose it again so you decide on what's there now.",
+        );
+      const now = this.now();
+      let next: Note;
+      if (input.decision === "approve") {
+        const ceiling = await this.ceiling(access, principal, room, note);
+        if (ceiling === "unknown" || !(await this.within(access, ceiling, [userToken(principal.email)])))
+          throw new Refusal(
+            "audience_too_wide",
+            "You can't read everything this note is based on, so you can't approve sharing it. Ask someone who can.",
+          );
+        const audience = access.scopeAudience(proposal.targetScope, principal);
+        if (!(await this.within(access, ceiling, audience)))
+          throw new Refusal(
+            "audience_too_wide",
+            `Not everyone in ${proposal.targetScope} can read what this note is based on, so it can't be approved for them.`,
+          );
+        next = {
+          ...note,
+          scope: proposal.targetScope,
+          audience,
+          status: "approved",
+          // What the note rests on allows these readers; a later promotion starts from there. Own words with
+          // nothing else limiting them were shared with this audience only.
+          origin: ceiling === null ? [...audience] : [...ceiling],
+          version: note.version + 1,
+        };
+      } else
+        next = {
+          ...note,
+          status: note.status === "proposed" ? "approved" : note.status,
+          version: note.version + 1,
+        };
+      if (!(await this.config.storage.update(next, note.version)))
+        throw new Refusal(
+          "stale_version",
+          "The note changed just now. Read the proposal again and decide again.",
+        );
+      const decided: Proposal = {
+        ...proposal,
+        decision: input.decision,
+        decidedBy: actorOf(principal),
+        decidedAt: now,
+        ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      };
+      await this.config.storage.updateProposal(decided);
+      await this.log({
+        principal: actorOf(principal),
+        action: "decide",
+        noteId: note.id,
+        detail: { proposal: proposal.id, decision: input.decision, scope: next.scope },
+      });
+      return { proposal: decided, note: { id: next.id, scope: next.scope, version: next.version } };
+    });
+  }
+
+  /**
+   * Proposals waiting for a decision that the principal may decide and could read the sources of, each with
+   * its note, plus the principal's own pending proposals. Proposing shows the note to the people who may
+   * approve it, and to nobody else.
+   */
+  async proposals(input: { principal: Principal }): Promise<{
+    toDecide: PendingProposal[];
+    mine: PendingProposal[];
+  }> {
+    this.checkCall(input?.principal);
+    const { principal } = input;
+    return this.run("proposals", principal, async () => {
+      const access = new Access(this.config);
+      const room: Room = { kind: "dm", principal };
+      const me = actorOf(principal);
+      const toDecide: PendingProposal[] = [];
+      const mine: PendingProposal[] = [];
+      for (const proposal of await this.config.storage.listProposals()) {
+        if (proposal.decision !== undefined) continue;
+        const note = await this.config.storage.get(proposal.noteId);
+        if (note?.status !== "proposed" || note.supersededBy) continue;
+        if (proposal.proposedBy === me && canRead(note.audience, [await access.tokensOf(principal)]))
+          mine.push({ proposal, note });
+        else if (await this.mayDecide(principal, access, proposal.targetScope)) {
+          const ceiling = await this.ceiling(access, principal, room, note);
+          if (ceiling !== "unknown" && (await this.within(access, ceiling, [userToken(principal.email)])))
+            toDecide.push({ proposal, note });
+        }
+      }
+      return { toDecide, mine };
+    });
+  }
+
   async archive(input: { principal: Principal; room: Room; noteId: string }): Promise<Note> {
     this.checkCall(input?.principal, input?.room);
     const { principal } = input;
@@ -706,6 +1109,7 @@ export class Operations {
       const next: Note = { ...old, status: "archived", version: old.version + 1 };
       if (!(await this.config.storage.update(next, old.version)))
         throw new Refusal("stale_version", "The note changed meanwhile. Try again.");
+      await this.closeProposals(old.id, principal, "The note was archived.");
       await this.log({ principal: actorOf(principal), action: "archive", noteId: old.id });
       return next;
     });
@@ -735,6 +1139,7 @@ export class Operations {
             gone.push(older);
       }
       for (const n of gone) {
+        await this.closeProposals(n.id, principal, "The note was forgotten.");
         await this.config.storage.delete(n.id);
         await this.log({
           principal: actorOf(principal),
@@ -763,7 +1168,10 @@ export class Operations {
     const visible = stored.filter(
       (n) =>
         live(n, now) &&
-        (n.status === "approved" || (n.status === "stale" && include !== "exclude")) &&
+        // A proposed note is still read by its current audience until a decision widens it.
+        (n.status === "approved" ||
+          n.status === "proposed" ||
+          (n.status === "stale" && include !== "exclude")) &&
         canRead(n.audience, readers) &&
         (!filter || safeFilter(filter, n, room)),
     );

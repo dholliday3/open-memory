@@ -18,6 +18,7 @@ export function sampleNote(over: Partial<Note> = {}): Note {
     pinned: false,
     createdBy: "user:ana@acme.test",
     version: 1,
+    origin: ["public", "user:guest@partner.test"],
     body: "The Pro plan's floor price is $40.\n\n---\n\nA line that looks like front matter, kept as text.\n",
     ...over,
   };
@@ -30,6 +31,7 @@ export function sampleProposal(over: Partial<Proposal> = {}): Proposal {
     targetScope: "department:sales",
     proposedBy: "user:ana@acme.test",
     proposedAt: "2026-03-01T10:00:00.000Z",
+    noteVersion: 2,
     ...over,
   };
 }
@@ -118,6 +120,7 @@ export function storageConformance(
         status: "stale",
         pinned: true,
         checkedAt: "2026-04-01T00:00:00.000Z",
+        origin: "unknown",
         tags: [],
         sources: [
           {

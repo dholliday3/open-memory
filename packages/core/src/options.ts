@@ -550,10 +550,10 @@ function checkCapability(cap: string, departments: string[]): string | undefined
     "notes.edit:company",
   ];
   if (known.includes(cap)) return undefined;
-  const m = /^notes\.(approve|edit):dept:(.+)$/.exec(cap);
+  const m = /^notes\.(approve|edit|propose):dept:(.+)$/.exec(cap);
   if (m) {
     const dept = m[2] as string;
     return departments.includes(dept) ? undefined : `names department "${dept}", which isn't in departments`;
   }
-  return `isn't a notes capability; use one of ${known.join(", ")}, notes.approve:dept:<name> or notes.edit:dept:<name>`;
+  return `isn't a notes capability; use one of ${known.join(", ")}, notes.propose:dept:<name>, notes.approve:dept:<name> or notes.edit:dept:<name>`;
 }

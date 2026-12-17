@@ -16,10 +16,14 @@ export {
 } from "./note.js";
 export { type MemoryEvent, type OpenMemory, openMemory } from "./open-memory.js";
 export type {
+  DecideInput,
+  DecideResult,
   EditInput,
   EditResult,
   IndexEntry,
   IndexResult,
+  PendingProposal,
+  ProposeInput,
   RecalledNote,
   RecallInput,
   RecallResult,

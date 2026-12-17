@@ -1,9 +1,13 @@
-import type { LogEntry } from "./interfaces.js";
+import type { LogEntry, Proposal } from "./interfaces.js";
 import {
+  type DecideInput,
+  type DecideResult,
   type EditInput,
   type EditResult,
   type IndexResult,
   Operations,
+  type PendingProposal,
+  type ProposeInput,
   type RecallInput,
   type RecallResult,
   type SearchInput,
@@ -22,6 +26,14 @@ export interface OpenMemory {
   write(input: WriteInput): Promise<WriteResult>;
   /** Corrects a note (`change: "fix"`) or records that its fact changed (`change: "fact"`). */
   edit(input: EditInput): Promise<EditResult>;
+  /** Asks for a note to be read in a department or the whole company. A grant holder decides. */
+  propose(input: ProposeInput): Promise<Proposal>;
+  /** Approves or rejects a proposal. Approval can't widen a note past what its sources allow. */
+  decide(input: DecideInput): Promise<DecideResult>;
+  /** Proposals the principal may decide, and their own pending ones. */
+  proposals(input: {
+    principal: Principal;
+  }): Promise<{ toDecide: PendingProposal[]; mine: PendingProposal[] }>;
   /** Stops recalling a note; it stays in history. */
   archive(input: { principal: Principal; room: Room; noteId: string }): Promise<Note>;
   /** Deletes a note and its history. */
@@ -56,6 +68,9 @@ export function openMemory(options: OpenMemoryOptions): OpenMemory {
     config,
     write: (input) => ops.write(input),
     edit: (input) => ops.edit(input),
+    propose: (input) => ops.propose(input),
+    decide: (input) => ops.decide(input),
+    proposals: (input) => ops.proposals(input),
     archive: (input) => ops.archive(input),
     forget: (input) => ops.forget(input),
     recall: (input) => ops.recall(input),

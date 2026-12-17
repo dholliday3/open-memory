@@ -54,6 +54,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
 
+  testing/fixtures: {}
+
 packages:
 
   '@biomejs/biome@2.6.11':

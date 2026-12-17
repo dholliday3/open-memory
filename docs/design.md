@@ -179,8 +179,9 @@ The core has no eve dependency, so other runtimes can use it through the same ca
 ## 7. Operations
 
 - **Write:** create or update a note in a scope the writer may write to, with its sources. The audience is computed, never taken from input.
-- **Propose:** a draft aimed at a wider scope, waiting on an approver.
-- **Approve or reject:** by someone with the grant. Rejecting keeps the draft in the proposer's personal scope.
+- **Propose:** a draft aimed at a wider scope, waiting on an approver. It stays readable by its current audience while it waits.
+- **Approve or reject:** by someone with the grant. Rejecting keeps the draft in the proposer's personal scope. The proposer may reject (withdraw) their own proposal. A note edited after it was proposed must be proposed again (`stale_version`).
+- **How far a note can go:** each note records its `origin`, who could read the conversation it was written and edited in. Proposing and approving re-check every source now, together with the origin, and refuse a scope that someone in it couldn't read (`audience_too_wide`). The approver must be able to read them too. An edit made in the editor's own DM adds no limit. One exception, the owner's own words: a personal note written in its owner's DM, citing only that DM and documents, counts the DM as the owner's to share. Once approved, a note's origin becomes what its evidence allows, so a department note citing a public document can later go company-wide, while own words shared with a department stay there. A department note can only be proposed for the company, never moved to another department. What the agent said in that DM can include things the owner could read and others can't, so the approver is the check there. A note with no recorded origin can't be promoted.
 - **Edit:** people edit notes directly, in files or through the API. Each edit is a version. When a fact changes, rather than a typo being fixed, the old note gets `invalid_at` and `superseded_by` and the new note links back. Nothing true at some point is lost.
 - **Lint:**
   - re-check each note against its sources;

@@ -92,6 +92,18 @@ A file the library can't read is left out of every read, kept untouched, and rep
 | `write.directScopes` | preset | Scopes written without a proposal: personal and company in small, personal only in team |
 | `write.beforeWrite` | none | `(note, ctx) → note or Refusal`. Redact, classify, or refuse. It may narrow scope and may not widen it |
 
+**Proposals (team tier).** `propose({ principal, noteId, scope })` asks for a note to be read by a department or the company; `decide({ principal, proposalId, decision, reason })` approves or rejects it; `proposals({ principal })` lists those the principal may decide and their own. Who may do what:
+
+| Grant | Lets someone |
+|---|---|
+| `notes.propose:dept` | propose into departments they're in (`dept-<name>`) |
+| `notes.propose:dept:<name>` | propose into that department |
+| `notes.propose:company` | propose for the company |
+| `notes.approve:dept:<name>` | decide that department's proposals, and write and edit its notes directly |
+| `notes.edit:company` | decide company proposals, and write and edit company notes directly |
+
+Groups are read again on every call, so taking someone out of `dept-sales` takes away their access to sales notes on their next request.
+
 ### Recall
 
 | Option | Default | What it does |
