@@ -108,4 +108,36 @@ describe("note format", () => {
     expect(() => parseNote("just text")).toThrow(/no front matter/);
     expect(() => parseNote("---\nid: [unclosed\n---\n")).toThrow(/isn't valid YAML/);
   });
+
+  it("names misspelled fields instead of dropping them on the next save", () => {
+    const text = serializeNote(note).replace("superseded_by:", "superseeded_by:");
+    expect(() => parseNote(text)).toThrow(/superseeded_by \(isn't a note field/);
+  });
+
+  it("takes only strict ISO dates, so dates compare the same everywhere", () => {
+    for (const bad of ["1", "2026", "hello 2020", "12/31/2026", "2026-02-30", "2026-12-17T08:00:00"]) {
+      const text = serializeNote(note).replace(/valid_from: .*/, `valid_from: "${bad}"`);
+      expect(() => parseNote(text), bad).toThrow(/valid_from \(must be an ISO date\)/);
+    }
+    for (const good of ["2026-12-17", "2026-12-17T08:00Z", "2026-12-17T08:00:00.123-08:00"]) {
+      const text = serializeNote(note).replace(/valid_from: .*/, `valid_from: "${good}"`);
+      expect(parseNote(text).validFrom).toBe(good);
+    }
+  });
+
+  it("takes only real audience tokens and owners", () => {
+    const text = serializeNote(note)
+      .replace("audience:\n  - public", "audience:\n  - everyone\n  - group:x")
+      .replace("owner: user:sam@acme.test", "owner: public");
+    expect(() => parseNote(text)).toThrow(/audience \(must be a non-empty list of tokens.*owner \(must be/);
+  });
+
+  it("won't write a note it couldn't read back", () => {
+    expect(() => serializeNote({ ...note, title: "" })).toThrow(/title/);
+    expect(() => serializeNote({ ...note, version: 1.5 })).toThrow(/version/);
+  });
+
+  it("ignores a byte-order mark at the start of the file", () => {
+    expect(parseNote(`\uFEFF${serializeNote(note)}`)).toEqual(note);
+  });
 });

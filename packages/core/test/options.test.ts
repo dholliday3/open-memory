@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OpenMemoryError, type OpenMemoryOptions, openMemory } from "../src/index.js";
+import { DEFAULTS, OpenMemoryError, type OpenMemoryOptions, openMemory } from "../src/index.js";
 import { stubStorage } from "./stub-storage.js";
 
 const people = { U1: { name: "Ana", email: "ana@acme.test", groups: ["admins"] } };
@@ -76,7 +76,11 @@ describe("openMemory options", () => {
     });
     expect(team.config.write.directScopes).toEqual(["personal"]);
     expect(team.config.write.requireSources).toBe(false);
-    expect(team.config.grants).toEqual({ "notes.approve:dept:sales": ["sales-leads"] });
+    // Explicit grants override the preset key by key; the rest of the preset stays.
+    expect(team.config.grants["notes.approve:dept:sales"]).toEqual(["sales-leads"]);
+    expect(team.config.grants["notes.write:personal"]).toEqual(["everyone"]);
+    const noCompany = openMemory({ storage: stubStorage(), people, grants: { "notes.write:company": [] } });
+    expect(noCompany.config.grants["notes.write:company"]).toEqual([]);
   });
 
   it("leaves grants for other tools in the shared access config alone", () => {
@@ -98,5 +102,91 @@ describe("openMemory options", () => {
     const seen: string[] = [];
     a.on("write", () => seen.push("a"));
     expect(seen).toEqual([]);
+  });
+
+  it("reports bad options as the one config error, never a crash", () => {
+    const e = errorOf(() =>
+      openMemory({
+        storage: stubStorage(),
+        people,
+        tier: "team",
+        departments: 5,
+        grants: { "notes.approve:dept:sales": ["sales-leads"] },
+        lint: { autoApply: "duplicates" },
+      } as unknown as OpenMemoryOptions),
+    );
+    expect(e.fields).toEqual(["departments", "grants.notes.approve:dept:sales", "lint.autoApply"]);
+  });
+
+  it("names misspelled options instead of ignoring them", () => {
+    const e = errorOf(() =>
+      openMemory({
+        storage: stubStorage(),
+        people,
+        teir: "team",
+        write: { requireSorces: false },
+      } as unknown as OpenMemoryOptions),
+    );
+    expect(e.fields).toEqual(["teir", "write.requireSorces"]);
+  });
+
+  it("checks group names, duplicate emails and the shape of injected objects", () => {
+    const e = errorOf(() =>
+      openMemory({
+        storage: { ...stubStorage(), search: 5 },
+        people: {
+          U1: { email: "ana@acme.test", groups: ["group:x"] },
+          U2: { email: "ANA@acme.test", groups: ["Sales Leads"] },
+        },
+        grants: { "notes.write:company": [" "] },
+        logger: { info: 5 },
+        write: { directScopes: ["department"] },
+        recall: { rank: { weights: { toString: 1 } } },
+      } as unknown as OpenMemoryOptions),
+    );
+    expect(e.fields).toEqual([
+      "people.U1.groups",
+      "people.U2.email",
+      "people.U2.groups",
+      "grants.notes.write:company",
+      "logger.info",
+      "storage.search",
+      "write.directScopes",
+      "recall.rank.weights.toString",
+    ]);
+  });
+
+  it("matches people by email only and hands out groups nobody can change", async () => {
+    const m = openMemory({ storage: stubStorage(), people });
+    expect(await m.config.groupsOf({ id: "U1", email: "mallory@evil.test", kind: "user" })).toEqual([]);
+    expect(await m.config.groupsOf({ id: "constructor", email: "x@acme.test", kind: "user" })).toEqual([]);
+    expect(() => m.config.personByEmail("ana@acme.test")?.groups.push("ops")).toThrow(TypeError);
+    expect(await m.config.groupsOf({ id: "W9", email: "Ana@Acme.test", kind: "user" })).toEqual([
+      "everyone",
+      "admins",
+    ]);
+  });
+
+  it("gives a groups function's principals the everyone group too", async () => {
+    const m = openMemory({ storage: stubStorage(), groups: () => ["sales"] });
+    expect(await m.config.groupsOf({ id: "U1", email: "a@acme.test", kind: "user" })).toEqual([
+      "everyone",
+      "sales",
+    ]);
+  });
+
+  it("leaves the objects you pass in alone and keeps defaults fixed", () => {
+    const storage = { ...stubStorage(), cache: {} as Record<string, number> };
+    const logger = {
+      lines: [] as string[],
+      info(m: string) {
+        this.lines.push(m);
+      },
+    };
+    openMemory({ storage, people, logger });
+    storage.cache.x = 1;
+    logger.info("still works");
+    expect(logger.lines).toEqual(["still works"]);
+    expect(Object.isFrozen(DEFAULTS.weights)).toBe(true);
   });
 });

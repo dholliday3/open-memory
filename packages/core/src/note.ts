@@ -14,8 +14,57 @@ export function departmentOf(scope: Scope): string | undefined {
   return scope.startsWith("department:") ? scope.slice(11) : undefined;
 }
 
-const isIso = (v: unknown): v is string =>
-  typeof v === "string" && v.length > 0 && !Number.isNaN(Date.parse(v));
+const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+
+/** A strict ISO 8601 date (`2026-12-17`) or date-time with a zone (`2026-12-17T08:00:00Z`). */
+export function isIsoDate(v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  const m = ISO.exec(v);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return false;
+  if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59 || Number(m[6] ?? 0) > 59)) return false;
+  // A date-time needs a zone; a bare local time would compare differently on every machine.
+  return m[4] === undefined || /(?:Z|[+-]\d{2}:\d{2})$/.test(v);
+}
+const isIso = isIsoDate;
+
+/** `public`, `user:<email>`, `group:memory:<group>` or `group:<source>:<id>`. */
+export function isAudienceToken(v: unknown): v is string {
+  if (v === "public") return true;
+  if (typeof v !== "string") return false;
+  if (v.startsWith("user:")) return /^[^\s@]+@[^\s@]+$/.test(v.slice(5));
+  const m = /^group:([a-z0-9][a-z0-9_-]*):(\S+)$/.exec(v);
+  if (!m) return false;
+  return m[1] === "memory" ? NAME.test(m[2] as string) : true;
+}
+
+/** A note's owner: `user:<email>` or `group:memory:<group>`. */
+export function isOwner(v: unknown): v is string {
+  return isAudienceToken(v) && (v.startsWith("user:") || v.startsWith("group:memory:"));
+}
+
+const KNOWN_KEYS = new Set([
+  "id",
+  "title",
+  "scope",
+  "audience",
+  "owner",
+  "sources",
+  "entity",
+  "tags",
+  "valid_from",
+  "invalid_at",
+  "superseded_by",
+  "status",
+  "pinned",
+  "checked_at",
+  "created_by",
+  "version",
+]);
+const SOURCE_KEYS = new Set(["uri", "cited_at", "excerpt", "untrusted", "audience", "seen"]);
+const isTokenList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isAudienceToken);
 const isStringList = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string" && x.length > 0);
 
@@ -28,8 +77,14 @@ export function noteFromFrontMatter(fm: Record<string, unknown>, body: string, w
   req("id", typeof fm.id === "string" && fm.id.length > 0, "must be a non-empty string");
   req("title", typeof fm.title === "string" && fm.title.length > 0, "must be a non-empty string");
   req("scope", isScope(fm.scope), "must be personal, company or department:<name>");
-  req("audience", isStringList(fm.audience) && fm.audience.length > 0, "must be a non-empty list of tokens");
-  req("owner", typeof fm.owner === "string" && fm.owner.length > 0, "must be a non-empty string");
+  for (const key of Object.keys(fm))
+    if (!KNOWN_KEYS.has(key)) bad.push(`${key} (isn't a note field; check the spelling or remove it)`);
+  req(
+    "audience",
+    isTokenList(fm.audience) && fm.audience.length > 0,
+    "must be a non-empty list of tokens: public, user:<email>, group:memory:<group> or group:<source>:<id>",
+  );
+  req("owner", isOwner(fm.owner), "must be user:<email> or group:memory:<group>");
   req("valid_from", isIso(fm.valid_from), "must be an ISO date");
   req("status", STATUSES.includes(fm.status as NoteStatus), `must be one of ${STATUSES.join(", ")}`);
   req(
@@ -37,7 +92,11 @@ export function noteFromFrontMatter(fm: Record<string, unknown>, body: string, w
     typeof fm.created_by === "string" && fm.created_by.length > 0,
     "must be a non-empty string",
   );
-  req("version", Number.isInteger(fm.version) && (fm.version as number) >= 1, "must be a whole number ≥ 1");
+  req(
+    "version",
+    Number.isSafeInteger(fm.version) && (fm.version as number) >= 1,
+    "must be a whole number ≥ 1",
+  );
   const opt = (key: string, ok: (v: unknown) => boolean, what: string) => {
     if (fm[key] !== undefined && !ok(fm[key])) bad.push(`${key} (${what})`);
   };
@@ -53,15 +112,22 @@ export function noteFromFrontMatter(fm: Record<string, unknown>, body: string, w
     bad.push(`sources (${fm.sources === undefined ? "missing" : "must be a list"})`);
   } else {
     fm.sources.forEach((raw, i) => {
-      const s = (raw ?? {}) as Record<string, unknown>;
       const at = `sources[${i}]`;
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        bad.push(`${at} (must be { uri, cited_at })`);
+        return;
+      }
+      const s = raw as Record<string, unknown>;
+      for (const key of Object.keys(s))
+        if (!SOURCE_KEYS.has(key))
+          bad.push(`${at}.${key} (isn't a source field; check the spelling or remove it)`);
       if (typeof s.uri !== "string" || s.uri.length === 0) bad.push(`${at}.uri (must be a non-empty string)`);
       if (!isIso(s.cited_at)) bad.push(`${at}.cited_at (must be an ISO date)`);
       if (s.excerpt !== undefined && typeof s.excerpt !== "string")
         bad.push(`${at}.excerpt (must be a string)`);
       if (s.untrusted !== undefined && typeof s.untrusted !== "boolean")
         bad.push(`${at}.untrusted (must be true or false)`);
-      if (s.audience !== undefined && s.audience !== "unknown" && !isStringList(s.audience))
+      if (s.audience !== undefined && s.audience !== "unknown" && !isTokenList(s.audience))
         bad.push(`${at}.audience (must be a list of tokens or "unknown")`);
       if (s.seen !== undefined && typeof s.seen !== "string") bad.push(`${at}.seen (must be a string)`);
       const ref: SourceRef = { uri: s.uri as string, citedAt: s.cited_at as string };
@@ -134,7 +200,9 @@ export function frontMatterOf(note: Note): Record<string, unknown> {
 const FENCE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 /** Parses a markdown note with YAML front matter. Throws `OpenMemoryError` naming every bad field. */
-export function parseNote(text: string, where = "note"): Note {
+export function parseNote(input: string, where = "note"): Note {
+  // Editors on Windows may add a byte-order mark; it isn't part of the note.
+  const text = input.startsWith("\uFEFF") ? input.slice(1) : input;
   const match = FENCE.exec(text);
   if (!match) {
     throw new OpenMemoryError(
@@ -163,6 +231,9 @@ export function parseNote(text: string, where = "note"): Note {
 
 /** Writes a note as markdown with canonical front matter. `parseNote(serializeNote(n))` equals `n`. */
 export function serializeNote(note: Note): string {
-  const yaml = stringifyYaml(frontMatterOf(note), { lineWidth: 0 });
+  const fm = frontMatterOf(note);
+  // Refuse to write a file that parseNote would then reject.
+  noteFromFrontMatter(fm, note.body, `note ${JSON.stringify(note.id)}`);
+  const yaml = stringifyYaml(fm, { lineWidth: 0 });
   return `---\n${yaml}---\n${note.body}`;
 }
