@@ -1,0 +1,157 @@
+import type { AudienceToken, Note, Principal, Room, RoomMember, Scope, SourceInput } from "./types.js";
+
+export type LogAction =
+  "write" | "propose" | "decide" | "edit" | "archive" | "forget" | "lint" | "refusal" | "hook" | "import";
+
+/** One line of the append-only log. Holds ids and actions, never note bodies. */
+export interface LogEntry {
+  at: string;
+  /** Who acted: `user:<email>`, `agent:<id>`, `app:<id>`, or `system:<what>`. */
+  principal: string;
+  action: LogAction;
+  noteId?: string;
+  /** Short reasons and ids only. */
+  detail?: Record<string, string | number | boolean>;
+}
+
+export interface Proposal {
+  id: string;
+  noteId: string;
+  targetScope: Scope;
+  proposedBy: string;
+  proposedAt: string;
+  decision?: "approve" | "reject";
+  decidedBy?: string;
+  decidedAt?: string;
+  reason?: string;
+}
+
+export interface SearchQuery {
+  text: string;
+  /**
+   * Who must be able to read a hit: each entry is one reader's tokens, and a hit must share a token with every
+   * entry. Implementations may filter with it; the library re-checks every hit either way.
+   */
+  readers: AudienceToken[][];
+  limit: number;
+}
+
+export interface SearchHit {
+  id: string;
+  /** Higher is more relevant. Only the order matters. */
+  score: number;
+}
+
+export interface Search {
+  search(query: SearchQuery): Promise<SearchHit[]>;
+}
+
+/** Keeps notes, their versions, proposals, the log and idempotency keys. */
+export interface Storage {
+  get(id: string): Promise<Note | undefined>;
+  list(): Promise<Note[]>;
+  /** Adds a note. Throws if the id is taken. */
+  create(note: Note): Promise<void>;
+  /** Replaces a note only if its stored version is still `expectedVersion`. Returns false otherwise. */
+  update(note: Note, expectedVersion: number): Promise<boolean>;
+  delete(id: string): Promise<void>;
+  /** Earlier versions of a note, oldest first. */
+  versions(id: string): Promise<Note[]>;
+  createProposal(proposal: Proposal): Promise<void>;
+  getProposal(id: string): Promise<Proposal | undefined>;
+  listProposals(): Promise<Proposal[]>;
+  updateProposal(proposal: Proposal): Promise<void>;
+  appendLog(entry: LogEntry): Promise<void>;
+  readLog(): Promise<LogEntry[]>;
+  /** The result recorded for an idempotency key, if any. */
+  getOperation(key: string): Promise<string | undefined>;
+  putOperation(key: string, result: string): Promise<void>;
+  /** The storage's own search, used when no `search` option is given. */
+  search?: Search["search"];
+}
+
+export interface AudienceContext {
+  principal: Principal;
+  room: Room;
+}
+
+/** Who may read each source. `"unknown"` makes the note personal. */
+export interface AudienceResolver {
+  audienceOf(sources: SourceInput[], context: AudienceContext): Promise<Array<AudienceToken[] | "unknown">>;
+}
+
+export interface SourceChange {
+  uri: string;
+  version?: string;
+  removed?: boolean;
+}
+
+export interface ChangeFeed {
+  changes(cursor: string | undefined): Promise<{ changes: SourceChange[]; cursor: string }>;
+}
+
+export type SourceReading = { version: string } | { missing: true };
+
+/** Re-reads a cited source for lint. Returns undefined for URIs it doesn't handle. */
+export interface SourceReader {
+  read(uri: string, context: { runAs: Principal }): Promise<SourceReading | undefined>;
+}
+
+export type MembersResolver = (
+  room: Extract<Room, { kind: "channel" }>,
+) => Promise<RoomMember[] | undefined> | RoomMember[] | undefined;
+
+export type GroupsResolver = (principal: Principal) => Promise<string[]> | string[];
+
+/** A model call, kept behind an interface so core needs no AI SDK. See `@open-memory/ai`. */
+export interface Assistant {
+  complete(request: { system: string; prompt: string; abortSignal?: AbortSignal }): Promise<string>;
+}
+
+export interface Contradiction {
+  ids: [string, string];
+  why: string;
+}
+
+export type ContradictionChecker = (notes: Note[]) => Promise<Contradiction[]>;
+
+export interface RankCandidate {
+  note: Note;
+  /** Search relevance; 0 when the note came from the index or pins. */
+  score: number;
+}
+
+export type Ranker = (candidates: RankCandidate[], context: { now: Date; room: Room }) => RankCandidate[];
+
+export type Formatter = (note: Note) => string;
+
+export interface Logger {
+  debug?(message: string, fields?: Record<string, unknown>): void;
+  info?(message: string, fields?: Record<string, unknown>): void;
+  warn?(message: string, fields?: Record<string, unknown>): void;
+  error?(message: string, fields?: Record<string, unknown>): void;
+}
+
+/** The few OpenTelemetry tracer methods open-memory calls. Pass `trace.getTracer(...)`. */
+export interface Tracer {
+  startSpan(
+    name: string,
+    options?: { attributes?: Record<string, string | number | boolean> },
+  ): {
+    setAttribute(key: string, value: string | number | boolean): unknown;
+    recordException(error: Error): unknown;
+    end(): void;
+  };
+}
+
+export type LintCheck = "stale" | "contradictions" | "duplicates" | "orphans" | "oversize" | "entity-split";
+
+/** Something lint found. It goes to the note's owner; lint never deletes or rewrites on its own. */
+export interface Finding {
+  check: LintCheck;
+  noteIds: string[];
+  /** The owner of the first note, who gets the finding. */
+  owner: string;
+  message: string;
+  sourceUri?: string;
+}
