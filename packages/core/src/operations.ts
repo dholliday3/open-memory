@@ -334,8 +334,9 @@ export class Operations {
     let known: AudienceToken[] | undefined = roomAudience === "unknown" ? undefined : roomAudience;
     let anyUnknown = roomAudience === "unknown";
     for (const r of refs) {
-      if (r.audience === "unknown") anyUnknown = true;
-      else known = known === undefined ? r.audience : await access.meet(known, r.audience);
+      const a = r.audience;
+      if (a === "unknown" || a === undefined) anyUnknown = true;
+      else known = known === undefined ? a : await access.meet(known, a);
     }
     const audience: AudienceToken[] | "unknown" = anyUnknown ? "unknown" : (known ?? []);
     return { audience, ...(known !== undefined ? { known } : {}), refs, roomAudience };
