@@ -132,7 +132,7 @@ describe("slackProposals, after review", () => {
       for (const blocks of cards.values()) {
         expect(blocks).not.toContain("forget me");
         expect(blocks).not.toContain(APPROVE_ACTION);
-        expect(blocks).toMatch(/Not shared with sales/);
+        expect(blocks).toMatch(/Closed without sharing with sales\. The note was (forgotten|archived)\./);
       }
       // A late press is answered, not thrown.
       await expect(s.cards.handle(press("U0LEE", APPROVE_ACTION, value, "1.0"))).resolves.toBe(true);
@@ -252,5 +252,127 @@ describe("slackProposals, after review", () => {
     const before = s.slack.calls.length;
     await other.sync();
     expect(s.slack.calls.length).toBe(before);
+  });
+
+  it("two processes at once may each send a card, but every card is kept and gets the outcome", async () => {
+    const s = setup();
+    s.cards.stop();
+    const slow: typeof fetch = async (input, init) => {
+      await new Promise((r) => setTimeout(r, 15));
+      return s.slack.fetch(input, init);
+    };
+    const a = slackProposals({ memory: s.memory, token: "x", fetch: slow, people, teamId: "T1" });
+    const b = slackProposals({ memory: s.memory, token: "x", fetch: slow, people, teamId: "T1" });
+    b.stop();
+    const { proposalId } = await proposed(s);
+    await Promise.all([a.flush(), b.sync()]);
+    const sent = posts(s).length;
+    expect(sent).toBeGreaterThanOrEqual(2);
+    await s.memory.decide({ principal: P("U0LEE"), proposalId, decision: "approve" });
+    await a.flush();
+    await b.sync();
+    const settled = updates(s).filter((u) => u.params.text === "Shared with sales, decided by Lee.");
+    expect(settled).toHaveLength(sent);
+    a.stop();
+  });
+
+  it("a press doesn't wait for a sync of other proposals", async () => {
+    const s = setup();
+    const { value } = await proposed(s);
+    for (let i = 0; i < 4; i++) await proposed(s, `Other ${i}`, `Body ${i}`);
+    let gate: () => void = () => undefined;
+    const blocked = new Promise<void>((r) => {
+      gate = r;
+    });
+    const slowStore = s.memory.config.storage;
+    const list = slowStore.listProposals.bind(slowStore);
+    slowStore.listProposals = async () => {
+      const all = await list();
+      await blocked;
+      return all;
+    };
+    const syncing = s.cards.sync();
+    await expect(s.cards.handle(press("U0LEE", APPROVE_ACTION, value, "1.0"))).resolves.toBe(true);
+    gate();
+    await syncing;
+  });
+
+  it("one proposal that can't be read doesn't stop sync() for the others", async () => {
+    const s = setup();
+    s.cards.stop();
+    const first = await proposed(s);
+    await proposed(s, "Second", "Two");
+    const store = s.memory.config.storage;
+    const get = store.getOperation.bind(store);
+    store.getOperation = async (key: string) => {
+      if (key.endsWith(first.proposalId)) throw new Error("db blip");
+      return get(key);
+    };
+    const other = slackProposals({
+      memory: s.memory,
+      token: "x",
+      fetch: s.slack.fetch,
+      people,
+      teamId: "T1",
+    });
+    other.stop();
+    await other.sync();
+    expect(posts(s)).toHaveLength(2);
+  });
+
+  it("a lead who may decide again gets their buttons back", async () => {
+    const s = setup();
+    const { proposalId } = await proposed(s);
+    // As left by a re-proposal Kim couldn't decide: her card cleared, at the current version.
+    const key = `open-memory:slack-cards:${proposalId}`;
+    const store = s.memory.config.storage;
+    const cards = JSON.parse((await store.getOperation(key)) ?? "[]");
+    for (const c of cards) if (c.user === "U0KIM") c.revoked = true;
+    await store.putOperation(key, JSON.stringify(cards));
+    await s.cards.sync();
+    const kim = updates(s)
+      .filter((u) => u.params.channel === "D0KIM")
+      .at(-1);
+    expect(kim?.params.blocks).toContain(`${proposalId}@`);
+    expect(updates(s).filter((u) => u.params.channel === "D0LEE")).toHaveLength(0);
+  });
+
+  it("a card that never updates is given up on, and settled cards aren't rewritten", async () => {
+    const s = setup({ failFor: "D0KIM" });
+    const { proposalId } = await proposed(s);
+    await s.memory.decide({ principal: P("U0LEE"), proposalId, decision: "reject" });
+    await s.cards.flush();
+    const before = updates(s).length;
+    for (let i = 0; i < 10; i++) await s.cards.sync();
+    expect(updates(s).length).toBe(before);
+  });
+
+  it("sync() leaves cards as proposed until an edited note is proposed again", async () => {
+    const s = setup();
+    const { noteId } = await proposed(s);
+    await s.memory.edit({
+      principal: P("U0SARA"),
+      room: dm("U0SARA"),
+      noteId,
+      change: "fix",
+      body: "edited",
+    });
+    const before = s.slack.calls.length;
+    await s.cards.sync();
+    expect(s.slack.calls.length).toBe(before);
+  });
+
+  it("refuses a body over the limit even without Content-Length", async () => {
+    const h = slackInteractions({ signingSecret: "s", onPayload: async () => undefined });
+    const big = new ReadableStream({
+      start(c) {
+        for (let i = 0; i < 3; i++) c.enqueue(new Uint8Array(500_000));
+        c.close();
+      },
+    });
+    const res = await h(
+      new Request("https://x.test/", { method: "POST", body: big, duplex: "half" } as RequestInit),
+    );
+    expect(res.status).toBe(413);
   });
 });

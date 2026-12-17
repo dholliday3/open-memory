@@ -81,15 +81,28 @@ interface Card {
   version?: number;
   /** The card shows the outcome. */
   settled?: boolean;
+  /** The card was cleared because its person may no longer decide. */
+  revoked?: boolean;
+  /** Failed updates in a row. */
+  tries?: number;
 }
 
 /** Slack's top-level `text` is read as markup by default; this keeps a note's words as words. */
 const escapeText = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** Cuts by code point, so an emoji is never split. */
+/** Cuts to at most `max` UTF-16 units (how Slack counts), never inside an emoji. */
 const cut = (t: string, max: number) => {
-  const chars = Array.from(t);
-  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : t;
+  if (t.length <= max) return t;
+  let out = "";
+  for (const ch of t) {
+    if (out.length + ch.length > max - 1) break;
+    out += ch;
+  }
+  return `${out}…`;
 };
+/** A conversation's address means nothing to a reader and isn't for them. */
+const hideConversations = (t: string) => t.replace(/conversation:\S+/g, "a conversation");
+/** How many times a card that won't update is tried before it's left as it is. */
+const MAX_TRIES = 5;
 const TITLE_MAX = 200;
 /** Slack refuses a section over 3000 characters; title, gap and body stay under it. */
 const SECTION_MAX = 2900;
@@ -113,26 +126,42 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
     return p?.name ?? email ?? actor;
   };
   const warn = (what: string, error: unknown) => logger.warn?.(what, { error: String(error) });
-  let queue: Promise<void> = Promise.resolve();
-  const enqueue = <T>(job: () => Promise<T>): Promise<T> => {
-    const run = queue.then(job);
-    queue = run.then(
+  // One queue per proposal, so a press waits only for its own proposal's cards, never for a whole sync.
+  const queues = new Map<string, Promise<unknown>>();
+  const enqueue = <T>(proposalId: string, job: () => Promise<T>): Promise<T> => {
+    const run = (queues.get(proposalId) ?? Promise.resolve()).then(job);
+    const tail = run.then(
       () => undefined,
       (error) => warn("slack proposal card failed", error),
     );
+    queues.set(proposalId, tail);
+    void tail.then(() => {
+      if (queues.get(proposalId) === tail) queues.delete(proposalId);
+    });
     return run;
+  };
+  const flush = async () => {
+    while (queues.size > 0) await Promise.all([...queues.values()]);
   };
 
   const readCards = async (proposalId: string): Promise<Card[]> =>
     JSON.parse((await storage.getOperation(CARDS_KEY(proposalId))) ?? "[]") as Card[];
-  const saveCards = (proposalId: string, cards: Card[]) =>
-    storage.putOperation(CARDS_KEY(proposalId), JSON.stringify(cards));
+  /**
+   * Saves cards merged with what's stored now, so cards another process sent meanwhile aren't dropped.
+   * Two processes can still each send someone a card at once; both are kept, so both get the outcome.
+   */
+  const saveCards = async (proposalId: string, cards: Card[]) => {
+    const stored = await readCards(proposalId);
+    const mine = new Map(cards.map((c) => [`${c.channel}:${c.ts}`, c]));
+    const merged = [...cards, ...stored.filter((c) => !mine.has(`${c.channel}:${c.ts}`))];
+    await storage.putOperation(CARDS_KEY(proposalId), JSON.stringify(merged));
+  };
   const plain = (text: string) => [{ type: "section", text: { type: "plain_text", text } }];
 
   function render(proposal: Proposal, note: Note) {
     const scope = scopeName(proposal.targetScope);
     const title = cut(note.title, TITLE_MAX);
-    const body = cut(note.body, SECTION_MAX - Array.from(title).length - 2);
+    const body = cut(note.body, SECTION_MAX - title.length - 2);
     const sources = note.sources
       .map((s) => cut(s.uri, 200))
       .filter((u) => !u.startsWith("conversation:"))
@@ -202,15 +231,20 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
       return { sent: [] };
     }
     const { proposal, note, deciders } = pending;
+    // Edited since it was proposed: it can't be approved until its owner proposes it again, which updates
+    // the cards then. Until that, cards keep what was proposed.
+    if (proposal.noteVersion !== undefined && proposal.noteVersion !== note.version) return { sent: [] };
     const cards = await readCards(proposalId);
     const message = render(proposal, note);
     const ids = new Set(deciders.map((d) => d.id));
     const sent: string[] = [];
     for (const card of cards) {
-      if (card.version === note.version) continue;
+      const decider = ids.has(card.user);
+      // Up to date when it shows this version, with buttons for a decider and without for anyone else.
+      if (card.version === note.version && (card.revoked ?? false) === !decider) continue;
+      if ((card.tries ?? 0) >= MAX_TRIES) continue;
       try {
-        if (ids.has(card.user))
-          await api.call("chat.update", { channel: card.channel, ts: card.ts, ...message });
+        if (decider) await api.call("chat.update", { channel: card.channel, ts: card.ts, ...message });
         else {
           const text = "This proposal changed, and it isn't yours to decide any more.";
           await api.call("chat.update", {
@@ -221,10 +255,13 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
           });
         }
         card.version = note.version;
-        await saveCards(proposalId, cards);
+        card.revoked = !decider;
+        card.tries = 0;
       } catch (error) {
+        card.tries = (card.tries ?? 0) + 1;
         warn("slack proposal card update failed", error);
       }
+      await saveCards(proposalId, cards);
     }
     for (const who of deciders) {
       if (cards.some((c) => c.user === who.id)) continue;
@@ -236,7 +273,7 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
           unfurl_media: "false",
         });
         if (r.channel && r.ts)
-          cards.push({ user: who.id, channel: r.channel, ts: r.ts, version: note.version });
+          cards.push({ user: who.id, channel: r.channel, ts: r.ts, version: note.version, revoked: false });
         sent.push(who.id);
         await saveCards(proposalId, cards);
       } catch (error) {
@@ -250,11 +287,19 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
   async function settle(proposalId: string) {
     const proposal = await storage.getProposal(proposalId);
     if (!proposal?.decision) return;
-    const verb = proposal.decision === "approve" ? "Shared with" : "Not shared with";
-    const why = proposal.reason ? ` ${cut(proposal.reason, 300)}` : "";
-    const outcome = `${verb} ${scopeName(proposal.targetScope)}, decided by ${nameOf(proposal.decidedBy ?? "")}.${why}`;
+    const scope = scopeName(proposal.targetScope);
+    const by = proposal.decidedBy ?? "";
+    // Closed, not decided: the note was archived, forgotten or replaced by its owner, or lint closed it.
+    const closed = proposal.reason !== undefined && (by === proposal.proposedBy || !by.startsWith("user:"));
+    const why = proposal.reason ? ` ${cut(hideConversations(proposal.reason), 300)}` : "";
+    const outcome = closed
+      ? `Closed without sharing with ${scope}.${why}`
+      : `${proposal.decision === "approve" ? "Shared with" : "Not shared with"} ${scope}, decided by ${nameOf(by)}.${why}`;
     const cards = await readCards(proposalId);
-    for (const c of cards)
+    let changed = false;
+    for (const c of cards) {
+      if (c.settled || (c.tries ?? 0) >= MAX_TRIES) continue;
+      changed = true;
       try {
         await api.call("chat.update", {
           channel: c.channel,
@@ -263,26 +308,31 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
           blocks: JSON.stringify(plain(outcome)),
         });
         c.settled = true;
+        c.tries = 0;
       } catch (error) {
+        c.tries = (c.tries ?? 0) + 1;
         warn("slack proposal card update failed", error);
       }
-    if (cards.length > 0) await saveCards(proposalId, cards);
+    }
+    if (changed) await saveCards(proposalId, cards);
   }
 
   /** Catches up every proposal: missing or out-of-date cards, and outcomes decided in another process. */
   async function sync(): Promise<void> {
-    for (const p of await storage.listProposals()) {
-      if (p.decision === undefined) await notify(p.id);
-      else if ((await readCards(p.id)).some((c) => !c.settled)) await settle(p.id);
-    }
+    for (const p of await storage.listProposals())
+      await enqueue(p.id, async () => {
+        if (p.decision === undefined) await notify(p.id);
+        else if ((await readCards(p.id)).some((c) => !c.settled && (c.tries ?? 0) < MAX_TRIES))
+          await settle(p.id);
+      }).catch(() => undefined);
   }
 
   const off = memory.on("change", (p) => {
     if (typeof p.proposalId !== "string") return;
     const id = p.proposalId;
-    if (p.action === "propose") void enqueue(() => notify(id)).catch(() => undefined);
+    if (p.action === "propose") void enqueue(id, () => notify(id)).catch(() => undefined);
     else if (p.action === "decide" || p.action === "close")
-      void enqueue(() => settle(id)).catch(() => undefined);
+      void enqueue(id, () => settle(id)).catch(() => undefined);
   });
 
   async function handle(payload: unknown): Promise<boolean> {
@@ -325,7 +375,7 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
     const principal: Principal = { id: userId, email: person.email, kind: "user" };
     if (action.action_id === APPROVE_ACTION && noteVersion === undefined) {
       await reply("This card doesn't say which version of the note it showed, so it can't approve it.");
-      await enqueue(() => notify(proposalId)).catch(() => undefined);
+      await enqueue(proposalId, () => notify(proposalId)).catch(() => undefined);
       return true;
     }
     try {
@@ -343,12 +393,12 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
       }
     }
     // Whatever happened, the card should now show where the proposal stands: decided, closed or current.
-    await enqueue(() => notify(proposalId)).catch(() => undefined);
+    await enqueue(proposalId, () => notify(proposalId)).catch(() => undefined);
     return true;
   }
 
   return {
-    notify: (id) => enqueue(() => notify(id)),
+    notify: (id) => enqueue(id, () => notify(id)),
     handle,
     onInteraction: async (action, ctx) => {
       await handle({
@@ -360,14 +410,34 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
         actions: [{ action_id: action.actionId, value: action.value }],
       });
     },
-    sync: () => enqueue(sync),
-    flush: () => queue,
+    sync,
+    flush,
     stop: () => off(),
   };
 }
 
 /** Slack's interaction payloads are small; anything bigger isn't one. */
 const MAX_BODY = 1_000_000;
+
+/** Reads a request body, giving up past `max` bytes whatever Content-Length says. */
+async function readLimited(request: Request, max: number): Promise<string | undefined> {
+  if (Number(request.headers.get("content-length") ?? 0) > max) return undefined;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 export interface SlackInteractionsOptions {
   /** The Slack app's signing secret. */
@@ -389,10 +459,8 @@ export function slackInteractions(
     throw new Error("slackInteractions needs the Slack app's signing secret.");
   const now = options.now ?? Date.now;
   return async (request) => {
-    if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY)
-      return new Response("too large", { status: 413 });
-    const raw = await request.text();
-    if (raw.length > MAX_BODY) return new Response("too large", { status: 413 });
+    const raw = await readLimited(request, MAX_BODY);
+    if (raw === undefined) return new Response("too large", { status: 413 });
     const ts = request.headers.get("x-slack-request-timestamp") ?? "";
     const sig = request.headers.get("x-slack-signature") ?? "";
     const seconds = Number(ts);
