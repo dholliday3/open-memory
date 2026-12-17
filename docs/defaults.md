@@ -12,4 +12,7 @@ Every default that is a number or a strategy, where its value came from, and how
 | `write.maxNoteChars` | 25,000 | unmeasured | A note must fit inside the always-loaded budget above |
 | `write.dedupe` | `"update-on-write"` | unmeasured | Mem0's update step; MERIT's structured store with update-on-write did best |
 | `write.dedupeThreshold` | unset: same entity or same title only | unmeasured | No platform publishes a similarity number for this. Until M10 sweeps it, only exact matches count as duplicates |
+| `recall.timeAware` | `true` when `models.assist` is set | unmeasured; accepted but not built (recall ignores it today) | LongMemEval measured +11.3% recall from time-aware query expansion (Wu et al., 2024) |
+| `index.contextualPrefix` | `false` | unmeasured | Off until a sweep shows it pays for the extra model call per note; Anthropic's contextual retrieval reported fewer failed retrievals with it ("Introducing Contextual Retrieval", 2024) |
+| Skill text (`memorySkill`) | the wording in `packages/eve/src/skill.ts` | unmeasured | Written from docs/configuration.md: what deserves a note, what doesn't, cite, update before adding, scope follows where it was said |
 | `lint` cadence (eve schedule) | weekly in the small tier, nightly in the team tier | unmeasured | docs/design.md section 3 |

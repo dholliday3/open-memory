@@ -1,0 +1,61 @@
+name: release gate
+
+# Run by hand before a release (docs/evaluation.md section 8). The free suites run on the OrgBench test
+# split; LoCoMo runs open-memory on Claude Haiku 5.5 and spends real money, up to the cap given here.
+# Needs the repository secret ANTHROPIC_API_KEY. Reports are uploaded as an artifact; commit them under
+# bench/releases/<version>/ so the next release gates against them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      budget_usd:
+        description: Dollar cap for the LoCoMo run (a full run's worst case on Haiku 5.5 is about $1.13)
+        required: true
+      baseline:
+        description: Folder of the last release's reports, such as bench/releases/v0.1.0 (empty for the first release)
+        required: false
+        default: ""
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: free suites on the test split
+        run: |
+          node packages/bench/dist/bin.js run scenarios --out /tmp/release
+          node packages/bench/dist/bin.js run leak --seeds 3 --out /tmp/release
+          node packages/bench/dist/bin.js run orgbench --split test --seeds 3 --out /tmp/release
+      - name: LoCoMo, open-memory on Haiku 5.5 (paid, capped)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BUDGET_USD: ${{ inputs.budget_usd }}
+        run: node packages/bench/dist/bin.js run locomo --system open-memory --budget-usd "$BUDGET_USD" --out /tmp/release
+      - name: gate
+        env:
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          node packages/bench/dist/bin.js gate /tmp/release/*.json --require scenarios,leak,orgbench,locomo \
+            ${BASELINE:+--baseline "$BASELINE"}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-reports
+          path: /tmp/release

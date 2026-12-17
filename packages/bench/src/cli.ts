@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { anthropicModel } from "./anthropic.js";
 import { locomo, longMemEval, type QaBenchmark } from "./benchmarks.js";
 import { DATASETS, DatasetError, loadDataset } from "./datasets.js";
+import { gate } from "./gate.js";
 import { loadScenarios } from "./load.js";
 import {
   Budget,
@@ -35,6 +36,11 @@ import {
 const USAGE = `usage:
   open-memory-bench scenarios [dir]
   open-memory-bench run <suite> [options]
+  open-memory-bench gate <report.json>... [--baseline <dir>] [--require <suites>]
+
+gate: checks reports against docs/evaluation.md section 8. Every scenario passes with 0 violations on
+every storage; a QA report has a complete pass and, against the report in --baseline with the same
+suite and config, no score worse beyond its 95% interval; every suite in --require has a report.
 
 suites without a model (free): scenarios, leak, orgbench
   --storage <list>          memory,files,postgres (default: all three when DATABASE_URL is set, else memory,files)
@@ -358,10 +364,13 @@ async function runCommand(argv: string[], world: RunEnvironment): Promise<number
 
   const limitConversations = int(values["limit-conversations"], "limit-conversations");
   const limitQuestions = int(values["limit-questions"], "limit-questions");
+  if (limitConversations === 0 || limitQuestions === 0)
+    throw new UsageError("--limit-conversations and --limit-questions must be 1 or more.");
   const sampleSeed = int(values["sample-seed"], "sample-seed") ?? 0;
   const limits: Record<string, number> = { sampleSeed };
   if (limitConversations !== undefined) limits.conversations = limitConversations;
   if (limitQuestions !== undefined) limits.questionsPerConversation = limitQuestions;
+  if (k !== undefined) limits.k = k;
   let result: Awaited<ReturnType<typeof runQa>>;
   try {
     let last = 0;
@@ -479,6 +488,56 @@ export function redactArgs(argv: string[]): string[] {
   });
 }
 
+async function gateCommand(argv: string[], world: RunEnvironment): Promise<number> {
+  let parsed: ReturnType<typeof parseArgs>;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      options: { baseline: { type: "string" }, require: { type: "string" } },
+      allowPositionals: true,
+    });
+  } catch (error) {
+    throw new UsageError((error as Error).message);
+  }
+  const files = parsed.positionals;
+  if (files.length === 0) throw new UsageError("Give the reports to gate.");
+  const read = async (file: string) => {
+    let text: string;
+    try {
+      text = await readFile(resolve(world.cwd, file), "utf8");
+    } catch (error) {
+      throw new UsageError(`Can't read ${file}: ${(error as Error).message}`);
+    }
+    try {
+      return { name: basename(file), report: JSON.parse(text) as Report };
+    } catch {
+      throw new UsageError(`${file} isn't JSON.`);
+    }
+  };
+  const reports = await Promise.all(files.map(read));
+  const baselineDir = parsed.values.baseline as string | undefined;
+  let baselineFiles: string[] | undefined;
+  if (baselineDir) {
+    try {
+      baselineFiles = (await readdir(resolve(world.cwd, baselineDir))).filter((n) => n.endsWith(".json"));
+    } catch (error) {
+      throw new UsageError(`Can't read --baseline ${baselineDir}: ${(error as Error).message}`);
+    }
+  }
+  const baselines = baselineFiles
+    ? await Promise.all(baselineFiles.map((n) => read(join(baselineDir as string, n))))
+    : undefined;
+  const required = (parsed.values.require as string | undefined)?.split(",").filter(Boolean);
+  const checks = gate(reports, {
+    ...(baselines ? { baselines } : {}),
+    ...(required ? { require: required } : {}),
+  });
+  for (const c of checks) world.log(`${c.ok ? "pass" : "FAIL"}  ${c.report}: ${c.why}`);
+  const failed = checks.filter((c) => !c.ok).length;
+  world.log(failed ? `${failed} of ${checks.length} checks failed.` : `All ${checks.length} checks passed.`);
+  return failed ? 1 : 0;
+}
+
 /** The command line. Returns the exit code: 0 ok, 1 a failure or violation, 2 a usage error. */
 export async function main(argv: string[], world?: Partial<RunEnvironment>): Promise<number> {
   const env: RunEnvironment = {
@@ -492,6 +551,7 @@ export async function main(argv: string[], world?: Partial<RunEnvironment>): Pro
   try {
     if (command === "scenarios") return await scenariosCommand(rest[0]);
     if (command === "run") return await runCommand(rest, env);
+    if (command === "gate") return await gateCommand(rest, env);
     console.error(USAGE);
     return 2;
   } catch (error) {

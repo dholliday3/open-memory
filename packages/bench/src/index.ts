@@ -2,6 +2,7 @@ export { type AnthropicOptions, anthropicModel } from "./anthropic.js";
 export * from "./benchmarks.js";
 export { main, redactArgs } from "./cli.js";
 export * from "./datasets.js";
+export * from "./gate.js";
 export { beforeWriteHooks, filterHooks, type HookWorld, rankHooks, searchHooks } from "./hooks.js";
 export { loadScenarios } from "./load.js";
 export * from "./model.js";

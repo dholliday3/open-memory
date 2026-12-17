@@ -82,6 +82,14 @@ The benchmarks' own runs used models without thinking at temperature 0. Current 
 
 Each run writes `bench/results/<date>-<suite>-<config>.json` and `.md`, naming the commit (and whether the tree was clean), the command, seeds, models and prices, dataset version and checksum, cost, and per-category scores with a 95% interval over seeds. A pass cut short by the cap is left out of the interval.
 
+## Gate
+
+```sh
+open-memory-bench gate /tmp/runs/*.json --require scenarios,leak,orgbench [--baseline bench/releases/v0.1.0]
+```
+
+Prints one `pass` or `FAIL` line per check and exits 1 if any fails. The checks are in [docs/evaluation.md §8](../../docs/evaluation.md#8-gates). CI runs it on every PR over the free suites; `.github/workflows/release-gate.yml` runs it by hand before a release, with a paid LoCoMo pass under the cap you enter.
+
 ## Not built yet
 
 From PLAN.md M9, still to do:
