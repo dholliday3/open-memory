@@ -19,6 +19,7 @@ import {
   type FileProblem,
   folderOf,
   hashOf,
+  idKey,
   isFileId,
   notePath,
   type Scan,
@@ -33,9 +34,10 @@ export interface FilesOptions {
   dir: string;
   /**
    * Commit the folder after each logged change. If the folder isn't in a git repository, one is created.
-   * Default false.
+   * If it's inside another repository, nothing is committed (with a warning) unless `sharedRepo` is true,
+   * because every note, personal ones included, would go into that repository's history. Default false.
    */
-  git?: boolean | { author?: GitAuthor };
+  git?: boolean | { author?: GitAuthor; sharedRepo?: boolean };
   /** Told about files that can't be read as notes, and about git failures. */
   logger?: Logger;
   /** How long to wait for another process's lock before failing. Default 10 seconds. */
@@ -85,13 +87,13 @@ export function files(options: FilesOptions): FilesStorage {
     waitMs: options.lockWaitMs ?? 10_000,
   });
   const logger = options.logger ?? {};
+  const gitOptions = typeof options.git === "object" ? options.git : {};
   const git = options.git
     ? new Git(
         dir,
-        (typeof options.git === "object" && options.git.author) || {
-          name: "open-memory",
-          email: "open-memory@localhost",
-        },
+        gitOptions.author ?? { name: "open-memory", email: "open-memory@localhost" },
+        gitOptions.sharedRepo === true,
+        (message, fields) => logger.warn?.(message, fields),
       )
     : undefined;
   const cache: ScanCache = new Map();
@@ -104,12 +106,21 @@ export function files(options: FilesOptions): FilesStorage {
       await mkdir(join(state_dir, "proposals"), { recursive: true });
       await mkdir(join(state_dir, "operations"), { recursive: true });
       await mkdir(join(state_dir, "tmp"), { recursive: true });
+      // The lock and temporary files never belong in git, whatever else the folder's .gitignore says.
       const ignore = join(dir, ".gitignore");
+      let current = "";
       try {
-        await readFile(ignore, "utf8");
+        current = await readFile(ignore, "utf8");
       } catch {
-        await writeFile(ignore, `${STATE_DIR}/lock\n${STATE_DIR}/tmp/\n`);
+        // None yet.
       }
+      const lines = current.split(/\r?\n/);
+      const missing = [`${STATE_DIR}/lock*`, `${STATE_DIR}/tmp/`].filter((l) => !lines.includes(l));
+      if (missing.length)
+        await writeFile(
+          ignore,
+          `${current}${current && !current.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`,
+        );
     })();
     return prepared;
   };
@@ -198,6 +209,12 @@ export function files(options: FilesOptions): FilesStorage {
     let changed = false;
     const seen = new Set<string>();
     const broken = new Set(scanned.problems.map((p) => p.path));
+    const brokenIds = new Set(scanned.problems.flatMap((p) => (p.id ? [idKey(p.id)] : [])));
+    /** True when a note's file may still be there but can't be read: it's left out, never forgotten. */
+    const unreadable = (id: string, path: string) =>
+      broken.has(path) ||
+      brokenIds.has(idKey(id)) ||
+      scanned.problems.some((p) => path.startsWith(`${p.path}/`) || p.path === ".");
     for (const f of scanned.files) {
       const id = f.note.id;
       seen.add(id);
@@ -206,17 +223,16 @@ export function files(options: FilesOptions): FilesStorage {
         notes.set(id, { ...f.note, version: known.version });
         continue;
       }
-      // A person added or changed this file: it becomes the next version, rewritten in canonical form.
+      // A person added or changed this file: it becomes the next version. Their file is left as they
+      // wrote it (rewriting it could lose a save they make meanwhile); the version store keeps it in full.
       const version = known ? known.version + 1 : Math.max(1, f.note.version);
       const note: Note = { ...f.note, version };
-      const text = serializeNote(note);
-      await atomic(join(dir, f.path), text);
-      await atomic(versionPath(id, version), text);
+      await atomic(versionPath(id, version), serializeNote(note));
       if (known && known.path !== f.path) {
-        await rm(join(dir, known.path), { force: true });
+        if (!broken.has(known.path)) await rm(join(dir, known.path), { force: true });
         touched.add(dirname(known.path));
       }
-      state.notes[id] = { path: f.path, hash: hashOf(text), version };
+      state.notes[id] = { path: f.path, hash: f.hash, version };
       touched.add(dirname(f.path));
       notes.set(id, note);
       changed = true;
@@ -230,8 +246,8 @@ export function files(options: FilesOptions): FilesStorage {
     }
     for (const [id, entry] of Object.entries(state.notes)) {
       if (seen.has(id)) continue;
-      // A file broken by hand is left out but kept: fixing it brings the note back.
-      if (broken.has(entry.path)) continue;
+      // A file broken, renamed or out of reach is left out but kept: fixing it brings the note back.
+      if (unreadable(id, entry.path)) continue;
       delete state.notes[id];
       await rm(join(state_dir, "versions", id), { recursive: true, force: true });
       touched.add(dirname(entry.path));
@@ -279,9 +295,14 @@ export function files(options: FilesOptions): FilesStorage {
           `The id ${JSON.stringify(note.id)} can't be a file name: use letters, digits, - and _.`,
         );
       await lock.run(async () => {
-        const { state, notes } = await sync();
-        if (state.notes[note.id] || notes.has(note.id)) throw new Error(`note ${note.id} already exists`);
+        const { state, scanned, notes } = await sync();
+        const key = idKey(note.id);
         const path = notePath(note);
+        if (
+          Object.keys(state.notes).some((id) => idKey(id) === key) ||
+          scanned.problems.some((p) => p.path === path || (p.id && idKey(p.id) === key))
+        )
+          throw new Error(`note ${note.id} already exists`);
         const text = serializeNote(note);
         await atomic(join(dir, path), text);
         await atomic(versionPath(note.id, note.version), text);

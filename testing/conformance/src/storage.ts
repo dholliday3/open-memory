@@ -23,12 +23,68 @@ export function sampleNote(over: Partial<Note> = {}): Note {
   };
 }
 
+export function sampleProposal(over: Partial<Proposal> = {}): Proposal {
+  return {
+    id: "prop-1",
+    noteId: "pricing-floor-a1b2c3",
+    targetScope: "department:sales",
+    proposedBy: "user:ana@acme.test",
+    proposedAt: "2026-03-01T10:00:00.000Z",
+    ...over,
+  };
+}
+
+export interface ConformanceOptions {
+  /**
+   * For a storage that keeps data beyond the process: a second storage over the same data as `s`, as a
+   * new process would open it. Turns on the tests that reopen data and race two instances.
+   */
+  reopen?: (s: Storage) => Promise<Storage> | Storage;
+}
+
 /**
  * The contract every `Storage` must meet. Call it from a test file with a factory that returns a fresh,
  * empty storage each time.
  */
-export function storageConformance(name: string, make: () => Promise<Storage> | Storage): void {
+export function storageConformance(
+  name: string,
+  make: () => Promise<Storage> | Storage,
+  options: ConformanceOptions = {},
+): void {
+  const { reopen } = options;
   describe(`storage conformance: ${name}`, () => {
+    it.skipIf(!reopen)("keeps everything when opened again", async () => {
+      const s = await make();
+      const n = sampleNote();
+      await s.create(n);
+      await s.update({ ...n, body: "v2", version: 2 }, 1);
+      await s.createProposal(sampleProposal());
+      await s.appendLog({ at: "2026-03-01T10:00:00.000Z", principal: "user:ana@acme.test", action: "write" });
+      await s.putOperation("op-1", "done");
+      const again = await (reopen as NonNullable<typeof reopen>)(s);
+      expect(await again.get(n.id)).toEqual({ ...n, body: "v2", version: 2 });
+      expect((await again.versions(n.id)).map((v) => v.version)).toEqual([1]);
+      expect((await again.listProposals()).map((p) => p.id)).toEqual([sampleProposal().id]);
+      expect(await again.readLog()).toHaveLength(1);
+      expect(await again.getOperation("op-1")).toBe("done");
+    });
+
+    it.skipIf(!reopen)("lets exactly one of two instances' racing updates win", async () => {
+      const a = await make();
+      const b = await (reopen as NonNullable<typeof reopen>)(a);
+      const n = sampleNote();
+      await a.create(n);
+      const results = await Promise.all([
+        a.update({ ...n, body: "A", version: 2 }, 1),
+        b.update({ ...n, body: "B", version: 2 }, 1),
+        a.update({ ...n, body: "C", version: 2 }, 1),
+        b.update({ ...n, body: "D", version: 2 }, 1),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect((await b.get(n.id))?.version).toBe(2);
+      expect((await a.versions(n.id)).map((v) => v.version)).toEqual([1]);
+    });
+
     it("creates, gets and lists notes, returning equal copies", async () => {
       const s = await make();
       const n = sampleNote();
@@ -131,13 +187,7 @@ export function storageConformance(name: string, make: () => Promise<Storage> | 
 
     it("keeps proposals", async () => {
       const s = await make();
-      const p: Proposal = {
-        id: "prop-1",
-        noteId: "pricing-floor-a1b2c3",
-        targetScope: "department:sales",
-        proposedBy: "user:ana@acme.test",
-        proposedAt: "2026-03-01T10:00:00.000Z",
-      };
+      const p = sampleProposal();
       await s.createProposal(p);
       await expect(s.createProposal(p)).rejects.toThrow();
       expect(await s.getProposal("prop-1")).toEqual(p);
