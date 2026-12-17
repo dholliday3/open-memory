@@ -109,6 +109,11 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 - If one source is narrower (a private channel, a DM), the note drops to the narrowest scope that fits, ending at personal. open-memory works this out itself through the audience resolver, never from what the model claims.
 - A source whose audience can't be determined counts as personal. This fails closed.
 - With no document behind it, a claim cites the conversation it came from ("said by Alice in #pricing on 2026-12-16"), and that conversation's audience applies.
+- **What was said in the room always counts as a source.** A note written in a DM is personal, even when it also cites a public document. A note can be a company note only when it's written where the whole company could read the conversation (a public channel) and every cited source is public.
+- **Narrowing keeps the readers who could read everything.** A note written in a private channel that cites a public document can be read by that channel's members who are company members, and nobody else. Its scope becomes personal (owned by the writer), and the result says `narrowedFrom`.
+- **The writer must be able to read what they cite.** Otherwise the write is refused (`audience_too_wide`).
+- **Edits never narrow a note silently.** A correction (`change: "fix"`) must come from somewhere every current reader could read, or it's refused with `audience_too_wide`; a changed fact (`change: "fact"`) is a new note that may be narrower than the one it replaces, never wider.
+- **Only company members hold group tokens.** A principal who doesn't hold `everyone` holds only their own `user:` token, so every holder of a `group:memory:` token also holds `public`.
 
 ### Promoting
 

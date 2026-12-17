@@ -1,14 +1,33 @@
+export { Access, actorOf, canRead, roomKey, userToken } from "./access.js";
+export { type FromRoomOptions, fromRoom } from "./audience.js";
 export { isRefusal, OpenMemoryError, type OpenMemoryErrorCode, Refusal, type RefusalCode } from "./errors.js";
 export type * from "./interfaces.js";
+export { memoryStorage } from "./memory-storage.js";
 export {
   departmentOf,
   frontMatterOf,
+  isAudienceToken,
+  isIsoDate,
+  isOwner,
   isScope,
   noteFromFrontMatter,
   parseNote,
   serializeNote,
 } from "./note.js";
 export { type MemoryEvent, type OpenMemory, openMemory } from "./open-memory.js";
+export type {
+  EditInput,
+  EditResult,
+  IndexEntry,
+  IndexResult,
+  RecalledNote,
+  RecallInput,
+  RecallResult,
+  SearchInput,
+  WriteInput,
+  WriteResult,
+} from "./operations.js";
+export { live } from "./operations.js";
 export {
   type BeforeWrite,
   DEFAULTS,
@@ -22,4 +41,6 @@ export {
   type Tier,
   type WriteContext,
 } from "./options.js";
+export { defaultFormat, weightedRanker } from "./rank.js";
+export { keywordSearch } from "./search.js";
 export type * from "./types.js";
