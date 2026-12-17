@@ -306,3 +306,93 @@ describe("bad input and failing plug-ins (L5, L6)", () => {
     expect(r.notes).toEqual([]);
   });
 });
+
+describe("second review round", () => {
+  const deals = channel("C-deals", "private", [member(ana), member(bob)]);
+  const general = channel("C-general", "public", [member(ana), member(bob)]);
+
+  it("refuses a changed fact whose source is narrower than the note's readers", async () => {
+    const { memory } = smallMemory();
+    const note = written(
+      await memory.write({
+        principal: ana,
+        room: deals,
+        title: "Deal floor",
+        body: "10%",
+        scope: "company",
+        sources: [{ uri: "doc:public/deals" }],
+      }),
+    );
+    expect(note.audience.sort()).toEqual(["user:ana@acme.test", "user:bob@acme.test"]);
+    expect(
+      await codeOf(
+        memory.edit({
+          principal: ana,
+          room: dm(ana),
+          noteId: note.id,
+          body: "secret from DM",
+          change: "fact",
+        }),
+      ),
+    ).toBe("audience_too_wide");
+    const r = await memory.recall({ principal: bob, room: dm(bob), query: "Deal floor" });
+    expect(r.notes.map((n) => n.note.body)).toEqual(["10%"]);
+  });
+
+  it("ignores and logs a beforeWrite that moves a note's scope during an edit", async () => {
+    let editing = false;
+    const { memory } = smallMemory({
+      write: { beforeWrite: (n) => (editing ? { ...n, scope: "personal" } : n) },
+    });
+    const note = written(
+      await memory.write({
+        principal: ana,
+        room: general,
+        title: "Holidays",
+        body: "Dec 24",
+        scope: "company",
+        sources: [{ uri: "doc:public/holidays" }],
+      }),
+    );
+    editing = true;
+    const r = await memory.edit({
+      principal: ana,
+      room: general,
+      noteId: note.id,
+      body: "Dec 23",
+      change: "fact",
+      sources: [{ uri: "doc:public/holidays-v2" }],
+    });
+    expect(r.note.scope).toBe("company");
+    expect(r.note.audience).toEqual(["public"]);
+    const hooks = (await memory.log()).filter((e) => e.action === "hook");
+    expect(hooks.map((e) => e.detail?.ignored)).toContain("changed scope on an edit");
+  });
+
+  it("lets an agent acting for someone read and retry like that person", async () => {
+    const { memory } = smallMemory();
+    const dwight = agentFor(ana);
+    const input = {
+      principal: dwight,
+      room: general,
+      title: "Launch date",
+      body: "Jan 5",
+      scope: "company" as const,
+      sources: [{ uri: "doc:public/launch" }],
+      operationId: "step-1",
+    };
+    const first = written(await memory.write(input));
+    expect(first.scope).toBe("company");
+    const again = await memory.write(input);
+    expect(again.written && again.replayed).toBe(true);
+    const r = await memory.recall({ principal: dwight, room: dm(ana), query: "Launch date" });
+    expect(r.notes.map((n) => n.note.id)).toEqual([first.id]);
+  });
+
+  it("hides notes recall.filter drops from duplicate checks", async () => {
+    const { memory } = smallMemory({ recall: { filter: (n) => !n.tags.includes("hr") } });
+    await memory.write({ principal: ana, room: dm(ana), title: "Reviews", body: "names", tags: ["hr"] });
+    const r = await memory.write({ principal: ana, room: dm(ana), title: "Reviews", body: "other" });
+    expect(r.written).toBe(true);
+  });
+});

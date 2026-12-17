@@ -116,7 +116,7 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 - **A room's guests stay guests.** When a room marks someone as a guest or outside member, they hold only their `user:` token for that request, even if the groups resolver would call them a company member.
 - **Repeated operations are scoped and re-checked.** An `operationId` is keyed by who acts, for whom and which operation. Reusing it for a different request is refused (`bad_request`). A replay returns the earlier note only if it still exists and the room may read it, otherwise `not_found`; a forgotten note never comes back.
 - **Forget takes older versions too.** Forgetting a note deletes the notes it replaced that the caller may also change.
-- **Only company members hold group tokens.** A principal who doesn't hold `everyone` holds only their own `user:` token, so every holder of a `group:memory:` token also holds `public`.
+- **Only company members hold group tokens.** A principal who doesn't hold `everyone` holds only their own `user:` token, so every holder of a `group:memory:` token also holds `public`. An agent or app acting for someone carries that person's email and holds exactly what they hold. A `beforeWrite` hook can't move a note's scope or audience during an edit; the attempt is ignored and logged.
 
 ### Promoting
 

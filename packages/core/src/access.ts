@@ -12,8 +12,9 @@ export const actorOf = (p: Principal): string =>
  * Resolves who holds which tokens, once per request.
  *
  * A principal holds `user:<email>`; and, only if they hold the reserved group `everyone` (a company member),
- * `public` and `group:memory:<g>` for each group. Guests and outside users therefore hold only their user
- * token, and every holder of a `group:memory:` token also holds `public`.
+ * `public` and `group:memory:<g>` for each group. An agent or app acting for someone carries that person's
+ * email and holds what they hold: it never sees more than the person it acts for. Guests and outside users
+ * hold only their user token, and every holder of a `group:memory:` token also holds `public`.
  */
 export class Access {
   private readonly cache = new Map<string, Promise<Set<AudienceToken>>>();
@@ -52,7 +53,7 @@ export class Access {
     if (!found) {
       found = this.groupsOf(p).then((groups) => {
         const tokens = new Set<AudienceToken>([userToken(p.email)]);
-        if (p.kind === "user" && groups.includes("everyone")) {
+        if (groups.includes("everyone")) {
           tokens.add("public");
           for (const g of groups) tokens.add(`group:memory:${g}`);
         }

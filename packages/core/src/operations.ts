@@ -388,7 +388,13 @@ export class Operations {
   }
 
   /** Runs `write.beforeWrite`. It may change the text and narrow the note, never widen it. */
-  private async hook(note: Note, principal: Principal, room: Room, access: Access): Promise<Note> {
+  private async hook(
+    note: Note,
+    principal: Principal,
+    room: Room,
+    access: Access,
+    kind: "write" | "edit" = "write",
+  ): Promise<Note> {
     const hook = this.config.write.beforeWrite;
     if (!hook) return note;
     const out = await hook(structuredClone(note), { principal, room });
@@ -399,13 +405,19 @@ export class Operations {
     if (Array.isArray(out?.tags)) result.tags = out.tags.filter((t) => typeof t === "string");
     if (typeof out?.entity === "string") result.entity = out.entity;
     if (isScope(out?.scope) && out.scope !== note.scope) {
-      if (SCOPE_RANK(out.scope) < SCOPE_RANK(note.scope)) {
+      // An edit keeps the note's scope and owner; moving it would strand it from its owner or readers.
+      if (kind === "edit") await this.hookOverride(principal, note.id, "changed scope on an edit");
+      else if (SCOPE_RANK(out.scope) < SCOPE_RANK(note.scope)) {
         result.scope = out.scope;
         result.audience = await access.meet(result.audience, access.scopeAudience(out.scope, principal));
         if (result.audience.length === 0) result.audience = [userToken(principal.email)];
       } else await this.hookOverride(principal, note.id, "widened scope");
     }
-    if (Array.isArray(out?.audience)) {
+    if (Array.isArray(out?.audience) && kind === "edit") {
+      const same =
+        out.audience.length === note.audience.length && out.audience.every((t) => note.audience.includes(t));
+      if (!same) await this.hookOverride(principal, note.id, "changed audience on an edit");
+    } else if (Array.isArray(out?.audience)) {
       const kept: AudienceToken[] = [];
       for (const t of out.audience) if (await access.covers(result.audience, t)) kept.push(t);
       if (kept.length < out.audience.length) await this.hookOverride(principal, note.id, "widened audience");
@@ -434,8 +446,11 @@ export class Operations {
     const want = terms(title);
     const norm = want.join(" ");
     const threshold = this.config.write.dedupeThreshold;
+    const filter = this.config.recall.filter;
     return (await this.config.storage.list()).filter((n) => {
       if (!live(n, this.config.clock()) || !canRead(n.audience, readers)) return false;
+      if (n.status !== "approved" && n.status !== "stale") return false;
+      if (filter && !safeFilter(filter, n, room)) return false;
       if (entity !== undefined && n.entity === entity) return true;
       const have = terms(n.title);
       if (have.join(" ") === norm) return true;
@@ -570,17 +585,23 @@ export class Operations {
         );
       const { audience: fromSources, refs } = await this.sourceAudience(access, principal, room, sources);
       const now = this.now();
-
-      if (input.change === "fact") {
-        this.requireSources(old.scope, sources);
-        const placed = await this.place(access, principal, old.scope, fromSources);
-        // The replacement must reach everyone the old note reached, or the fact would vanish for some of
-        // them. It can't be wider either, so its audience is exactly the old one.
-        if (placed.scope !== old.scope)
+      if (input.change === "fact") this.requireSources(old.scope, sources);
+      // An edit, a fix or a changed fact, keeps the note's readers, so its evidence (and the room it was
+      // made in) must allow every one of them. Otherwise some readers would lose the fact or see a source
+      // they couldn't.
+      if (fromSources === "unknown")
+        throw new Refusal(
+          "audience_too_wide",
+          "This edit cites something whose readers can't be worked out, so it can't go into a note others read. Record it as a new personal note instead.",
+        );
+      for (const t of old.audience)
+        if (!(await access.covers(fromSources, t)))
           throw new Refusal(
             "audience_too_wide",
-            `Not everyone who reads "${old.title}" could read where this change came from. Record it somewhere they all can (a public channel for a company note), or write a personal note.`,
+            `Not everyone who reads "${old.title}" could read where this edit came from. Make the edit somewhere they all can (a public channel for a company note), or write a personal note.`,
           );
+
+      if (input.change === "fact") {
         const audience = [...old.audience];
         const scope = old.scope;
         let fresh: Note = {
@@ -603,7 +624,7 @@ export class Operations {
         delete fresh.invalidAt;
         delete fresh.supersededBy;
         if (input.entity !== undefined) fresh.entity = input.entity;
-        fresh = await this.hook(fresh, principal, room, access);
+        fresh = await this.hook(fresh, principal, room, access, "edit");
         if (fresh.scope !== old.scope) await this.requireGrant(principal, access, fresh.scope);
         await this.config.storage.create(fresh);
         const retired: Note = { ...old, invalidAt: now, supersededBy: fresh.id, version: old.version + 1 };
@@ -633,18 +654,6 @@ export class Operations {
         return { note: fresh, superseded: retired };
       }
 
-      // A fix keeps the note where it is, so its new evidence must allow everyone who reads it now.
-      if (fromSources === "unknown")
-        throw new Refusal(
-          "audience_too_wide",
-          "This edit cites something whose readers can't be worked out, so it can't go into a note others read. Record it as a new personal note instead.",
-        );
-      for (const t of old.audience)
-        if (!(await access.covers(fromSources, t)))
-          throw new Refusal(
-            "audience_too_wide",
-            `Not everyone who reads "${old.title}" could read where this edit came from. Make the edit somewhere they all can (a public channel for a company note), or write a personal note.`,
-          );
       let next: Note = {
         ...structuredClone(old),
         title: (input.title ?? old.title).trim(),
@@ -656,7 +665,7 @@ export class Operations {
         version: old.version + 1,
       };
       if (input.entity !== undefined) next.entity = input.entity;
-      next = await this.hook(next, principal, room, access);
+      next = await this.hook(next, principal, room, access, "edit");
       if (next.scope !== old.scope) await this.requireGrant(principal, access, next.scope);
       if (!(await this.config.storage.update(next, old.version)))
         throw new Refusal(
