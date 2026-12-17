@@ -6,6 +6,7 @@ open-memory gives AI agents memory as notes: written on purpose, with sources, r
 
 1. `docs/design.md`: what it is, how it works, and why.
 2. `PLAN.md`: what to build next, how each milestone is proven, and the public API.
+3. `docs/context.md`: facts about eve, Dwight, Quarry and open-connect, the decisions behind this design, and where to test.
 
 The design doc is the source of truth for behaviour, and the plan for order. If they disagree, follow the design doc and fix the plan in the same pull request.
 
@@ -42,6 +43,7 @@ These apply everywhere, at the strictest level.
   - private channel → public;
   - a former group member;
   - widening by approval;
+  - a guest or outside (Slack Connect) member in the room;
   - an unknown source;
   - Quarry down.
 - **Recall arrives as user messages, never system instructions.** Notes from untrusted sources (outside senders, other apps, web pages) are marked and labelled on recall.

@@ -1,6 +1,6 @@
 # open-memory plan
 
-What gets built, in what order, and how each step is proven. It's written so that a session that wasn't part of the design conversation can build it end to end. For how it works and why, read [docs/design.md](docs/design.md) first.
+What gets built, in what order, and how each step is proven. It's written so that a session that wasn't part of the design conversation can build it end to end. Read [docs/design.md](docs/design.md) for how it works and why, and [docs/context.md](docs/context.md) for facts about eve, Dwight, Quarry and open-connect, and the decisions behind them.
 
 Started 2026-12-16 by Daniel. A sibling of `open-connect` (`~/workspace/projects/open-connect`), which shares its access config, and a plug-in partner of Quarry (`~/workspace/projects/quarry`).
 
@@ -71,14 +71,15 @@ export const memory = openMemory({
   changes: undefined,                                 // default: none; Quarry: quarryChanges(client)
   tier: "small",                                      // "small" | "team"
   departments: ["sales", "cx", "eng", "ops"],         // team tier only
-  groups: (principal) => lookUpGroups(principal),     // the same resolver open-connect takes
-  grants: {
+  people: access.people,                              // Dwight's config/access.ts shape; or groups: (principal) => [...]
+  grants: {                                           // bare group names, as in Dwight's config
     "notes.write:personal": ["everyone"],
     "notes.write:company":  ["everyone"],             // small tier: direct writes
     "notes.propose:dept":   ["everyone"],
-    "notes.approve:dept:sales": ["group:sales-leads"],
-    "notes.edit:company":   ["group:ops"],
+    "notes.approve:dept:sales": ["sales-leads"],
+    "notes.edit:company":   ["ops"],
   },
+  members: (room) => slackMembers(room),              // who is in a channel, and whether each is a guest or outside
 });
 
 await memory.write({ principal, room, title, body, sources, scope });   // → Note (audience computed)
@@ -93,10 +94,10 @@ await memory.lint({ runAs, scope });                                     // → 
 ```
 
 **The types that matter:**
-- `Principal`: `{ id, kind: "user" | "agent" | "app" }`.
+- `Principal`: `{ id, email, kind: "user" | "agent" | "app" }`. Quarry needs the email.
 - `Room`:
   - `{ kind: "dm", principal }`
-  - `{ kind: "channel", id, visibility: "public" | "private", members }`
+  - `{ kind: "channel", id, visibility: "public" | "private", members }`, where each member is marked `member`, `guest` or `outside`
   - `{ kind: "web", principal }`
   - `{ kind: "scheduled", owner, destination }`
 - `Source`: `{ uri, citedAt, untrusted?: boolean }`. A URI can name a Slack thread, a document, an issue, or `conversation:<room>/<message>` for something someone said.
@@ -133,6 +134,7 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 - A note citing a private channel and a public document is readable only by that channel's members.
 - An unknown source makes the note personal.
 - Recall in a channel returns only notes every member may read. Recall in a DM returns that person's notes plus company notes.
+- A public channel with a guest or an outside (Slack Connect) member recalls no company notes.
 - `forget` removes a personal note for its writer and refuses for anyone else (`not_owner`).
 - Every write and edit appends to the log.
 
@@ -157,7 +159,7 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 - A proposal to a department needs a holder of the approve grant. Anyone else gets `not_granted`.
 - Approval can't widen past what the sources allow (`audience_too_wide`).
 - A rejected proposal stays personal to its proposer.
-- `grants` uses the same format as open-connect. A shared fixture file passes through both libraries' parsers.
+- `grants` uses the shape of Dwight's `config/access.ts` (bare group names). A shared fixture file passes through open-memory's parser, and through open-connect's once its M2 lands (see `docs/context.md` on the format conflict).
 
 ### M4. Postgres storage and full-text search (about 3 days)
 - `packages/pg`: the `open_memory` schema, migrations, the tables from design section 9, full-text search with `tsvector`, and `open-memory migrate`.
@@ -191,7 +193,13 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 - Room mapping from eve's session: the Slack channel and its members, DM, web.
 - `examples/small-team`.
 
-Read eve's installed docs (`node_modules/eve/docs/memory`, `.../skills`, `.../schedules`) before writing it. Check eve's CHANGELOG for changes to the memory interface.
+Read eve's installed docs (`node_modules/eve/docs/memory`, `.../skills`, `.../schedules`) before writing it, and follow design section 6. In short:
+- scope the slot to the company, not `byPrincipal`;
+- give each recalled note a stable `id`;
+- make capture a no-op;
+- use `operationId` for idempotent writes.
+
+Pin eve to Dwight's version (`1.16.0` on 2026-12-16), and check its CHANGELOG for changes to the memory interface.
 
 *Done when:*
 - The provider recalls with the right room in a DM and in a channel.
@@ -199,7 +207,7 @@ Read eve's installed docs (`node_modules/eve/docs/memory`, `.../skills`, `.../sc
 - A note marked untrusted is labelled on recall.
 - Manual check, with Dwight on the small tier in Slack:
   - tell it a preference in a DM, and it's recalled next session;
-  - write a decision in a public channel, and it becomes a company note with the thread as its source;
+  - write a decision in #dwight-lab (`C0CSZTVV91V`, ServicePro workspace; the only channel allowed), and it becomes a company note with the thread as its source;
   - a DM-sourced note never shows up in a channel.
 
 ### M7. Quarry plug-ins (about 4 days; needs Quarry work, below)
@@ -237,6 +245,7 @@ Read eve's installed docs (`node_modules/eve/docs/memory`, `.../skills`, `.../sc
 - **The refusal table:** one table-driven test with a row per refusal code and per leak path:
   - DM → channel;
   - private → public;
+  - a guest or outside member in the room;
   - former group member;
   - widening by approval;
   - unknown source.
