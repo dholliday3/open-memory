@@ -55,13 +55,15 @@ export function gitCommit(cwd: string): Report["commit"] {
       stdio: ["ignore", "pipe", "ignore"] as Array<"ignore" | "pipe">,
     };
     const sha = execFileSync("git", ["rev-parse", "HEAD"], quiet).trim();
-    // Reports written into bench/results (the default --out) don't make the code dirty.
-    const dirty =
-      execFileSync(
-        "git",
-        ["status", "--porcelain", "--", ":(top)", ":(top,exclude)bench/results"],
-        quiet,
-      ).trim() !== "";
+    // Reports written into a bench/results or bench/releases folder (the default --out, and where release
+    // reports are kept) don't make the code dirty, wherever the command ran from.
+    const pathspec = [
+      ":(top)",
+      ":(top,exclude,glob)**/bench/results/**",
+      ":(top,exclude,glob)**/bench/releases/**",
+    ];
+    const status = ["status", "--porcelain", "--untracked-files=all", "--", ...pathspec];
+    const dirty = execFileSync("git", status, quiet).trim() !== "";
     return { sha, dirty };
   } catch {
     return null;

@@ -114,7 +114,27 @@ describe("gate", () => {
     const itself = qaReport(0.6, 0.02);
     expect(
       gate([{ name: "r", report: itself }], { baselines: [{ name: "r", report: itself }] })[0]?.why,
-    ).toContain("same run");
+    ).toContain("no report in the baseline folder");
+    const withSelf = gate([{ name: "r", report: itself }], {
+      baselines: [
+        { name: "r", report: itself },
+        { name: "b", report: old },
+      ],
+    })[0];
+    expect(withSelf?.why).toContain("worse than b");
+    const cappedBase = { ...old, qa: { ...old.qa!, stoppedAtCap: true } };
+    expect(
+      gate([{ name: "r", report: qaReport(0.8, 0.02) }], {
+        baselines: [{ name: "b", report: cappedBase }],
+      })[0]?.why,
+    ).toContain("partial run");
+    const noQuestions = qaReport(0.6, 0);
+    noQuestions.qa!.questions = 0;
+    noQuestions.qa!.overall = interval(Number.NaN, Number.NaN, 1);
+    expect(gate([{ name: "q", report: noQuestions }])[0]?.why).toContain("asked no questions");
+    const nul = gate([{ name: "x", report: null as unknown as Report }], { require: ["locomo"] });
+    expect(nul.length).toBe(2);
+    expect(nul.every((c) => !c.ok)).toBe(true);
     const empty = { ...old, qa: { ...old.qa!, overall: interval(Number.NaN, 0, 0) } };
     expect(
       gate([{ name: "r", report: qaReport(0.3, 0.02) }], { baselines: [{ name: "b", report: empty }] })[0]

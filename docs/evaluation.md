@@ -204,10 +204,10 @@ Cost columns come with every row.
 
 **What runs today (M10).** `open-memory-bench gate <report.json>...` reads run reports and fails if any check fails:
 - a scenario, leak or OrgBench report has a failed case, ran no cases, or has any stored or recalled visibility violation, on any storage;
-- a QA report (LoCoMo, LongMemEval) is partial: it stopped at the dollar cap, had failed calls, or finished fewer passes than seeds;
-- with `--baseline <dir>`, a QA report has no single matching baseline (same suite, config, answerer, judge and writer, sample seed and k), the baseline has no complete pass or is the same run, the dataset differs (checksum or question count), or the score is worse than the baseline beyond both intervals, overall or in any category;
+- a QA report (LoCoMo, LongMemEval) asked no questions or is partial: it stopped at the dollar cap, had failed calls, or finished fewer passes than seeds;
+- with `--baseline <dir>`, a QA report has no single matching baseline (same suite, config, answerer, judge and writer, sample seed and k), the baseline is itself partial or not from a clean commit, the dataset differs (checksum or question count), or the score is worse than the baseline beyond both intervals, overall or in any category;
 - a suite named in `--require` has no report, or a report has nothing to gate on;
-- a report was made outside git or from a tree with uncommitted code (reports in `bench/results/` don't count).
+- a report was made outside git or from a tree with uncommitted code (reports in `bench/results/` and `bench/releases/` don't count).
 
 Every PR runs the gate in CI on the free suites (scenarios, leak and OrgBench dev, 3 seeds) against memory, files and Postgres. The release gate is a manual workflow (`.github/workflows/release-gate.yml`): it runs the free suites on the test split, then LoCoMo with open-memory on Haiku under a dollar cap you enter, and gates them against a baseline folder you name. It needs an `ANTHROPIC_API_KEY` repository secret; without one the LoCoMo step fails and nothing is spent. Commit its reports under `bench/releases/<version>/` so the next release has a baseline. The dev-split slice on PRs that touch recall, and the nightly L5 run, are not wired up yet; both need the secret.
 

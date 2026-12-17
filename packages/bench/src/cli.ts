@@ -364,6 +364,8 @@ async function runCommand(argv: string[], world: RunEnvironment): Promise<number
 
   const limitConversations = int(values["limit-conversations"], "limit-conversations");
   const limitQuestions = int(values["limit-questions"], "limit-questions");
+  if (limitConversations === 0 || limitQuestions === 0)
+    throw new UsageError("--limit-conversations and --limit-questions must be 1 or more.");
   const sampleSeed = int(values["sample-seed"], "sample-seed") ?? 0;
   const limits: Record<string, number> = { sampleSeed };
   if (limitConversations !== undefined) limits.conversations = limitConversations;

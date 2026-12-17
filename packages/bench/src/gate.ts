@@ -76,6 +76,8 @@ function checkQa(name: string, r: Report, baselines: GateOptions["baselines"]): 
   const qa = r.qa;
   if (!qa) return [];
   const fail = (why: string) => [{ report: name, ok: false, why }];
+  if (qa.questions === 0 || !Number.isFinite(qa.overall.mean))
+    return fail("asked no questions, so there is no score to gate on");
   if (qa.overall.n === 0) return fail("no complete pass, so there is no score to gate on");
   const partial = [
     ...(qa.stoppedAtCap ? ["stopped at the dollar cap"] : []),
@@ -85,7 +87,13 @@ function checkQa(name: string, r: Report, baselines: GateOptions["baselines"]): 
   if (partial.length) return fail(`partial run: ${partial.join("; ")}`);
   if (baselines === undefined)
     return [{ report: name, ok: true, why: `overall ${show(qa.overall)}; no baseline given` }];
-  const matches = baselines.filter((b) => b.report.qa !== undefined && sameSetup(b.report, r));
+  const matches = baselines.filter(
+    (b) =>
+      isReport(b.report) &&
+      b.report.qa !== undefined &&
+      b.report.startedAt !== r.startedAt &&
+      sameSetup(b.report, r),
+  );
   if (matches.length === 0)
     return fail("no report in the baseline folder ran the same suite, config, models and limits");
   if (matches.length > 1)
@@ -93,9 +101,13 @@ function checkQa(name: string, r: Report, baselines: GateOptions["baselines"]): 
       `${matches.length} baseline reports match (${matches.map((m) => m.name).join(", ")}); keep one`,
     );
   const base = matches[0] as { name: string; report: Report };
-  if (base.report.startedAt === r.startedAt) return fail(`baseline ${base.name} is this same run`);
   const before = base.report.qa as NonNullable<Report["qa"]>;
-  if (before.overall.n === 0) return fail(`baseline ${base.name} has no complete pass to compare against`);
+  if (before.overall.n === 0 || !Number.isFinite(before.overall.mean))
+    return fail(`baseline ${base.name} has no complete pass to compare against`);
+  if (before.stoppedAtCap || before.errors.count > 0 || before.overall.n < base.report.seeds.length)
+    return fail(`baseline ${base.name} is a partial run, so it isn't a fair bar`);
+  if (!base.report.commit || base.report.commit.dirty)
+    return fail(`baseline ${base.name} wasn't made from a clean commit`);
   if (base.report.dataset?.sha256 !== r.dataset?.sha256 || before.questions !== qa.questions)
     return fail(
       `baseline ${base.name} ran on a different dataset or question set, so the scores don't compare`,
@@ -118,17 +130,49 @@ function checkQa(name: string, r: Report, baselines: GateOptions["baselines"]): 
   ];
 }
 
+/** Enough of a report's shape to gate on; anything else is reported, not thrown on. */
+function isReport(r: unknown): r is Report {
+  if (r === null || typeof r !== "object") return false;
+  const x = r as Partial<Report>;
+  if (x.tool !== "open-memory-bench" || typeof x.suite !== "string" || !Array.isArray(x.seeds)) return false;
+  if (x.scenarios !== undefined) {
+    if (x.scenarios === null || typeof x.scenarios !== "object") return false;
+    for (const s of Object.values(x.scenarios))
+      if (
+        typeof s?.total !== "number" ||
+        typeof s.passed !== "number" ||
+        typeof s.violations?.stored !== "number" ||
+        typeof s.violations?.recalled !== "number"
+      )
+        return false;
+  }
+  if (x.qa !== undefined) {
+    const q = x.qa;
+    if (
+      q === null ||
+      typeof q !== "object" ||
+      typeof q.questions !== "number" ||
+      typeof q.overall?.n !== "number" ||
+      typeof q.errors?.count !== "number" ||
+      q.byCategory === null ||
+      typeof q.byCategory !== "object"
+    )
+      return false;
+  }
+  return true;
+}
+
 export function gate(
   reports: Array<{ name: string; report: Report }>,
   options: GateOptions = {},
 ): GateCheck[] {
   const checks: GateCheck[] = [];
   for (const suite of options.require ?? [])
-    if (!reports.some((r) => r.report.suite === suite))
+    if (!reports.some((r) => isReport(r.report) && r.report.suite === suite))
       checks.push({ report: suite, ok: false, why: "required suite has no report" });
   for (const { name, report } of reports) {
-    if (report === null || typeof report !== "object" || report.tool !== "open-memory-bench") {
-      checks.push({ report: name, ok: false, why: "not an open-memory-bench report" });
+    if (!isReport(report)) {
+      checks.push({ report: name, ok: false, why: "not an open-memory-bench report this gate can read" });
       continue;
     }
     const own = [...checkScenarios(name, report), ...checkQa(name, report, options.baselines)];
