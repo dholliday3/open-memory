@@ -135,20 +135,14 @@ async function toolsFor(provider: ReturnType<typeof openMemoryProvider>, id: Id)
 }
 
 /** A button press as Slack sends it: form-encoded, signed with the app's signing secret. */
-function press(
-  s: Awaited<ReturnType<typeof dwight>>,
-  who: Id,
-  actionId: string,
-  proposalId: string,
-  ts: string,
-) {
+function press(s: Awaited<ReturnType<typeof dwight>>, who: Id, actionId: string, value: string, ts: string) {
   const payload = {
     type: "block_actions",
     user: { id: who },
     team: { id: TEAM },
     channel: { id: `D${who.slice(1)}` },
     message: { ts },
-    actions: [{ action_id: actionId, value: proposalId }],
+    actions: [{ action_id: actionId, value }],
   };
   const body = new URLSearchParams({ payload: JSON.stringify(payload) }).toString();
   const stamp = String(Math.floor(s.now().getTime() / 1000));
@@ -184,7 +178,10 @@ async function proposed(
   const p = await call(tools.propose, { noteId: saved.note.id, scope: "department:sales" });
   expect(p.proposal?.scope).toBe("department:sales");
   await s.cards.flush();
-  return { noteId: saved.note.id as string, proposalId: p.proposal.id as string };
+  const version = (await s.memory.config.storage.get(saved.note.id))?.version;
+  // What the card's buttons carry: the proposal and the note version the card shows.
+  const value = `${p.proposal.id}@${version}`;
+  return { noteId: saved.note.id as string, proposalId: p.proposal.id as string, value };
 }
 
 const posts = (s: Awaited<ReturnType<typeof dwight>>) =>
@@ -195,15 +192,15 @@ const updates = (s: Awaited<ReturnType<typeof dwight>>) =>
 describe("M8: Dwight on the team tier", () => {
   it("sends a Sales rep's proposal to the Sales lead as a Slack card, and to nobody else", async () => {
     const s = await dwight();
-    const { proposalId } = await proposed(s);
+    const { proposalId, value } = await proposed(s);
     const cards = posts(s);
     expect(cards.map((c) => c.params.channel)).toEqual(["U0LEE"]);
     const blocks = JSON.parse(cards[0]?.params.blocks ?? "[]");
     const actions = blocks.find((b: { type: string }) => b.type === "actions");
     expect(actions.elements.map((e: { action_id: string; value: string }) => [e.action_id, e.value])).toEqual(
       [
-        [APPROVE_ACTION, proposalId],
-        [REJECT_ACTION, proposalId],
+        [APPROVE_ACTION, value],
+        [REJECT_ACTION, value],
       ],
     );
     const text = JSON.stringify(blocks);
@@ -219,10 +216,10 @@ describe("M8: Dwight on the team tier", () => {
 
   it("approving from the card makes the note readable to Sales and nobody else, in recall and in Quarry", async () => {
     const s = await dwight();
-    const { noteId, proposalId } = await proposed(s);
+    const { noteId, value } = await proposed(s);
     expect(await recalled(s.memory, "U0LEE", "annual discount")).toEqual([]);
 
-    const res = await press(s, "U0LEE", APPROVE_ACTION, proposalId, "1.0");
+    const res = await press(s, "U0LEE", APPROVE_ACTION, value, "1.0");
     expect(res.status).toBe(200);
     await s.pusher.flush();
     const note = await s.memory.config.storage.get(noteId);
@@ -249,9 +246,9 @@ describe("M8: Dwight on the team tier", () => {
     // It fits eve's own hook type, so `slackChannel({ onInteraction: cards.onInteraction })` compiles.
     const hook: SlackChannelConfig["onInteraction"] = s.cards.onInteraction;
     expect(hook).toBeTypeOf("function");
-    const { noteId, proposalId } = await proposed(s);
+    const { noteId, value } = await proposed(s);
     await s.cards.onInteraction(
-      { actionId: APPROVE_ACTION, value: proposalId, messageTs: "1.0", user: { id: "U0LEE" } },
+      { actionId: APPROVE_ACTION, value, messageTs: "1.0", user: { id: "U0LEE" } },
       { slack: { channelId: "D0LEE", teamId: TEAM } },
     );
     expect((await s.memory.config.storage.get(noteId))?.scope).toBe("department:sales");
@@ -269,7 +266,7 @@ describe("M8: Dwight on the team tier", () => {
       "Monthly plans have a three-month minimum term.",
     );
     await s.cards.onInteraction(
-      { actionId: APPROVE_ACTION, value: other.proposalId, messageTs: "2.0", user: { id: "U0LEE" } },
+      { actionId: APPROVE_ACTION, value: other.value, messageTs: "2.0", user: { id: "U0LEE" } },
       { slack: { channelId: "D0LEE", teamId: "T0OTHER" } },
     );
     expect((await s.memory.config.storage.get(other.noteId))?.scope).toBe("personal");
@@ -277,11 +274,12 @@ describe("M8: Dwight on the team tier", () => {
 
   it("refuses a press from someone who may not decide, an unsigned request and a replayed old one", async () => {
     const s = await dwight();
-    const { noteId, proposalId } = await proposed(s);
-    // Sam isn't a Sales lead: the press is refused and the note stays Sara's.
-    expect((await press(s, "U0SAM", APPROVE_ACTION, proposalId, "9.0")).status).toBe(200);
+    const { noteId, value } = await proposed(s);
+    // Sam isn't a Sales lead: the press is refused, under the card, and the note stays Sara's.
+    expect((await press(s, "U0SAM", APPROVE_ACTION, value, "9.0")).status).toBe(200);
     expect((await s.memory.config.storage.get(noteId))?.scope).toBe("personal");
-    expect(updates(s).at(-1)?.params.text).toMatch(/grant|can't/i);
+    expect(posts(s).at(-1)?.params).toMatchObject({ channel: "D0SAM", thread_ts: "9.0" });
+    expect(posts(s).at(-1)?.params.text).toMatch(/grant/i);
 
     const unsigned = await s.interactions(
       new Request("https://dwight.test/slack/interactions", {
@@ -307,8 +305,8 @@ describe("M8: Dwight on the team tier", () => {
 
   it("rejecting keeps the note personal and updates the card", async () => {
     const s = await dwight();
-    const { noteId, proposalId } = await proposed(s);
-    await press(s, "U0LEE", REJECT_ACTION, proposalId, "1.0");
+    const { noteId, value } = await proposed(s);
+    await press(s, "U0LEE", REJECT_ACTION, value, "1.0");
     expect((await s.memory.config.storage.get(noteId))?.audience).toEqual([`user:${people.U0SARA.email}`]);
     expect(updates(s).at(-1)?.params.text).toBe("Not shared with sales, decided by Lee.");
   });
@@ -332,8 +330,8 @@ describe("M8: Dwight on the team tier", () => {
 
   it("flags an approved note to its owner in Slack when the document it cites changes", async () => {
     const s = await dwight();
-    const { noteId, proposalId } = await proposed(s);
-    await press(s, "U0LEE", APPROVE_ACTION, proposalId, "1.0");
+    const { noteId, value } = await proposed(s);
+    await press(s, "U0LEE", APPROVE_ACTION, value, "1.0");
     expect((await s.memory.pollChanges({ principal: app })).markedStale).toEqual([]);
 
     s.advance(60_000);

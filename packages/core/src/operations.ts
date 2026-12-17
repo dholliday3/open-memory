@@ -78,6 +78,11 @@ export interface DecideInput {
   proposalId: string;
   decision: "approve" | "reject";
   reason?: string;
+  /**
+   * The note version the decider was shown. An approval is refused with `stale_version` when the note is at
+   * another version, so a card or screen showing older text can't approve newer text.
+   */
+  noteVersion?: number;
 }
 
 export interface DecideResult {
@@ -785,7 +790,7 @@ export class Operations {
   /** Closes the pending proposals of a note that was replaced, archived or forgotten. */
   private async closeProposals(noteId: string, principal: Principal, reason: string): Promise<void> {
     for (const p of await this.config.storage.listProposals())
-      if (p.noteId === noteId && p.decision === undefined)
+      if (p.noteId === noteId && p.decision === undefined) {
         await this.config.storage.updateProposal({
           ...p,
           decision: "reject",
@@ -793,6 +798,8 @@ export class Operations {
           decidedAt: this.now(),
           reason,
         });
+        this.emit("change", { noteId, action: "close", proposalId: p.id });
+      }
   }
 
   /** Whether the principal may propose notes for a scope. */
@@ -1022,14 +1029,27 @@ export class Operations {
       if (proposal.decision !== undefined) {
         if (proposal.decision === input.decision && proposal.decidedBy === actorOf(principal) && note)
           return { proposal, note: { id: note.id, scope: note.scope, version: note.version } };
-        throw new OpenMemoryError("bad_request", `This proposal was already ${proposal.decision}d.`, [
-          "proposalId",
-        ]);
+        throw new OpenMemoryError(
+          "bad_request",
+          `This proposal was already ${proposal.decision === "approve" ? "approved" : "rejected"}.`,
+          ["proposalId"],
+        );
       }
       if (!note || note.status === "archived" || note.supersededBy)
         throw new Refusal(
           "not_found",
           "The proposed note is gone or replaced; the proposal can't be decided.",
+        );
+      if (input.noteVersion !== undefined && !Number.isInteger(input.noteVersion))
+        throw new OpenMemoryError("bad_request", "noteVersion must be a whole number.", ["noteVersion"]);
+      if (
+        input.decision === "approve" &&
+        input.noteVersion !== undefined &&
+        note.version !== input.noteVersion
+      )
+        throw new Refusal(
+          "stale_version",
+          "The note changed since you saw it. Read the proposal again and decide again.",
         );
       if (
         input.decision === "approve" &&

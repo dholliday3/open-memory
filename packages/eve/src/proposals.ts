@@ -1,5 +1,14 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { isRefusal, type OpenMemory, type Person, type Principal, type Scope } from "@open-memory/core";
+import {
+  isRefusal,
+  type Note,
+  type OpenMemory,
+  OpenMemoryError,
+  type Person,
+  type Principal,
+  type Proposal,
+  type Scope,
+} from "@open-memory/core";
 import { SlackApi } from "./slack.js";
 
 export const APPROVE_ACTION = "open_memory_approve";
@@ -24,7 +33,11 @@ export interface SlackProposalsOptions {
 }
 
 export interface SlackProposals {
-  /** Sends the card for a proposal to everyone who may decide it. Called on every proposal; safe to repeat. */
+  /**
+   * Brings a proposal's cards up to date: a card for each decider, the note's current text, the outcome once
+   * decided or closed. Runs on every proposal and decision in this process; call it again (from a schedule,
+   * say) for proposals made where this didn't run. Safe to repeat.
+   */
   notify(proposalId: string): Promise<{ sent: string[] }>;
   /**
    * Handles a Slack `block_actions` payload (already verified, see `slackInteractions`): an Approve or Reject
@@ -40,6 +53,12 @@ export interface SlackProposals {
     action: EveSlackAction,
     ctx: { slack: { channelId: string; teamId: string | undefined } },
   ): Promise<void>;
+  /**
+   * Catches up every proposal in storage: cards for proposals made where this didn't run, the current text
+   * on every card, and the outcome on cards for proposals decided elsewhere. Run it on a schedule (every few
+   * minutes) whenever more than one process can propose or decide.
+   */
+  sync(): Promise<void>;
   /** Waits for cards queued by proposals and decisions to be sent or updated. */
   flush(): Promise<void>;
   /** Stops listening for proposals. */
@@ -58,12 +77,27 @@ interface Card {
   user: string;
   channel: string;
   ts: string;
+  /** The note version the card shows. */
+  version?: number;
+  /** The card shows the outcome. */
+  settled?: boolean;
 }
+
+/** Slack's top-level `text` is read as markup by default; this keeps a note's words as words. */
+const escapeText = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** Cuts by code point, so an emoji is never split. */
+const cut = (t: string, max: number) => {
+  const chars = Array.from(t);
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : t;
+};
+const TITLE_MAX = 200;
+/** Slack refuses a section over 3000 characters; title, gap and body stay under it. */
+const SECTION_MAX = 2900;
 
 /**
  * Sends each proposal to the people who may decide it as a Slack DM with Approve and Reject buttons, and
  * decides it when one is pressed. The note's text is shown as plain text, never as Slack markup, since an
- * agent wrote it from a conversation. Wire the buttons with `slackInteractions`.
+ * agent wrote it from a conversation. Wire the buttons with eve's `onInteraction` or `slackInteractions`.
  */
 export function slackProposals(options: SlackProposalsOptions): SlackProposals {
   const { memory } = options;
@@ -78,26 +112,29 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
     const p = email ? Object.values(options.people).find((x) => x.email.toLowerCase() === email) : undefined;
     return p?.name ?? email ?? actor;
   };
+  const warn = (what: string, error: unknown) => logger.warn?.(what, { error: String(error) });
   let queue: Promise<void> = Promise.resolve();
-  const enqueue = (job: () => Promise<unknown>) => {
-    queue = queue.then(job).then(
+  const enqueue = <T>(job: () => Promise<T>): Promise<T> => {
+    const run = queue.then(job);
+    queue = run.then(
       () => undefined,
-      (error) => logger.warn?.("slack proposal card failed", { error: String(error) }),
+      (error) => warn("slack proposal card failed", error),
     );
+    return run;
   };
 
   const readCards = async (proposalId: string): Promise<Card[]> =>
     JSON.parse((await storage.getOperation(CARDS_KEY(proposalId))) ?? "[]") as Card[];
+  const saveCards = (proposalId: string, cards: Card[]) =>
+    storage.putOperation(CARDS_KEY(proposalId), JSON.stringify(cards));
+  const plain = (text: string) => [{ type: "section", text: { type: "plain_text", text } }];
 
-  async function notify(proposalId: string): Promise<{ sent: string[] }> {
-    const pending = await memory.deciders({ principal: NOTIFIER, proposalId });
-    if (!pending) return { sent: [] };
-    const { proposal, note, deciders } = pending;
-    const cards = await readCards(proposalId);
+  function render(proposal: Proposal, note: Note) {
     const scope = scopeName(proposal.targetScope);
-    const body = note.body.length > 2500 ? `${note.body.slice(0, 2500)}…` : note.body;
+    const title = cut(note.title, TITLE_MAX);
+    const body = cut(note.body, SECTION_MAX - Array.from(title).length - 2);
     const sources = note.sources
-      .map((s) => s.uri)
+      .map((s) => cut(s.uri, 200))
       .filter((u) => !u.startsWith("conversation:"))
       .slice(0, 5);
     const blocks = [
@@ -108,7 +145,7 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
           text: `${nameOf(proposal.proposedBy)} asks to share a note with ${scope}.`,
         },
       },
-      { type: "section", text: { type: "plain_text", text: `${note.title}\n\n${body}` } },
+      { type: "section", text: { type: "plain_text", text: `${title}\n\n${body}` } },
       {
         type: "context",
         elements: [
@@ -130,7 +167,7 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
             action_id: APPROVE_ACTION,
             style: "primary",
             text: { type: "plain_text", text: "Approve" },
-            value: proposal.id,
+            value: `${proposal.id}@${note.version}`,
             confirm: {
               title: { type: "plain_text", text: "Share this note?" },
               text: { type: "plain_text", text: `Everyone in ${scope} will be able to read it.` },
@@ -142,47 +179,110 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
             type: "button",
             action_id: REJECT_ACTION,
             text: { type: "plain_text", text: "Reject" },
-            value: proposal.id,
+            value: `${proposal.id}@${note.version}`,
           },
         ],
       },
     ];
+    return {
+      text: escapeText(`${nameOf(proposal.proposedBy)} asks to share "${title}" with ${scope}.`),
+      mrkdwn: "false",
+      blocks: JSON.stringify(blocks),
+    };
+  }
+
+  /**
+   * Brings a proposal's cards up to date: a new card for each decider without one, the current text on
+   * each card that shows an older version of the note, and the outcome once it's decided or closed.
+   */
+  async function notify(proposalId: string): Promise<{ sent: string[] }> {
+    const pending = await memory.deciders({ principal: NOTIFIER, proposalId });
+    if (!pending) {
+      await settle(proposalId);
+      return { sent: [] };
+    }
+    const { proposal, note, deciders } = pending;
+    const cards = await readCards(proposalId);
+    const message = render(proposal, note);
+    const ids = new Set(deciders.map((d) => d.id));
     const sent: string[] = [];
+    for (const card of cards) {
+      if (card.version === note.version) continue;
+      try {
+        if (ids.has(card.user))
+          await api.call("chat.update", { channel: card.channel, ts: card.ts, ...message });
+        else {
+          const text = "This proposal changed, and it isn't yours to decide any more.";
+          await api.call("chat.update", {
+            channel: card.channel,
+            ts: card.ts,
+            text,
+            blocks: JSON.stringify(plain(text)),
+          });
+        }
+        card.version = note.version;
+        await saveCards(proposalId, cards);
+      } catch (error) {
+        warn("slack proposal card update failed", error);
+      }
+    }
     for (const who of deciders) {
       if (cards.some((c) => c.user === who.id)) continue;
-      const r = await api.call<{ channel?: string; ts?: string }>("chat.postMessage", {
-        channel: who.id,
-        text: `${nameOf(proposal.proposedBy)} asks to share "${note.title}" with ${scope}.`,
-        blocks: JSON.stringify(blocks),
-        unfurl_links: "false",
-        unfurl_media: "false",
-      });
-      if (r.channel && r.ts) cards.push({ user: who.id, channel: r.channel, ts: r.ts });
-      sent.push(who.id);
-      await storage.putOperation(CARDS_KEY(proposalId), JSON.stringify(cards));
+      try {
+        const r = await api.call<{ channel?: string; ts?: string }>("chat.postMessage", {
+          channel: who.id,
+          ...message,
+          unfurl_links: "false",
+          unfurl_media: "false",
+        });
+        if (r.channel && r.ts)
+          cards.push({ user: who.id, channel: r.channel, ts: r.ts, version: note.version });
+        sent.push(who.id);
+        await saveCards(proposalId, cards);
+      } catch (error) {
+        warn("slack proposal card failed", error);
+      }
     }
     return { sent };
   }
 
-  /** Every card for a decided proposal shows the outcome and loses its buttons. */
+  /** Every card for a decided or closed proposal shows the outcome, with the note's text and buttons gone. */
   async function settle(proposalId: string) {
     const proposal = await storage.getProposal(proposalId);
     if (!proposal?.decision) return;
-    const outcome = `${proposal.decision === "approve" ? "Shared with" : "Not shared with"} ${scopeName(proposal.targetScope)}, decided by ${nameOf(proposal.decidedBy ?? "")}.`;
-    for (const c of await readCards(proposalId))
-      await api.call("chat.update", {
-        channel: c.channel,
-        ts: c.ts,
-        text: outcome,
-        blocks: JSON.stringify([{ type: "section", text: { type: "plain_text", text: outcome } }]),
-      });
+    const verb = proposal.decision === "approve" ? "Shared with" : "Not shared with";
+    const why = proposal.reason ? ` ${cut(proposal.reason, 300)}` : "";
+    const outcome = `${verb} ${scopeName(proposal.targetScope)}, decided by ${nameOf(proposal.decidedBy ?? "")}.${why}`;
+    const cards = await readCards(proposalId);
+    for (const c of cards)
+      try {
+        await api.call("chat.update", {
+          channel: c.channel,
+          ts: c.ts,
+          text: escapeText(outcome),
+          blocks: JSON.stringify(plain(outcome)),
+        });
+        c.settled = true;
+      } catch (error) {
+        warn("slack proposal card update failed", error);
+      }
+    if (cards.length > 0) await saveCards(proposalId, cards);
+  }
+
+  /** Catches up every proposal: missing or out-of-date cards, and outcomes decided in another process. */
+  async function sync(): Promise<void> {
+    for (const p of await storage.listProposals()) {
+      if (p.decision === undefined) await notify(p.id);
+      else if ((await readCards(p.id)).some((c) => !c.settled)) await settle(p.id);
+    }
   }
 
   const off = memory.on("change", (p) => {
     if (typeof p.proposalId !== "string") return;
     const id = p.proposalId;
-    if (p.action === "propose") enqueue(() => notify(id));
-    else if (p.action === "decide") enqueue(() => settle(id));
+    if (p.action === "propose") void enqueue(() => notify(id)).catch(() => undefined);
+    else if (p.action === "decide" || p.action === "close")
+      void enqueue(() => settle(id)).catch(() => undefined);
   });
 
   async function handle(payload: unknown): Promise<boolean> {
@@ -197,14 +297,24 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
     if (p?.type !== "block_actions") return false;
     const action = p.actions?.find((a) => a.action_id === APPROVE_ACTION || a.action_id === REJECT_ACTION);
     if (!action || typeof action.value !== "string") return false;
+    // The button carries the note version the card showed: "<proposalId>@<version>".
+    const at = action.value.lastIndexOf("@");
+    const proposalId = at > 0 ? action.value.slice(0, at) : action.value;
+    const shown = at > 0 ? Number(action.value.slice(at + 1)) : undefined;
+    const noteVersion = shown !== undefined && Number.isInteger(shown) && shown > 0 ? shown : undefined;
+    // A refusal is a reply under the card; the card itself keeps its buttons for someone who may press them.
     const reply = async (text: string) => {
-      if (p.channel?.id && p.message?.ts)
-        await api.call("chat.update", {
+      if (!p.channel?.id || !p.message?.ts) return;
+      try {
+        await api.call("chat.postMessage", {
           channel: p.channel.id,
-          ts: p.message.ts,
-          text,
-          blocks: JSON.stringify([{ type: "section", text: { type: "plain_text", text } }]),
+          thread_ts: p.message.ts,
+          text: escapeText(text),
+          mrkdwn: "false",
         });
+      } catch (error) {
+        warn("slack proposal reply failed", error);
+      }
     };
     const userId = p.user?.id ?? "";
     const person = Object.hasOwn(options.people, userId) ? options.people[userId] : undefined;
@@ -213,30 +323,32 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
       return true;
     }
     const principal: Principal = { id: userId, email: person.email, kind: "user" };
+    if (action.action_id === APPROVE_ACTION && noteVersion === undefined) {
+      await reply("This card doesn't say which version of the note it showed, so it can't approve it.");
+      await enqueue(() => notify(proposalId)).catch(() => undefined);
+      return true;
+    }
     try {
       await memory.decide({
         principal,
-        proposalId: action.value,
+        proposalId,
         decision: action.action_id === APPROVE_ACTION ? "approve" : "reject",
+        ...(noteVersion !== undefined ? { noteVersion } : {}),
       });
     } catch (error) {
-      if (!isRefusal(error)) throw error;
-      await reply(error.message);
-      return true;
+      if (isRefusal(error) || error instanceof OpenMemoryError) await reply(error.message);
+      else {
+        warn("slack proposal decision failed", error);
+        await reply("That didn't go through. Try again in a moment.");
+      }
     }
-    await queue;
+    // Whatever happened, the card should now show where the proposal stands: decided, closed or current.
+    await enqueue(() => notify(proposalId)).catch(() => undefined);
     return true;
   }
 
   return {
-    notify: (id) => {
-      const run = queue.then(() => notify(id));
-      queue = run.then(
-        () => undefined,
-        () => undefined,
-      );
-      return run;
-    },
+    notify: (id) => enqueue(() => notify(id)),
     handle,
     onInteraction: async (action, ctx) => {
       await handle({
@@ -248,10 +360,14 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
         actions: [{ action_id: action.actionId, value: action.value }],
       });
     },
+    sync: () => enqueue(sync),
     flush: () => queue,
-    stop: off,
+    stop: () => off(),
   };
 }
+
+/** Slack's interaction payloads are small; anything bigger isn't one. */
+const MAX_BODY = 1_000_000;
 
 export interface SlackInteractionsOptions {
   /** The Slack app's signing secret. */
@@ -269,9 +385,14 @@ export interface SlackInteractionsOptions {
 export function slackInteractions(
   options: SlackInteractionsOptions,
 ): (request: Request) => Promise<Response> {
+  if (typeof options.signingSecret !== "string" || options.signingSecret.length === 0)
+    throw new Error("slackInteractions needs the Slack app's signing secret.");
   const now = options.now ?? Date.now;
   return async (request) => {
+    if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY)
+      return new Response("too large", { status: 413 });
     const raw = await request.text();
+    if (raw.length > MAX_BODY) return new Response("too large", { status: 413 });
     const ts = request.headers.get("x-slack-request-timestamp") ?? "";
     const sig = request.headers.get("x-slack-signature") ?? "";
     const seconds = Number(ts);
@@ -290,7 +411,11 @@ export function slackInteractions(
     } catch {
       return new Response("bad payload", { status: 400 });
     }
-    await options.onPayload(payload);
+    try {
+      await options.onPayload(payload);
+    } catch {
+      return new Response("failed", { status: 500 });
+    }
     return new Response("", { status: 200 });
   };
 }

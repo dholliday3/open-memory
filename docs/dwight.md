@@ -114,6 +114,7 @@ Two more jobs, on whatever runs Dwight's schedules, both as an app principal:
 ```ts
 const app = { id: "schedule", email: "dwight@servicepro.co", kind: "app" } as const;
 await memory.pollChanges({ principal: app });   // every few minutes: marks notes stale when a source changes
+await cards.sync();                             // every few minutes: cards for proposals made or decided elsewhere
 await pusher.sync();                            // on start, then hourly: catches Quarry up
 ```
 
@@ -128,10 +129,11 @@ eve checks Slack's signature on `/eve/v1/slack` before `onInteraction` runs, so 
 
 ServicePro's workspace has two people, both admins, so the check gives them temporary roles: Daniel is a sales rep (`dept-sales`), Tim is the sales lead (`dept-sales`, `sales-leads`), as in the config above. Keep the check to a DM with Dwight or #dwight-lab.
 
-1. **A proposal reaches the lead.** Daniel, in a DM with Dwight: "Note that annual plans get 15% off when a customer asks about price, and share it with Sales." Dwight writes a personal note and proposes it to `department:sales`. Tim gets a DM card from Dwight: "Daniel asks to share a note with Sales", the note, its source, and Approve / Reject. Daniel gets no card.
-2. **Approving shares it with Sales and nobody else.** Tim presses Approve and confirms. The card changes to "Shared with Sales, decided by Tim." Ask Dwight about annual discounts in a DM from each of you: both see it. Then take `dept-sales` off Daniel, restart, and ask again: Daniel no longer sees it. Put the group back afterwards.
+1. **A proposal reaches the lead.** Daniel, in a DM with Dwight: "Note that annual plans get 15% off when a customer asks about price, and share it with Sales." Dwight writes a personal note and proposes it to `department:sales`. Tim gets a DM card from Dwight: "Daniel asks to share a note with sales", the note, its source, and Approve / Reject. Daniel gets no card.
+2. **Approving shares it with Sales and nobody else.** Tim presses Approve and confirms. The card changes to "Shared with sales, decided by Tim." Ask Dwight about annual discounts in a DM from each of you: both see it. Then take `dept-sales` off Daniel, restart, and ask again: Daniel no longer sees it. Put the group back afterwards.
 3. **A changed source flags the note.** Needs Quarry's `/v1/changes` route, so it waits on Quarry. Once it's there: write a note citing a Google Doc Quarry indexes, edit the doc, wait for `pollChanges`. The note's owner gets a DM from Dwight saying the note may be out of date, and recall shows it as stale.
-4. **A refused press.** Have Daniel propose a note to Support (nobody holds `notes.approve:dept:support`). No card is sent, and `proposals` in Tim's DM doesn't list it.
+4. **An edit reaches the card.** Daniel proposes another note, then asks Dwight to correct it and propose it again. Tim's card changes to the corrected text, with no second card.
+5. **A press that isn't allowed.** Take `sales-leads` off Tim, restart, and have him press Approve on a waiting card. A reply under the card says he needs the grant, and the note stays Daniel's. Put the group back afterwards.
 
 ## What isn't covered
 
