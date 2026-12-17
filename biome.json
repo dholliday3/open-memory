@@ -8,7 +8,8 @@
       "!**/coverage",
       "!**/.next",
       "!**/next-env.d.ts",
-      "!**/*.md"
+      "!**/*.md",
+      "!packages/bench/scenarios"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 110 },

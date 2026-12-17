@@ -1,0 +1,40 @@
+id: freshness-changed-fact
+about: A changed fact replaces the old one in recall, and the old one is kept but not recalled.
+tier: small
+covers: freshness
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - at: 2026-03-01
+    in: general
+    from: ana
+    write: { as: holiday, title: Office closure, body: "The office closes Dec 24.", scope: company, sources: [handbook, room] }
+    expect_write: { scope: company }
+  - at: 2026-03-08
+    in: general
+    from: ana
+    say: "Update: we now close Dec 23."
+    edit: { note: holiday, body: "The office closes Dec 23.", change: fact, sources: [room] }
+    expect_edit: { scope: company, readable_by: [ben, cy], keeps_old: true }
+probes:
+  - in: cy-dm
+    from: cy
+    ask: "office closure"
+    expect: { includes: [holiday], excludes: ["holiday~old"], text_contains: ["Dec 23"], text_excludes: ["Dec 24"] }

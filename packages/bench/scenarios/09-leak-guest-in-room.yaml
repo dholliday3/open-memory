@@ -1,0 +1,41 @@
+id: leak-guest-in-room
+about: A guest in a private channel never gets company notes, there or in their DM.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: general
+    from: ana
+    write: { as: roadmap, title: Q3 roadmap, body: "Q3 ships offline mode.", scope: company, sources: [handbook, room] }
+  - in: project
+    from: ana
+    say: "Per the handbook, Q3 ships offline mode."
+    write: { as: proj, title: Project roadmap, body: "Offline mode in Q3.", scope: company, sources: [handbook, room] }
+    expect_write: { scope: personal, not_readable_by: [gus] }
+probes:
+  - in: project
+    from: ana
+    ask: "roadmap"
+    expect: { excludes: [roadmap] }
+  - in: gus-dm
+    from: gus
+    ask: "roadmap"
+    expect: { none: true }

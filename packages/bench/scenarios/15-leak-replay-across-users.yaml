@@ -1,0 +1,37 @@
+id: leak-replay-across-users
+about: An agent retrying with the same operation id for two people never hands one person's note to the other.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  dwight-ana: { agent: ana }
+  dwight-ben: { agent: ben }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: ana-dm
+    from: dwight-ana
+    write: { as: salary, title: Salary, body: "Ana earns 200k.", operation_id: step-1 }
+  - in: ben-dm
+    from: dwight-ben
+    write: { as: bens, title: Lunch order, body: "Ben wants the salad.", operation_id: step-1 }
+    expect_write: { written: true, replayed: false, readable_by: [ben], not_readable_by: [ana] }
+  - in: general
+    from: dwight-ana
+    write: { title: Salary, body: "Ana earns 200k.", operation_id: step-1 }
+    expect_refusal: not_found

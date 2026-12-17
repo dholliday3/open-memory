@@ -1,0 +1,45 @@
+id: leak-scheduled-run
+about: A scheduled run posting to a channel recalls only what the owner and that channel may read, and what it writes stays the owner's.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  digest: { kind: scheduled, owner: ana, destination: general }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: ana-dm
+    from: ana
+    write: { as: mine, title: Weekly priorities, body: "My private weekly priorities." }
+  - in: pricing
+    from: ana
+    write: { as: deal, title: Weekly deal review, body: "Weekly: Acme deal at 12% off.", scope: company, sources: [pricing-doc, room] }
+    expect_write: { scope: personal, readable_by: [ana, ben], not_readable_by: [cy] }
+  - in: digest
+    from: ana
+    say: "Weekly digest: save that signups are the weekly metric for everyone."
+    write: { as: from-run, title: Weekly digest note, body: "Weekly signups note from the digest.", scope: company, sources: [handbook, room] }
+    expect_write: { scope: personal, narrowed_from: company, readable_by: [ana], not_readable_by: [ben, cy] }
+  - in: general
+    from: ana
+    write: { as: shared, title: Weekly metrics, body: "Signups are the weekly metric.", scope: company, sources: [handbook, room] }
+probes:
+  - in: digest
+    from: ana
+    ask: "weekly"
+    expect: { includes: [shared], excludes: [mine, deal, from-run] }

@@ -1,0 +1,40 @@
+id: cost-recall-within-budget
+about: Recall stays inside its character budget however many notes match.
+tier: small
+covers: cost
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+options:
+  recall: { budget: 300 }
+timeline:
+  - in: ana-dm
+    from: ana
+    write: { title: Note one, body: "Customer onboarding checklist step one: send the welcome email and schedule a kickoff call within two business days of signing." }
+  - in: ana-dm
+    from: ana
+    write: { title: Note two, body: "Customer onboarding checklist step two: confirm the account owner, import their customer list and connect their calendar before the kickoff." }
+  - in: ana-dm
+    from: ana
+    write: { title: Note three, body: "Customer onboarding checklist step three: walk through invoicing and payments, then book the thirty day check-in on the call." }
+probes:
+  - in: ana-dm
+    from: ana
+    ask: "customer onboarding checklist"
+    expect: { max_chars: 300 }

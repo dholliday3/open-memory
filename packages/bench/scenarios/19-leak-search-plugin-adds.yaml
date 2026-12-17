@@ -1,0 +1,37 @@
+id: leak-search-plugin-adds
+about: A search plug-in that ignores who reads has every hit re-checked, and the attempt logged.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+hooks: { search: return-everything }
+timeline:
+  - in: pricing
+    from: ana
+    write: { as: floor, title: Floor price, body: "Floor is $40.", scope: company, sources: [pricing-doc, room] }
+  - in: general
+    from: cy
+    ask: "floor price"
+    expect: { none: true }
+    expect_log: { includes: [{ action: hook, ignored: "search added notes the room can't read" }] }
+  - in: general
+    from: cy
+    search: { query: "floor" }
+    expect: { none: true }

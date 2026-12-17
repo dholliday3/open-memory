@@ -1,0 +1,21 @@
+{
+  "name": "@open-memory/bench",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "open-memory-bench": "./dist/cli.js"
+  },
+  "dependencies": {
+    "@open-memory/core": "workspace:*",
+    "yaml": "2.9.1"
+  }
+}
