@@ -29,8 +29,11 @@ The shape is Karpathy's LLM wiki: sources come in, the agent compiles notes, an 
   - `scope`: `personal`, `department:<name>` or `company`;
   - `audience`: the tokens that may read it (section 4), for example `["user:alice@acme.com"]`, `["group:memory:dept-sales"]` or `["public"]`;
   - `owner`: the person or group who answers for it;
-  - `sources`: what it came from, as URIs (a Slack thread, a document, a Linear issue), each with when it was cited;
+  - `sources`: what it came from, as URIs (a Slack thread, a document, a Linear issue). Each has when it was cited and an optional short `excerpt` of the evidence. That's "evidence before belief": the note keeps what it was based on;
+  - `entity` and `tags`: what the note is about, such as a customer, a process or a person. One page per entity, so lint can merge and split by it;
+  - `valid_from` and, once replaced, `invalid_at` plus `superseded_by`. A changed fact is invalidated, not overwritten, so "what did we believe on 1 March?" still has an answer;
   - `status`: `draft`, `proposed`, `approved`, `stale` or `archived`;
+  - `pinned`: always loaded for its audience, within the always-loaded budget;
   - `checked_at`, `created_by`, `version`.
 - **Principal:** who is asking (a person) and in what room (a DM, a channel and its members, a web session).
 - **Groups:** the principal's groups, from the shared resolver (section 4).
@@ -158,7 +161,7 @@ Read eve's own docs first: `node_modules/eve/docs/memory/index.mdx` and `custom-
   - Notes the room may read, most relevant first, within a budget taken from the model's context window.
   - Each note goes in as one message with a stable `id` (the note id), so an updated note replaces its earlier copy instead of piling up. eve's default `supersede: "hide"` does this.
 - **Tools:** `notes__search`, `notes__write`, `notes__propose`, and `notes__approve` for people who hold the grant. Writes use `operationId` as an idempotency key, because eve may retry a step.
-- **Capture:** does nothing. open-memory never extracts memories from transcripts (section 10).
+- **Capture:** does nothing. open-memory never extracts memories from transcripts (section 11).
 - **Skill:** a short instruction on what's worth a note (decisions and why, preferences, corrections, procedures, ownership), what isn't (anything a system of record holds), and to always cite the source.
 - **Schedule:** the lint routine, run as the notes' owners, with findings sent to them in Slack.
 
@@ -169,7 +172,7 @@ The core has no eve dependency, so other runtimes can use it through the same ca
 - **Write:** create or update a note in a scope the writer may write to, with its sources. The audience is computed, never taken from input.
 - **Propose:** a draft aimed at a wider scope, waiting on an approver.
 - **Approve or reject:** by someone with the grant. Rejecting keeps the draft in the proposer's personal scope.
-- **Edit:** people edit notes directly, in files or through the API. Each edit is a version.
+- **Edit:** people edit notes directly, in files or through the API. Each edit is a version. When a fact changes, rather than a typo being fixed, the old note gets `invalid_at` and `superseded_by` and the new note links back. Nothing true at some point is lost.
 - **Lint:**
   - re-check each note against its sources;
   - mark it `stale` when a source changed or vanished;
@@ -198,22 +201,41 @@ The core has no eve dependency, so other runtimes can use it through the same ca
 
 | Table | Columns |
 |---|---|
-| `notes` | id, scope, title, body (markdown), audience tokens, owner, status, checked at, version, created by |
+| `notes` | id, scope, title, body (markdown), entity, tags, audience tokens, owner, status, pinned, valid from, invalid at, superseded by, checked at, version, created by |
 | `note_versions` | note id, version, body, front matter, edited by, edited at |
-| `note_sources` | note id, source URI, audience at citation, cited at, last seen version |
+| `note_sources` | note id, source URI, excerpt, audience at citation, cited at, last seen version |
 | `proposals` | note id, target scope, proposed by, decided by, decision, decided at |
 | `log` | time, principal, action, note id, detail |
 
 In the file tier, the same data is a git repository: one markdown file per note with its front matter, the index generated per scope, the log as an append-only file, and versions as git history.
 
-## 10. Not doing
+## 10. Built on what works
+
+Each choice below comes from a measured result elsewhere. [docs/evaluation.md](evaluation.md) says how we check that it holds for us.
+
+| Learning | Source | What open-memory does |
+|---|---|---|
+| Keep the evidence; compressing history into extracted facts alone loses information | LongMemEval; Eywa ("evidence before belief") | Notes cite their sources and can keep a short excerpt. Lint re-reads the source rather than trusting the note |
+| Fewer, well-organised pages beat many scattered ones. One page per entity raised one task from 72% to 100% | Anthropic, "The components of agent memory" | `entity` on each note; lint proposes merges and per-entity pages |
+| The always-loaded layer must stay small, or adherence drops. Claude Code loads 200 lines or 25 KB of `MEMORY.md` | Anthropic | A small always-loaded index plus pinned notes, inside `recall.alwaysLoaded`; everything else is searched |
+| A wiki plus search beats search alone (61% vs 53%) and saves tokens | Anthropic | Recall is the index plus search, not search alone |
+| Offline reorganisation ("dreaming", sleep-time compute) fixes messy or wrong memory | Anthropic; Letta's sleep-time agents | The lint routine consolidates as well as checks, and proposes fixes to owners |
+| Say what memory is for, not rigid rules; rigid rules can hurt strong models | Anthropic | The default skill is short and about purpose. Its wording is benchmarked like any default |
+| Invalidate instead of overwriting, and keep validity windows | Zep / Graphiti's bitemporal edges | `valid_from`, `invalid_at` and `superseded_by` on notes |
+| Check new memories against similar ones at write time (add, update, delete or nothing) | Mem0; MERIT's structured store with update-on-write did best | `write.dedupe: "update-on-write"` |
+| Hybrid keyword and vector search, with context prefixes and reranking, cuts retrieval failures 49–67% | Anthropic, contextual retrieval | Optional embeddings and rerank plug-ins; Quarry is already hybrid |
+| Index extracted key facts with each item (+9.4% recall@k), and filter time-bound questions by a parsed time range (+11.3% recall) | LongMemEval | `index.keys` and `recall.timeAware` |
+| Keep model judgement out of the read path. Leaks in multi-user systems come from wrong judgement calls | Eywa; PiSAs | Retrieval and permission checks are deterministic code; models only assist writing and lint |
+| Being recalled isn't being used: agents act on a correctly recalled value only 55% of the time, and stale memory causes confidently wrong actions | MERIT | Recall shows dates, sources and stale markers; the benchmarks measure use and stale-memory harm, not only recall |
+
+## 11. Not doing
 
 - **Copying systems of record into memory.** That's Quarry's job.
 - **Auto-extracting memories from every message.** The agent writes notes on purpose, by the skill, with sources.
 - **A vector database of our own.** Use Quarry's search, or Postgres full-text search.
 - **A wiki editor.** People edit files (git, Obsidian) in the small tier, and use the API or a simple page in the bigger tier.
 
-## 11. Prior art
+## 12. Prior art
 
 - **Connie** (`~/workspace/projects/eve-internal-agent`, paused 2026-12-15 and kept as a reference):
   - **SPEC R1:** RBAC, with `checkAccess()` in `packages/policy` as the only place access is decided.

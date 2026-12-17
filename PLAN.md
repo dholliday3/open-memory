@@ -1,6 +1,10 @@
 # open-memory plan
 
-What gets built, in what order, and how each step is proven. It's written so that a session that wasn't part of the design conversation can build it end to end. Read [docs/design.md](docs/design.md) for how it works and why, and [docs/context.md](docs/context.md) for facts about eve, Dwight, Quarry and open-connect, and the decisions behind them.
+What gets built, in what order, and how each step is proven. It's written so that a session that wasn't part of the design conversation can build it end to end. Read these alongside it:
+- [docs/design.md](docs/design.md): how it works and why.
+- [docs/configuration.md](docs/configuration.md): every option, hook and extension point.
+- [docs/evaluation.md](docs/evaluation.md): tests, end-to-end runs, benchmarks, baselines and how defaults are chosen.
+- [docs/context.md](docs/context.md): facts about eve, Dwight, Quarry and open-connect, and the decisions behind them.
 
 Started 2026-12-16 by Daniel. A sibling of `open-connect` (`~/workspace/projects/open-connect`), which shares its access config, and a plug-in partner of Quarry (`~/workspace/projects/quarry`).
 
@@ -28,11 +32,17 @@ It runs on plain files for a small company and on Postgres plus Quarry for a big
 - The Quarry plug-ins: audience, search, changes, plus indexing notes in Quarry.
 - The eve plug-in: memory provider, tools, skill and lint schedule.
 - A CLI: `open-memory lint`, `index`, `migrate`, `check`.
+- Evaluation:
+  - the scenario library and runner;
+  - end-to-end runs through eve;
+  - benchmark adapters, baselines and OrgBench;
+  - defaults chosen by measurement (docs/evaluation.md).
+- Configuration: every option, hook and extension point in docs/configuration.md.
 
 **Out:**
 - Copying systems of record into notes.
 - Extracting memories automatically from every message.
-- A vector database.
+- A separate vector database. An optional pgvector plug-in in the same Postgres is in scope only if M10 shows it pays.
 - A wiki editor UI.
 - A hosted service.
 
@@ -46,7 +56,10 @@ packages/pg          Postgres storage, migrations, full-text search
 packages/quarry      Quarry plug-ins: audienceOf, search, changes; push notes into Quarry
 packages/eve         eve memory provider, tools, skill text, lint schedule
 packages/cli         open-memory lint | index | migrate | check
-testing/             fixtures: a fake room and groups resolver, a fake Quarry, sample notes
+packages/embeddings  optional hybrid search (Postgres full-text + pgvector); built only if M9 shows it pays
+packages/bench       private: scenario runner, benchmark adapters, baselines, OrgBench generator, judges
+testing/             fixtures: rooms, groups, a fake Quarry, a fake Slack members API, a scripted model
+testing/scenarios    the scenario library (YAML), shared by tests, end-to-end runs and OrgBench
 examples/small-team  a git folder of notes, used by the eve example
 ```
 
@@ -54,7 +67,7 @@ The published package `open-memory` re-exports `core`, with subpaths `open-memor
 
 **Tooling:**
 - pnpm workspace, strict TypeScript, Vitest.
-- Node 24.
+- Node `>=22.18`, as open-connect sets it.
 - A YAML front-matter parser and a markdown body kept as text. No markdown AST unless a test needs one.
 - Exact pins for eve and any database driver.
 
@@ -113,10 +126,16 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 - Workspace, lint, type-check, test scripts, and CI on pull requests.
 - `Note` and the front-matter schema (section 2 of the design), with parse and serialize.
 - `Refusal`.
+- `openMemory(options)`:
+  - validates every option at construction (docs/configuration.md section 1);
+  - applies the tier preset, with explicit options winning;
+  - reads no environment variables and keeps no globals.
 
 *Done when:*
 - A note round-trips through parse and serialize unchanged, body and front matter both.
 - Invalid front matter (unknown scope, missing `sources` field, bad status) is a clear error naming the field.
+- Invalid options produce one error naming every bad field.
+- Two instances in one process share nothing.
 
 ### M1. Core with in-memory storage, small tier (about 4 days)
 - The `Storage`, `Search`, `AudienceResolver` and `Changes` interfaces, plus in-memory storage for tests.
@@ -137,6 +156,17 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 - A public channel with a guest or an outside (Slack Connect) member recalls no company notes.
 - `forget` removes a personal note for its writer and refuses for anyone else (`not_owner`).
 - Every write and edit appends to the log.
+
+### M1e. Scenario harness and leak suite (about 3 days)
+- The scenario format (docs/evaluation.md section 3), a runner over the library API with a fake clock and a scripted model.
+- The first 20 hand-written scenarios: one per property in evaluation section 1, and one per leak path.
+- The scenarios run in CI from here on. Every later milestone adds scenarios for what it builds.
+- The hook contract from configuration section 2: a hook that tries to widen an audience or add a note to recall is overridden, and the attempt is logged.
+
+*Done when:*
+- The runner fails a scenario whose `expect` isn't met and prints which event and expectation broke.
+- The leak scenarios pass with 0 violations at the stored and recalled levels.
+- A test hook that returns a note the room can't read has that note removed.
 
 ### M2. File storage (about 3 days)
 - `packages/files`: one markdown file per note, under `personal/<user>/`, `company/` (and `departments/<name>/` for M3), with a generated `index.md` per scope.
@@ -201,7 +231,11 @@ Read eve's installed docs (`node_modules/eve/docs/memory`, `.../skills`, `.../sc
 
 Pin eve to Dwight's version (`1.16.0` on 2026-12-16), and check its CHANGELOG for changes to the memory interface.
 
+- The end-to-end suite through eve (evaluation L4): the scenario library run through `eve eval` against the example agent, with a scripted model, in CI. Then the same suite with a live model (L5), on demand, under a spend cap.
+
 *Done when:*
+- The scenario library passes through `eve eval` with the scripted model.
+- A live run on `anthropic/claude-haiku-5.5` produces a report of each evaluation section 1 metric, with its cost.
 - The provider recalls with the right room in a DM and in a channel.
 - Recalled notes arrive as user messages, never as system instructions.
 - A note marked untrusted is labelled on recall.
@@ -235,9 +269,42 @@ Pin eve to Dwight's version (`1.16.0` on 2026-12-16), and check its CHANGELOG fo
 - Approving it makes the note readable to Sales and nobody else.
 - Changing the source document flags the note to its owner.
 
-**Total:** roughly 4 to 5 weeks of focused work. These are guesses, to be replaced with measured times as milestones land.
+### M9. Benchmarks and baselines (about 2 weeks)
+- `packages/bench`, with adapters for the following, each run as an agent would live it:
+  - LongMemEval S;
+  - LoCoMo;
+  - MemoryAgentBench conflict resolution;
+  - BEAM 1M;
+  - MERIT-style tool-use tasks;
+  - PiSAs shared-memory scenarios.
+- OrgBench: the hand-curated core of 100 probes, the seeded generator, dev and test splits, and the adversarial leak suite.
+- Baselines: no memory, full replay, eve's `fileMemory()`, plain vector RAG, and Mem0 if it runs reproducibly.
+- Judges: official prompts where a benchmark has one, a pinned judge model, and a 50-item human agreement check per judge.
+- Datasets download by pinned version and checksum, and are never committed.
+
+*Done when:*
+- One command runs each suite with a seed count and a dollar cap, and writes a JSON result plus a Markdown report naming model, judge, dataset versions, cost and commit.
+- The first full report is committed under `bench/results/`, with every baseline and both tiers.
+- The leak suite shows 0 stored and recalled violations on every configuration.
+
+### M10. Tune the defaults and release (about 1 week)
+- Sweep every default marked "measured" in docs/configuration.md on the dev splits:
+  - the recall budget, k, ranking weights, stale handling and the dedupe threshold;
+  - the skill text, `index.contextualPrefix`, and `recall.timeAware`.
+- Pick each from the cost/quality frontier, confirm it on the test splits, and record it in `docs/defaults.md` with the run id.
+- Decide from the numbers whether `packages/embeddings` and a reranker earn a place. Build them only if they do.
+- Set up the release gate (evaluation section 8).
+
+*Done when:*
+- Every default in `docs/defaults.md` has a run id, or is marked "unmeasured" with a platform citation.
+- On the test splits, the default configuration beats every baseline on recall and use, at a cost it states.
+- Containment holds at 0.
+
+**Total:** roughly 8 to 9 weeks of focused work, including the evaluation work. These are guesses, to be replaced with measured times as milestones land.
 
 ## 6. Test harness
+
+docs/evaluation.md is the full plan: the layers, scenarios, benchmarks, baselines, judges and gates. The fixtures:
 
 - **`testing/rooms`:** builds DMs, public and private channels with members, and scheduled runs.
 - **`testing/groups`:** a groups resolver whose membership can change mid-test.
@@ -250,7 +317,9 @@ Pin eve to Dwight's version (`1.16.0` on 2026-12-16), and check its CHANGELOG fo
   - widening by approval;
   - unknown source.
 - **Storage conformance suite:** run against in-memory storage, files and Postgres.
-- **No live model in tests.** Contradiction checking and summarisation are pluggable, with deterministic fakes in tests.
+- **`testing/scripted-model`:** an AI SDK model that replays a scenario's tool calls and replies, so end-to-end tests are deterministic.
+- **`testing/fake-slack`:** the `conversations.members` and user-info calls the members resolver makes, with guests and outside users.
+- **No live model in L1–L4 tests.** Contradiction checking and summarisation are pluggable, with deterministic fakes. Live models run only in L5 and the benchmarks, under a spend cap.
 
 ## 7. Risks
 
@@ -262,6 +331,8 @@ Pin eve to Dwight's version (`1.16.0` on 2026-12-16), and check its CHANGELOG fo
 | eve's memory interface changes | Pin eve exactly. The adapter is one package, with its tests |
 | Quarry isn't ready when M7 starts | M1–M6 don't need Quarry. M7's Quarry work is a separate pull request in the Quarry repo |
 | The format of shared grants drifts from open-connect's | A shared fixture tested by both libraries (M3) |
+| Tuning to a benchmark instead of to real use | Dev and test splits; OrgBench modelled on how a company works; a real-surface check in #dwight-lab at each milestone that changes what people see |
+| Benchmark runs cost too much | A dollar cap on every run; Haiku by default; deterministic checks before model judges |
 
 ## 8. Open questions
 

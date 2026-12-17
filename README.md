@@ -7,7 +7,10 @@ It's a TypeScript library. A small team runs it on a folder of markdown in git; 
 **Status:** planning. Nothing is built yet.
 
 - [docs/design.md](docs/design.md): what it is, how it works, and why.
-- [PLAN.md](PLAN.md): the public API, and milestones M0–M8, each with how it's proven.
+- [PLAN.md](PLAN.md): the public API, and milestones M0–M10, each with how it's proven.
+- [docs/configuration.md](docs/configuration.md): every option, hook and extension point.
+- [docs/evaluation.md](docs/evaluation.md): how it's tested end to end and benchmarked against the best-known systems.
+- [docs/context.md](docs/context.md): facts about eve, Dwight, Quarry and open-connect, and the decisions behind the design.
 - [AGENTS.md](AGENTS.md): guiding principles and rules for anyone, person or agent, working on it.
 
 ## The idea in one example

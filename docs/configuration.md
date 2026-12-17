@@ -1,0 +1,127 @@
+# Configuring and extending
+
+open-memory is a library. The app that imports it owns:
+- its storage and models;
+- its access config;
+- every policy that's a matter of taste.
+
+open-memory owns only the rules that keep memory safe.
+
+## 1. Library rules
+
+- **Everything is passed in.**
+  - No environment variables are read, no global state is kept, and nothing is a singleton.
+  - Two `openMemory()` instances in one process never share anything.
+  - Storage, search, the clock, ids, the logger and every model come in as options.
+- **No network in `core`.** Only a plug-in the app passes in talks to the outside world.
+- **Works with no model at all.** Storage, permissions, recall, search and the log are deterministic. Models are optional and only for model-assisted steps: contradiction checks, merge proposals, contextual index keys, time-range parsing and embeddings. They're passed in as AI SDK `LanguageModel` and `EmbeddingModel` values, so any provider works.
+- **Options are checked at construction.** `openMemory()` validates its options and throws one clear error naming every bad field, instead of failing on the first request.
+- **Presets are bundles of defaults.** `tier: "small" | "team"` fills in defaults, and any option set explicitly wins.
+- **Every option is documented** in this file, with its default and where the default came from (`docs/defaults.md` for measured ones).
+- **Semver.** An option's meaning or default changes only in a major version, or behind a new option.
+- **ESM, typed, tree-shakable.** Subpath exports keep unused plug-ins out of a bundle.
+
+## 2. What you can't turn off
+
+These hold whatever the config says. A hook can make them stricter, never looser.
+
+1. **A note's audience is computed from its sources and is never widened.** No option, hook or tool argument sets an audience directly.
+2. **Recall respects the room.** A hook may drop notes from recall but can't add a note the room may not read. The library re-checks every note a hook returns.
+3. **Recalled notes go in as user messages,** labelled as memory, never as system instructions.
+4. **Every write, proposal, decision, edit, archive, forget and lint finding is logged.**
+5. **Unknown means narrower.** An unknown source, an unresolved member or a down plug-in makes a note or a recall narrower, never wider.
+
+## 3. Options
+
+All are optional unless marked required. "Preset" means the tier fills it in.
+
+### Core
+
+| Option | Default | What it does |
+|---|---|---|
+| `storage` | **required** | `files(...)`, `postgres(...)`, `memoryStorage()` or your own `Storage` |
+| `people` or `groups` | **required** | Dwight's `access.people` shape, or a function `principal → group names` |
+| `grants` | preset | Capability → group names (design section 4) |
+| `tier` | `"small"` | Preset for scopes, write rules and lint |
+| `departments` | `[]` | Department names in the team tier (groups `dept-<name>`) |
+| `members` | none | `room → members`, each marked `member`, `guest` or `outside`. Without it, a channel recall returns only the caller's personal notes |
+| `audience` | `fromRoom()` | `AudienceResolver`; `quarryAudience(client)` in the team tier |
+| `search` | the storage's own | `Search`; `quarrySearch(client)`, or hybrid (section 5) |
+| `changes` | none | `ChangeFeed`; `quarryChanges(client)` |
+| `sources` | none | `SourceReader` that lint uses to re-read a cited source |
+| `models` | none | `{ assist?: LanguageModel, embed?: EmbeddingModel }` for the model-assisted steps |
+| `clock`, `ids`, `logger` | system clock, random ids, silent | For tests and for your own logging |
+
+### Writing
+
+| Option | Default | What it does |
+|---|---|---|
+| `write.requireSources` | preset: `true` in team, `true` for company scope in small | Refuse a write with no source (`source_unknown`) |
+| `write.dedupe` | `"update-on-write"` | Before adding a note, look for similar notes the writer can see and return them, so the agent updates one instead of adding a duplicate. Mem0's update step, and the best performer in MERIT. `"off"` to disable |
+| `write.dedupeThreshold` | measured | How similar counts as "similar" |
+| `write.maxNoteChars` | measured | Long notes are refused with a hint to split them by topic |
+| `write.directScopes` | preset | Scopes written without a proposal: personal and company in small, personal only in team |
+| `write.beforeWrite` | none | `(note, ctx) → note or Refusal`. Redact, classify, or refuse. It may narrow scope and may not widen it |
+
+### Recall
+
+| Option | Default | What it does |
+|---|---|---|
+| `recall.budget` | measured, as a share of the model's context window | How much room notes may take per turn |
+| `recall.alwaysLoaded` | the index, within 200 lines or 25 KB until measured (the limits Claude Code uses for `MEMORY.md`) | The small layer loaded every turn: the index of note titles the room may read, plus pinned notes |
+| `recall.k` | measured | How many notes search returns before the budget cut |
+| `recall.rank` | built-in: relevance, then recency, pinned first, nearer scope first | A function, or `{ weights }` for the built-in ranker |
+| `recall.includeStale` | measured; until then `"flagged"` | `"exclude"`, `"flagged"` (shown with a stale marker), or `"include"` |
+| `recall.timeAware` | `true` when `models.assist` is set | Parse a time range from the query and filter by it. LongMemEval measured +11.3% recall from this |
+| `recall.format` | built-in | `(note) → string` for how a note reads to the model. The default shows title, body, sources, `checked_at` and status |
+| `recall.filter` | none | `(note, room) → boolean`. May only drop notes |
+
+### Lint and consolidation ("dreaming")
+
+| Option | Default | What it does |
+|---|---|---|
+| `lint.checks` | all | `stale`, `contradictions`, `duplicates`, `orphans` (no source), `oversize`, `entity-split` |
+| `lint.consolidate` | `"propose"` | Propose merges and per-entity pages. `"off"` to disable. Nothing is ever applied without the owner, unless `lint.autoApply` is set |
+| `lint.autoApply` | `[]` | Checks whose fixes apply without review, for example `["duplicates"]` in a personal scope |
+| `lint.contradictions` | a model check when `models.assist` is set; off otherwise | A `ContradictionChecker`, so tests stay deterministic |
+| `lint.onFinding` | write to the log | `(finding) → void`, for example a Slack message to the owner |
+
+### Indexing
+
+| Option | Default | What it does |
+|---|---|---|
+| `index.keys` | title, tags and entities from the front matter | Extra text indexed with each note. With `models.assist`, key facts are added to the index entry (LongMemEval's fact-augmented keys, +9.4% recall@k), without changing the note |
+| `index.contextualPrefix` | `false` until measured | Prepend a short line of context to each indexed note (Anthropic's contextual retrieval) |
+
+### Skill and tools (eve plug-in)
+
+| Option | Default | What it does |
+|---|---|---|
+| `skill` | built-in, short and about purpose | The instruction the agent gets. Anthropic found that saying what memory is for works better than fixed rules, and that a rule like "record only failures" cut one model's gain by 0.234. Override or extend it |
+| `tools` | all four | Which of `search`, `write`, `propose`, `approve` to expose |
+| `slot` | `"notes"` | The eve memory slot name, which prefixes the tool names |
+| `scope` | the tenant | The eve scope function (design section 6). Override for many tenants in one process |
+
+## 4. Extension points
+
+Each is a small TypeScript interface in `core`, with a conformance test any implementation can run:
+
+| Interface | Built-ins | Write your own when… |
+|---|---|---|
+| `Storage` | memory, files, Postgres | your notes live in Notion, S3, or another database |
+| `Search` | grep, Postgres full-text, Quarry, hybrid | you have a search service already |
+| `AudienceResolver` | `fromRoom()`, Quarry | sources live in a system Quarry doesn't index |
+| `ChangeFeed` | Quarry | you get change events from elsewhere |
+| `MembersResolver` | Slack | your chat isn't Slack |
+| `SourceReader` | open-connect-backed readers (later), Quarry | lint must re-read a source we don't support |
+| `Ranker`, `Formatter`, `ContradictionChecker`, `Embedder` | built-in | you want different behaviour and will measure it |
+
+**Events:** `memory.on("write" | "recall" | "refusal" | "lint", handler)` for telemetry. OpenTelemetry spans are emitted when the app passes a tracer.
+
+## 5. Optional plug-ins
+
+These are kept out of `core` and added only if a benchmark shows they pay:
+- **`open-memory/embeddings`:** hybrid search, meaning Postgres full-text plus pgvector, fused by reciprocal rank. Anthropic measured 49% fewer failed retrievals for contextual embeddings plus BM25, and 67% with reranking.
+- **`open-memory/rerank`:** a reranking step taking a reranker model.
+
+Quarry already does hybrid search, so the team tier with Quarry needs neither.

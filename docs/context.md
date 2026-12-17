@@ -66,7 +66,7 @@ Facts about the systems open-memory plugs into, and the decisions behind it, fro
 
 ## Connie, the reference
 
-`~/workspace/projects/eve-internal-agent` is paused (2026-12-15) and kept as a reference. Don't copy its code wholesale; it grew too large. The parts worth reading are listed in design section 11: `packages/identity`, `packages/dream`, `packages/policy`, and SPEC R4.4, R12 and R16.
+`~/workspace/projects/eve-internal-agent` is paused (2026-12-15) and kept as a reference. Don't copy its code wholesale; it grew too large. The parts worth reading are listed in design section 12: `packages/identity`, `packages/dream`, `packages/policy`, and SPEC R4.4, R12 and R16.
 
 ## Machine notes
 

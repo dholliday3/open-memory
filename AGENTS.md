@@ -6,7 +6,9 @@ open-memory gives AI agents memory as notes: written on purpose, with sources, r
 
 1. `docs/design.md`: what it is, how it works, and why.
 2. `PLAN.md`: what to build next, how each milestone is proven, and the public API.
-3. `docs/context.md`: facts about eve, Dwight, Quarry and open-connect, the decisions behind this design, and where to test.
+3. `docs/configuration.md`: every option, hook and extension point, and what can't be turned off.
+4. `docs/evaluation.md`: test layers, scenarios, end-to-end runs, benchmarks, baselines, gates and how defaults are chosen.
+5. `docs/context.md`: facts about eve, Dwight, Quarry and open-connect, the decisions behind this design, and where to test.
 
 The design doc is the source of truth for behaviour, and the plan for order. If they disagree, follow the design doc and fix the plan in the same pull request.
 
@@ -22,7 +24,14 @@ The design doc is the source of truth for behaviour, and the plan for order. If 
 8. **One access config.** Groups and grants use the same resolver and format as open-connect. Don't invent a second permission model.
 9. **Plugs into eve, works with Quarry, depends on neither in `core`.** eve and Quarry code lives in their own packages.
 10. **Simple first.** Build the smallest thing that meets the milestone's "Done when". No option nothing uses, no abstraction with one caller, no framework where a function will do.
-11. **No made-up numbers.** A limit (recall size, lint interval, staleness window) comes from the platform (eve, the model's context), a measurement, or the design doc, and the code says which.
+11. **No made-up numbers.** A limit (recall size, lint interval, staleness window) comes from a benchmark sweep recorded in `docs/defaults.md`, or from a platform's own number marked "unmeasured" there with its citation.
+12. **Measured, not guessed.** A change to recall, writing, ranking, the skill text or a default runs the dev-split benchmark slice. The pull request states how each metric moved. A change that helps one metric and hurts containment is rejected.
+13. **Build on what has been measured to work.** Design section 10 lists the learnings behind each choice. Don't drop one without a benchmark result showing it doesn't help here.
+14. **A library, not a framework.**
+    - Everything is passed in, and nothing reads the environment or keeps global state.
+    - Options are validated at construction.
+    - Every choice that's a matter of taste is an option or a hook, documented in `docs/configuration.md` with its default.
+    - The safety rules in its section 2 aren't options: hooks may narrow them and never widen them.
 
 ## The loop
 
@@ -67,6 +76,7 @@ A test earns its place only if it:
 - checks behaviour, not implementation.
 
 **Write:**
+- One scenario per bug found anywhere (a unit test, an end-to-end run, a benchmark, a real-surface check), so every layer runs it from then on.
 - One test per "Done when" item.
 - One per refusal and per leak path.
 - One regression test per bug fixed.
@@ -85,6 +95,7 @@ Docs, notes the agent writes, errors, commit messages and pull requests: lead wi
 
 - Copy facts from systems of record into notes.
 - Extract memories automatically from every message.
-- Add a vector database. Use Quarry's search or Postgres full-text search.
+- Add a separate vector database. Use Quarry's search or Postgres full-text search, plus the optional pgvector plug-in if the benchmarks show it pays.
+- Commit benchmark datasets, tune on a test split, or run a live model without a spend cap.
 - Let anything set a note's audience directly.
 - Push to `main`, merge a pull request, or publish to npm without Daniel's word.
