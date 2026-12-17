@@ -6,6 +6,7 @@ import type {
   Finding,
   LintCheck,
   LogEntry,
+  SourceChange,
 } from "./interfaces.js";
 import type { ResolvedOptions } from "./options.js";
 import type { Note, Principal, SourceRef } from "./types.js";
@@ -32,6 +33,8 @@ export interface LintResult {
    * or never was in it). Only ids are kept, and they're logged, not sent.
    */
   undelivered: Array<{ check: LintCheck; noteIds: string[]; owner: string }>;
+  /** What the `changes` feed gave this run, when one is configured. */
+  feed?: { changes: number; error?: string };
 }
 
 export interface LintContext {
@@ -47,6 +50,8 @@ export interface LintContext {
   closeProposals: (noteId: string, reason: string) => Promise<void>;
   live: (note: Note) => boolean;
   readLog: () => Promise<LogEntry[]>;
+  /** Called after lint changes a note, for plug-ins that mirror notes elsewhere. */
+  changed?: (noteId: string, action?: "stale" | "archive") => void;
 }
 
 /** How much of a note the contradiction checker sees, and how many notes it sees at once. */
@@ -77,8 +82,9 @@ export async function runLint(ctx: LintContext, input: LintInput): Promise<LintR
   const notes = (await config.storage.list()).filter(ctx.live);
 
   if (checks.has("stale")) {
-    if (config.sources) await staleCheck(ctx, access, notes, result);
-    else result.skipped.push("stale");
+    if (config.changes) await feedCheck(ctx, result);
+    if (config.sources) await staleCheck(ctx, access, (await config.storage.list()).filter(ctx.live), result);
+    if (!config.sources && !config.changes) result.skipped.push("stale");
     await staleReminders(ctx, notes, result);
   }
   const current = (await config.storage.list()).filter(ctx.live);
@@ -118,6 +124,34 @@ export async function runLint(ctx: LintContext, input: LintInput): Promise<LintR
     else result.skipped.push("contradictions");
   }
 
+  return deliver(ctx, input, access, result);
+}
+
+/**
+ * Reads the `changes` feed from where the last poll stopped and marks notes citing a changed source stale,
+ * then delivers the findings as lint does. Meant to run often (every few minutes) between daily lints.
+ */
+export async function runFeed(ctx: LintContext, input: LintInput): Promise<LintResult> {
+  const result: LintResult = {
+    findings: [],
+    markedStale: [],
+    archived: [],
+    unread: [],
+    skipped: [],
+    undelivered: [],
+  };
+  if (!ctx.config.changes) result.skipped.push("stale");
+  else await feedCheck(ctx, result);
+  return deliver(ctx, input, new Access(ctx.config), result);
+}
+
+async function deliver(
+  ctx: LintContext,
+  input: LintInput,
+  access: Access,
+  result: LintResult,
+): Promise<LintResult> {
+  const { config } = ctx;
   // A finding goes only to an owner who can read every note it names: its message quotes their titles.
   const byId = new Map((await config.storage.list()).map((n) => [n.id, n]));
   const deliverable: Finding[] = [];
@@ -243,37 +277,150 @@ async function staleCheck(
         } else if (src.seen !== reading.version) changed.push({ uri: src.uri, gone: false });
       }
     }
-    if (changed.length > 0) {
-      const next: Note = {
-        ...note,
-        sources,
-        status: "stale",
-        checkedAt: ctx.now(),
-        version: note.version + 1,
-      };
-      if (!(await config.storage.update(next, note.version))) continue; // changed meanwhile; next run
-      result.markedStale.push(note.id);
-      if (note.status === "proposed")
-        await ctx.closeProposals(
-          note.id,
-          `A source changed: ${changed[0]?.uri}. Check the note and propose it again.`,
-        );
-      for (const c of changed)
-        add(result, {
-          check: "stale",
-          noteIds: [note.id],
-          owner: note.owner,
-          sourceUri: c.uri,
-          message: c.gone
-            ? `"${note.title}" cites ${c.uri}, which is gone. Check the note and edit it, or archive it.`
-            : `"${note.title}" cites ${c.uri}, which changed since it was cited. Check the note and edit it.`,
-        });
-    } else if (baseline && note.status !== "proposed") {
-      // First read of these sources: keep their versions so the next run can tell a change. Not on a proposed
-      // note, because a new version would make its proposal stale.
-      // checked_at isn't touched: recording a version isn't checking the note.
-      const next: Note = { ...note, sources, version: note.version + 1 };
-      await config.storage.update(next, note.version);
+    await settle(ctx, note, sources, changed, baseline, result);
+  }
+}
+
+/**
+ * Marks a note stale for the sources that changed, or records the versions read for the first time. Returns
+ * false when the note changed meanwhile and nothing was written.
+ */
+async function settle(
+  ctx: LintContext,
+  note: Note,
+  sources: SourceRef[],
+  changed: Array<{ uri: string; gone: boolean }>,
+  baseline: boolean,
+  result: LintResult,
+): Promise<boolean> {
+  const { config } = ctx;
+  if (changed.length > 0) {
+    const next: Note = {
+      ...note,
+      sources,
+      status: "stale",
+      checkedAt: ctx.now(),
+      version: note.version + 1,
+    };
+    if (!(await config.storage.update(next, note.version))) return false;
+    result.markedStale.push(note.id);
+    ctx.changed?.(note.id);
+    if (note.status === "proposed")
+      await ctx.closeProposals(
+        note.id,
+        `A source changed: ${changed[0]?.uri}. Check the note and propose it again.`,
+      );
+    for (const c of changed)
+      add(result, {
+        check: "stale",
+        noteIds: [note.id],
+        owner: note.owner,
+        sourceUri: c.uri,
+        message: c.gone
+          ? `"${note.title}" cites ${c.uri}, which is gone. Check the note and edit it, or archive it.`
+          : `"${note.title}" cites ${c.uri}, which changed since it was cited. Check the note and edit it.`,
+      });
+  } else if (baseline && note.status !== "proposed") {
+    // First read of these sources: keep their versions so the next run can tell a change. Not on a proposed
+    // note, because a new version would make its proposal stale.
+    // checked_at isn't touched: recording a version isn't checking the note.
+    const next: Note = { ...note, sources, version: note.version + 1 };
+    return config.storage.update(next, note.version);
+  }
+  return true;
+}
+
+/** Where the `changes` feed stopped, kept with the idempotency keys. */
+export const FEED_CURSOR_KEY = "open-memory:changes-cursor";
+/** Most feed pages read in one poll, so a feed that always says `more` can't keep a run going forever. */
+const FEED_PAGES = 100;
+
+async function feedCheck(ctx: LintContext, result: LintResult): Promise<void> {
+  const { config } = ctx;
+  const feed = config.changes;
+  if (!feed) return;
+  const summary: { changes: number; error?: string } = { changes: 0 };
+  result.feed = summary;
+  let cursor = await config.storage.getOperation(FEED_CURSOR_KEY);
+  try {
+    for (let page = 0; page < FEED_PAGES; page++) {
+      const got = await feed.changes(cursor);
+      if (!got || !Array.isArray(got.changes) || typeof got.cursor !== "string")
+        throw new Error("changes(cursor) must return { changes: [...], cursor: string }");
+      if (got.cursor.length === 0) throw new Error("changes(cursor) returned an empty cursor");
+      // A malformed change fails the page, so the cursor stays put rather than skipping it for good.
+      const changes = got.changes as SourceChange[];
+      for (const c of changes)
+        if (
+          !c ||
+          typeof c !== "object" ||
+          typeof c.uri !== "string" ||
+          c.uri.length === 0 ||
+          (c.at !== undefined && (typeof c.at !== "string" || Number.isNaN(Date.parse(c.at))))
+        )
+          throw new Error("changes(cursor) returned a change without a uri, or with a bad time");
+      if (changes.length > 0) await applyChanges(ctx, changes, result);
+      summary.changes += changes.length;
+      // Saved only after the page is applied, so a crash replays it rather than skipping it.
+      if (got.cursor !== cursor) await config.storage.putOperation(FEED_CURSOR_KEY, got.cursor);
+      cursor = got.cursor;
+      if (!got.more) break;
+    }
+  } catch (error) {
+    summary.error = String(error);
+    config.logger.warn?.("changes feed failed", { error: String(error) });
+  }
+}
+
+async function applyChanges(ctx: LintContext, changes: SourceChange[], result: LintResult): Promise<void> {
+  const { config } = ctx;
+  // The newest change for each source decides.
+  const latest = new Map<string, SourceChange>();
+  for (const c of changes) latest.set(c.uri, c);
+  for (let note of (await config.storage.list()).filter(ctx.live)) {
+    if (!note.sources.some((s) => latest.has(s.uri))) continue;
+    // Two tries: a note edited between the read and the write is read again once.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (note.status === "stale" || note.status === "draft") break;
+      const changed: Array<{ uri: string; gone: boolean }> = [];
+      let baseline = false;
+      const sources = note.sources.map((src) => {
+        const c = latest.get(src.uri);
+        if (!c || src.uri.startsWith("conversation:")) return src;
+        const version = typeof c.version === "string" ? c.version : undefined;
+        // A change from before the note cited the source never counts, whatever order the feed replays it in:
+        // at most it gives the version the note was based on, if none is recorded yet. A removal in the same
+        // instant as the citation still counts, since the note can't have been based on a document that is gone.
+        const at = typeof c.at === "string" ? Date.parse(c.at) : undefined;
+        const cited = Date.parse(src.citedAt);
+        if (at !== undefined && (c.removed === true ? at < cited : at <= cited)) {
+          if (c.removed !== true && src.seen === undefined && version !== undefined) {
+            baseline = true;
+            return { ...src, seen: version };
+          }
+          return src;
+        }
+        if (c.removed === true) {
+          changed.push({ uri: src.uri, gone: true });
+          return src;
+        }
+        if (src.seen !== undefined && version !== undefined) {
+          if (src.seen !== version) changed.push({ uri: src.uri, gone: false });
+          return src;
+        }
+        // Dated after the citation, or undated with no version to compare: the source changed.
+        if (typeof c.at === "string" || version === undefined) changed.push({ uri: src.uri, gone: false });
+        else {
+          // Undated, with a version and none recorded yet: that version is the baseline.
+          baseline = true;
+          return { ...src, seen: version };
+        }
+        return src;
+      });
+      if (await settle(ctx, note, sources, changed, baseline, result)) break;
+      const fresh = await config.storage.get(note.id);
+      if (!fresh || !ctx.live(fresh)) break;
+      note = fresh;
     }
   }
 }
@@ -343,7 +490,10 @@ async function duplicates(
         for (const copy of approved.slice(1)) {
           if (!sameNote(keep, copy)) continue;
           const next: Note = { ...copy, status: "archived", version: copy.version + 1 };
-          if (await ctx.config.storage.update(next, copy.version)) result.archived.push(copy.id);
+          if (await ctx.config.storage.update(next, copy.version)) {
+            result.archived.push(copy.id);
+            ctx.changed?.(copy.id, "archive");
+          }
         }
       if (sorted.filter((n) => !result.archived.includes(n.id)).length < 2) continue;
     }

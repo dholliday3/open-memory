@@ -45,10 +45,11 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 | `tier` | `"small"` | Preset for scopes, write rules and lint |
 | `departments` | `[]` | Department names in the team tier (groups `dept-<name>`) |
 | `members` | none | `room → members`, each marked `member`, `guest` or `outside`. Without it (and without `members` on the room), a channel recall returns nothing, because the room's readers are unknown |
+| `tokens` | none | `(principal) → tokens` a person holds in the system notes' sources come from, such as `quarryTokens(client)`. They let a person count as a reader of a document shared with a group (`group:slack:C0123`). `public` and `group:memory:…` are dropped, since only the access config grants those, and so are other people's `user:` tokens. A failing lookup gives none |
 | `audience` | `fromRoom()` | `AudienceResolver`; `quarryAudience(client)` in the team tier. `fromRoom({ known })` gives the current room's audience to `conversation:<room>/…` sources, and asks `known(uri)` about others (for example a public handbook → `["public"]`); anything else is unknown |
 | `search` | the storage's own | `Search`; `quarrySearch(client)`, or hybrid (section 5) |
-| `changes` | none | `ChangeFeed`; `quarryChanges(client)` |
-| `sources` | none | `SourceReader` that lint uses to re-read a cited source |
+| `changes` | none | `ChangeFeed`; `quarryChanges(client)`. `memory.pollChanges({ principal })` (an app principal) reads it from where it last stopped and marks every note citing a changed or removed source stale. A change dated before the note cited the source never counts. A page it can't read (a change with no `uri`, a bad date, an empty cursor) fails the poll and keeps the cursor where it was. Lint reads it too. Run it on a schedule, every few minutes |
+| `sources` | none | `SourceReader` that lint uses to re-read a cited source; `quarrySources(client)` |
 | `models` | none | `{ assist?: Assistant }` for the model-assisted steps |
 | `clock`, `ids`, `logger`, `tracer` | system clock, slug plus 6 random hex characters, silent, none | For tests and for your own logging and tracing |
 
@@ -169,6 +170,10 @@ Everything else (contradictions, duplicates to merge, several notes about one en
 | `index.keys` | title, tags and entities from the front matter | Extra text indexed with each note. With `models.assist`, key facts are added to the index entry (LongMemEval's fact-augmented keys, +9.4% recall@k), without changing the note |
 | `index.contextualPrefix` | `false` until measured | Prepend a short line of context to each indexed note (Anthropic's contextual retrieval) |
 
+### Quarry plug-ins (`@open-memory/quarry`)
+
+`quarryAudience`, `quarryTokens`, `quarrySearch`, `quarryChanges`, `quarrySources` and `pushNotes`, over one `quarryClient`. Their options, setup and the Quarry routes they need are in [quarry.md](quarry.md).
+
 ### eve plug-in (`@open-memory/eve`)
 
 Four pieces, each one file in an eve agent:
@@ -229,7 +234,7 @@ Each is a small TypeScript interface in `core`, with a conformance test any impl
 | `SourceReader` | open-connect-backed readers (later), Quarry | lint must re-read a source we don't support |
 | `Ranker`, `Formatter`, `ContradictionChecker`, `Embedder` | built-in | you want different behaviour and will measure it |
 
-**Events:** `memory.on("write" | "recall" | "refusal" | "lint", handler)` for telemetry. OpenTelemetry spans are emitted when the app passes a tracer.
+**Events:** `memory.on("write" | "change" | "recall" | "refusal" | "lint", handler)` for telemetry. `change` fires when a note is forgotten, archived, proposed, decided or marked stale (`{ noteId, action }`); `pushNotes` listens to it. OpenTelemetry spans are emitted when the app passes a tracer.
 
 ## 5. Optional plug-ins
 

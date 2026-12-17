@@ -30,6 +30,8 @@ export interface Proposal {
 
 export interface SearchQuery {
   text: string;
+  /** Who is asking, for a search service that filters by person (Quarry). `readers` still applies. */
+  principal?: Principal;
   /**
    * Who must be able to read a hit: each entry is one reader's tokens, and a hit must share a token with every
    * entry. Implementations may filter with it; the library re-checks every hit either way.
@@ -86,12 +88,19 @@ export interface AudienceResolver {
 
 export interface SourceChange {
   uri: string;
+  /** The source's version after the change. */
   version?: string;
+  /** ISO time of the change. Lets a note cited before any version was recorded tell an older change apart. */
+  at?: string;
   removed?: boolean;
 }
 
+/**
+ * Changed sources since a cursor, oldest first. `pollChanges` (and lint's `stale` check) mark notes citing
+ * them stale. Return the same cursor when nothing changed; `more` asks to be called again at once.
+ */
 export interface ChangeFeed {
-  changes(cursor: string | undefined): Promise<{ changes: SourceChange[]; cursor: string }>;
+  changes(cursor: string | undefined): Promise<{ changes: SourceChange[]; cursor: string; more?: boolean }>;
 }
 
 export type SourceReading = { version: string } | { missing: true };
@@ -106,6 +115,9 @@ export type MembersResolver = (
 ) => Promise<RoomMember[] | undefined> | RoomMember[] | undefined;
 
 export type GroupsResolver = (principal: Principal) => Promise<string[]> | string[];
+
+/** Extra audience tokens a person holds in a source system, such as Quarry. See the `tokens` option. */
+export type TokensResolver = (principal: Principal) => Promise<AudienceToken[]> | AudienceToken[];
 
 /** A model call, kept behind an interface so core needs no AI SDK. See `@open-memory/ai`. */
 export interface Assistant {

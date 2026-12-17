@@ -3,7 +3,7 @@ import { Access, actorOf, canRead, roomKey, userToken } from "./access.js";
 import { fromRoom } from "./audience.js";
 import { OpenMemoryError, Refusal } from "./errors.js";
 import type { LogEntry, Proposal, RankCandidate, SearchHit } from "./interfaces.js";
-import { type LintInput, type LintResult, runLint } from "./lint.js";
+import { type LintInput, type LintResult, runFeed, runLint } from "./lint.js";
 import { departmentOf, isIsoDate, isScope } from "./note.js";
 import { DEFAULTS, LINT_CHECKS, type ResolvedOptions } from "./options.js";
 import { defaultFormat, weightedRanker } from "./rank.js";
@@ -138,7 +138,10 @@ export interface IndexResult {
   text: string;
 }
 
-type Emit = (event: "write" | "recall" | "refusal" | "lint", payload: Record<string, unknown>) => void;
+type Emit = (
+  event: "write" | "change" | "recall" | "refusal" | "lint",
+  payload: Record<string, unknown>,
+) => void;
 
 const SCOPE_RANK = (s: Scope) => (s === "personal" ? 0 : s === "company" ? 2 : 1);
 
@@ -982,6 +985,7 @@ export class Operations {
         noteId: note.id,
         detail: { proposal: proposal.id, scope: target },
       });
+      this.emit("change", { noteId: note.id, action: "propose" });
       return proposal;
     });
   }
@@ -1086,6 +1090,7 @@ export class Operations {
         noteId: note.id,
         detail: { proposal: proposal.id, decision: input.decision, scope: next.scope },
       });
+      this.emit("change", { noteId: next.id, action: "decide" });
       return { proposal: decided, note: { id: next.id, scope: next.scope, version: next.version } };
     });
   }
@@ -1149,8 +1154,38 @@ export class Operations {
           closeProposals: (noteId, reason) => this.closeProposals(noteId, principal, reason),
           live: (note) => live(note, this.config.clock()),
           readLog: () => this.config.storage.readLog(),
+          changed: (noteId, action = "stale") => this.emit("change", { noteId, action }),
         },
         input,
+      ),
+    );
+  }
+
+  /**
+   * Reads the `changes` feed since the last poll and marks notes citing a changed source stale; findings go
+   * through `lint.onFinding`. Run it every few minutes; lint's `stale` check reads the feed too.
+   */
+  async pollChanges(input: { principal: Principal }): Promise<LintResult> {
+    this.checkCall(input?.principal);
+    const { principal } = input;
+    if (principal.kind !== "app")
+      throw new Refusal(
+        "not_granted",
+        "Polling changes reads every note, so only an app principal can run it (a schedule or the CLI).",
+      );
+    return this.run("lint", principal, () =>
+      runFeed(
+        {
+          config: this.config,
+          now: () => this.now(),
+          log: (entry) => this.log(entry),
+          emit: (payload) => this.emit("lint", payload),
+          closeProposals: (noteId, reason) => this.closeProposals(noteId, principal, reason),
+          live: (note) => live(note, this.config.clock()),
+          readLog: () => this.config.storage.readLog(),
+          changed: (noteId, action = "stale") => this.emit("change", { noteId, action }),
+        },
+        { principal },
       ),
     );
   }
@@ -1167,6 +1202,7 @@ export class Operations {
         throw new Refusal("stale_version", "The note changed meanwhile. Try again.");
       await this.closeProposals(old.id, principal, "The note was archived.");
       await this.log({ principal: actorOf(principal), action: "archive", noteId: old.id });
+      this.emit("change", { noteId: old.id, action: "archive" });
       return next;
     });
   }
@@ -1203,6 +1239,7 @@ export class Operations {
           noteId: n.id,
           detail: { scope: n.scope, ...(n.id !== note.id ? { with: note.id } : {}) },
         });
+        this.emit("change", { noteId: n.id, action: "forget" });
       }
     });
   }
@@ -1241,6 +1278,7 @@ export class Operations {
       // out the ones it can: each of those can take at most one slot.
       const request = {
         text: query,
+        principal,
         readers: readers.map((r) => [...r]),
         limit: limit + (stored.length - visible.length),
       };
