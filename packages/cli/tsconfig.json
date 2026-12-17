@@ -2,5 +2,5 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "rootDir": "src", "outDir": "dist" },
   "include": ["src"],
-  "references": [{ "path": "../files" }, { "path": "../pg" }]
+  "references": [{ "path": "../core" }, { "path": "../files" }, { "path": "../pg" }]
 }

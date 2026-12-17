@@ -2,6 +2,7 @@ export { Access, actorOf, canRead, roomKey, userToken } from "./access.js";
 export { type FromRoomOptions, fromRoom } from "./audience.js";
 export { isRefusal, OpenMemoryError, type OpenMemoryErrorCode, Refusal, type RefusalCode } from "./errors.js";
 export type * from "./interfaces.js";
+export { assistContradictions, type LintInput, type LintResult } from "./lint.js";
 export { memoryStorage } from "./memory-storage.js";
 export {
   departmentOf,

@@ -146,6 +146,22 @@ Groups are read again on every call, so taking someone out of `dept-sales` takes
 | `lint.contradictions` | a model check when `models.assist` is set; off otherwise | A `ContradictionChecker`, so tests stay deterministic |
 | `lint.onFinding` | write to the log | `(finding) → void`, for example a Slack message to the owner |
 
+Run lint on a schedule, as an app principal: `await memory.lint({ principal: { id: "lint", email: "lint@example.com", kind: "app" } })`, or from the CLI:
+
+```sh
+npx open-memory lint                          # reads ./open-memory.config.ts (or .js, .mjs)
+npx open-memory lint --config ops/memory.config.ts --check stale --json
+```
+
+The config file's default export is your `openMemory` options, or a function returning them; it may also export `close()`, called afterwards, for example to end a Postgres pool. The command prints each finding and exits 1 when there are any.
+
+What lint does on its own, and nothing more:
+
+- **Stale:** reads each cited source with `sources` (a `SourceReader`), as the note's owner (for a group-owned note, the person who wrote it). The first time it reads a source it records the version it saw; after that, a changed or vanished source marks the note `stale`, closes any pending proposal for it, and sends the owner a finding naming the source. Conversations aren't re-read. A source that can't be read is listed in `unread` and the note is left alone. A note that's already `stale` stays quiet until its owner edits it.
+- **Duplicates:** with `lint.autoApply: ["duplicates"]`, archives an exact copy (same title, body, scope, readers and owner), never a proposed note.
+
+Everything else (contradictions, duplicates to merge, several notes about one entity, notes with no sources, notes near the size limit) is a finding for the note's owner. Notes are compared only with notes read by exactly the same people, so a finding never tells an owner about a note they can't read. Lint never deletes a note or changes its words, scope or audience. `consolidate: "off"` skips the merge checks.
+
 ### Indexing
 
 | Option | Default | What it does |

@@ -3,6 +3,7 @@ import { Access, actorOf, canRead, roomKey, userToken } from "./access.js";
 import { fromRoom } from "./audience.js";
 import { OpenMemoryError, Refusal } from "./errors.js";
 import type { LogEntry, Proposal, RankCandidate, SearchHit } from "./interfaces.js";
+import { type LintInput, type LintResult, runLint } from "./lint.js";
 import { departmentOf, isIsoDate, isScope } from "./note.js";
 import { DEFAULTS, type ResolvedOptions } from "./options.js";
 import { defaultFormat, weightedRanker } from "./rank.js";
@@ -1108,6 +1109,25 @@ export class Operations {
       }
       return { toDecide, mine };
     });
+  }
+
+  /** Runs lint once; see `runLint`. Meant for a schedule, run by an app principal. */
+  async lint(input: LintInput): Promise<LintResult> {
+    this.checkCall(input?.principal);
+    const { principal } = input;
+    return this.run("lint", principal, () =>
+      runLint(
+        {
+          config: this.config,
+          now: () => this.now(),
+          log: (entry) => this.log(entry),
+          emit: (payload) => this.emit("lint", payload),
+          closeProposals: (noteId, reason) => this.closeProposals(noteId, principal, reason),
+          live: (note) => live(note, this.config.clock()),
+        },
+        input,
+      ),
+    );
   }
 
   async archive(input: { principal: Principal; room: Room; noteId: string }): Promise<Note> {

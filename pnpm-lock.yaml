@@ -32,6 +32,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@open-memory/core':
+        specifier: workspace:*
+        version: link:../core
       '@open-memory/files':
         specifier: workspace:*
         version: link:../files
