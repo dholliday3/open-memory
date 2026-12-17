@@ -306,6 +306,8 @@ export class Operations {
     sources: SourceInput[],
   ): Promise<{
     audience: AudienceToken[] | "unknown";
+    /** Who may read everything whose readers are known (the room and known sources), if any is known. */
+    known?: AudienceToken[];
     refs: SourceRef[];
     roomAudience: AudienceToken[] | "unknown";
   }> {
@@ -329,15 +331,14 @@ export class Operations {
       ref.audience = Array.isArray(a) && a.length > 0 ? [...a] : "unknown";
       return ref;
     });
-    let audience: AudienceToken[] | "unknown" = roomAudience;
+    let known: AudienceToken[] | undefined = roomAudience === "unknown" ? undefined : roomAudience;
+    let anyUnknown = roomAudience === "unknown";
     for (const r of refs) {
-      if (audience === "unknown" || r.audience === "unknown") {
-        audience = "unknown";
-        break;
-      }
-      audience = await access.meet(audience, r.audience as AudienceToken[]);
+      if (r.audience === "unknown") anyUnknown = true;
+      else known = known === undefined ? r.audience : await access.meet(known, r.audience);
     }
-    return { audience, refs, roomAudience };
+    const audience: AudienceToken[] | "unknown" = anyUnknown ? "unknown" : (known ?? []);
+    return { audience, ...(known !== undefined ? { known } : {}), refs, roomAudience };
   }
 
   /**
@@ -349,18 +350,22 @@ export class Operations {
     principal: Principal,
     requested: Scope,
     sourceAudience: AudienceToken[] | "unknown",
+    known?: AudienceToken[],
   ): Promise<{ scope: Scope; audience: AudienceToken[]; narrowedFrom?: Scope }> {
     const writer = userToken(principal.email);
-    if (sourceAudience === "unknown") {
-      return requested === "personal"
-        ? { scope: "personal", audience: [writer] }
-        : { scope: "personal", audience: [writer], narrowedFrom: requested };
-    }
-    if (!(await access.readsNow(sourceAudience, writer)))
+    const checked = sourceAudience === "unknown" ? known : sourceAudience;
+    if (checked !== undefined && !(await access.readsNow(checked, writer)))
       throw new Refusal(
         "audience_too_wide",
         "You cited a source you can't read yourself, so the note can't be written for you. Cite sources you can open.",
       );
+    if (sourceAudience === "unknown") {
+      // Only the writer, and through the groups the known sources need: an unknown source can't widen it.
+      const audience = await this.writerAudience(access, principal, known);
+      return requested === "personal"
+        ? { scope: "personal", audience }
+        : { scope: "personal", audience, narrowedFrom: requested };
+    }
     const wanted = access.scopeAudience(requested, principal);
     let all = true;
     for (const t of wanted) if (!(await access.covers(sourceAudience, t))) all = false;
@@ -371,6 +376,23 @@ export class Operations {
     return requested === "personal"
       ? { scope: "personal", audience }
       : { scope: "personal", audience, narrowedFrom: requested };
+  }
+
+  /** The writer alone, held to whatever groups `known` needs (all of it when nothing is known: unknown). */
+  private async writerAudience(
+    access: Access,
+    principal: Principal,
+    known: AudienceToken[] | undefined,
+  ): Promise<AudienceToken[]> {
+    const writer = userToken(principal.email);
+    if (known === undefined) return [writer];
+    const audience = simplify(await access.meet(known, [writer]));
+    if (audience.length === 0)
+      throw new Refusal(
+        "audience_too_wide",
+        "You cited a source you can't read yourself, so the note can't be written for you. Cite sources you can open.",
+      );
+    return audience;
   }
 
   /**
@@ -450,6 +472,7 @@ export class Operations {
     room: Room,
     access: Access,
     kind: "write" | "edit" = "write",
+    known?: AudienceToken[],
   ): Promise<Note> {
     const hook = this.config.write.beforeWrite;
     if (!hook) return note;
@@ -466,7 +489,8 @@ export class Operations {
       else if (SCOPE_RANK(out.scope) < SCOPE_RANK(note.scope)) {
         result.scope = out.scope;
         result.audience = await access.meet(result.audience, access.scopeAudience(out.scope, principal));
-        if (result.audience.length === 0) result.audience = [userToken(principal.email)];
+        if (result.audience.length === 0)
+          result.audience = await this.writerAudience(access, principal, known);
       } else await this.hookOverride(principal, note.id, "widened scope");
     }
     if (Array.isArray(out?.audience) && kind === "edit") {
@@ -565,10 +589,11 @@ export class Operations {
 
       const {
         audience: fromSources,
+        known,
         refs,
         roomAudience,
       } = await this.sourceAudience(access, principal, room, sources);
-      const placed = await this.place(access, principal, requested, fromSources);
+      const placed = await this.place(access, principal, requested, fromSources, known);
       await this.requireGrant(principal, access, placed.scope);
       const now = this.now();
       let note: Note = {
@@ -589,7 +614,7 @@ export class Operations {
         origin: roomAudience === "unknown" ? "unknown" : [...roomAudience],
       };
       if (input.entity !== undefined) note.entity = input.entity;
-      note = await this.hook(note, principal, room, access);
+      note = await this.hook(note, principal, room, access, "write", known);
       if (note.scope !== placed.scope) await this.requireGrant(principal, access, note.scope);
       await this.config.storage.create(note);
       const narrowedFrom = placed.narrowedFrom;
@@ -612,12 +637,22 @@ export class Operations {
    * Loads a note the principal may read and change, or refuses. With a room, everyone in the room must be
    * able to read it too, because the result goes back into that conversation.
    */
-  private async changeable(access: Access, principal: Principal, noteId: string, room?: Room): Promise<Note> {
+  private async changeable(
+    access: Access,
+    principal: Principal,
+    noteId: string,
+    room?: Room,
+    ownerWithoutReading = false,
+  ): Promise<Note> {
     if (typeof noteId !== "string" || noteId.length === 0)
       throw new OpenMemoryError("bad_request", "noteId must be a note's id.", ["noteId"]);
     const note = await this.config.storage.get(noteId);
     const readers = room ? await access.readersOf(room, principal) : [await access.tokensOf(principal)];
-    if (!note || !readers || !canRead(note.audience, readers))
+    // Forgetting returns nothing, so the writer of a personal note may forget it even after leaving the
+    // group it was read through.
+    const ownNote =
+      ownerWithoutReading && note?.scope === "personal" && note.owner === userToken(principal.email);
+    if (!note || ((!readers || !canRead(note.audience, readers)) && !ownNote))
       throw new Refusal("not_found", `There's no note "${noteId}" you can read here.`);
     if (!(await this.mayChange(principal, access, note)))
       throw new Refusal(
@@ -1294,7 +1329,7 @@ export class Operations {
     const { principal } = input;
     return this.run("forget", principal, async () => {
       const access = new Access(this.config);
-      const note = await this.changeable(access, principal, input.noteId);
+      const note = await this.changeable(access, principal, input.noteId, undefined, true);
       const gone = [note];
       const all = await this.config.storage.list();
       for (let i = 0; i < gone.length; i++) {

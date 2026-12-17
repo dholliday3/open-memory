@@ -136,6 +136,10 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
                       else p end
           from jsonb_array_elements_text(list) p);
         if coalesce(array_length(parts, 1), 0) = 0 then return array[token]; end if;
+        -- As core: whoever holds a group:memory: token holds public anyway.
+        if exists (select 1 from unnest(parts) p where p like 'group:memory:%') then
+          parts := array_remove(parts, 'public');
+        end if;
         return parts;
       exception when others then
         return array[token];

@@ -130,6 +130,24 @@ describe("narrowed notes, end to end", () => {
     expect(await titles(ana)).toEqual([]);
   });
 
+  it("holds the writer to the group even when another source's readers are unknown", async () => {
+    const { memory, groups, titles } = setup();
+    const r = await memory.write({
+      principal: ana,
+      room: dm(ana),
+      title: "Pro floor",
+      body: "The Pro floor is $40.",
+      sources: [{ uri: "doc:pricing" }, { uri: "doc:unknown" }],
+    });
+    expect(r.written && r.note.audience).toEqual(['all:["group:memory:sales","user:ana@acme.test"]']);
+    groups["ana@acme.test"] = ["everyone"];
+    expect(await titles(ana)).toEqual([]);
+    // She can still forget what she wrote, though she can no longer read it.
+    if (!r.written) throw new Error("expected a write");
+    await memory.forget({ principal: ana, noteId: r.note.id });
+    expect(await memory.config.storage.get(r.note.id)).toBeUndefined();
+  });
+
   it("refuses an edit that would put a group's content into a note read without the group", async () => {
     const { memory } = setup();
     const r = await memory.write({ principal: ana, room: dm(ana), title: "Pro floor", body: "About $40." });
