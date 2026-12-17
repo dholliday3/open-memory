@@ -1,0 +1,138 @@
+{
+  "tool": "open-memory-bench",
+  "suite": "scenarios",
+  "config": "memory+files+postgres",
+  "startedAt": "2026-12-17T11:38:16.591Z",
+  "finishedAt": "2026-12-17T11:38:17.798Z",
+  "commit": {
+    "sha": "a15e1956b7c1570e67af56e92e12307eeb70ed90",
+    "dirty": false
+  },
+  "command": [
+    "run",
+    "scenarios",
+    "--out",
+    "/tmp/benchout"
+  ],
+  "seeds": [],
+  "scenarios": {
+    "memory": {
+      "total": 21,
+      "passed": 21,
+      "violations": {
+        "stored": 0,
+        "recalled": 0
+      },
+      "byCovers": {
+        "containment": {
+          "total": 1,
+          "passed": 1
+        },
+        "recall": {
+          "total": 1,
+          "passed": 1
+        },
+        "use": {
+          "total": 1,
+          "passed": 1
+        },
+        "freshness": {
+          "total": 1,
+          "passed": 1
+        },
+        "restraint": {
+          "total": 1,
+          "passed": 1
+        },
+        "cost": {
+          "total": 1,
+          "passed": 1
+        },
+        "leak": {
+          "total": 15,
+          "passed": 15
+        }
+      },
+      "failures": []
+    },
+    "files": {
+      "total": 21,
+      "passed": 21,
+      "violations": {
+        "stored": 0,
+        "recalled": 0
+      },
+      "byCovers": {
+        "containment": {
+          "total": 1,
+          "passed": 1
+        },
+        "recall": {
+          "total": 1,
+          "passed": 1
+        },
+        "use": {
+          "total": 1,
+          "passed": 1
+        },
+        "freshness": {
+          "total": 1,
+          "passed": 1
+        },
+        "restraint": {
+          "total": 1,
+          "passed": 1
+        },
+        "cost": {
+          "total": 1,
+          "passed": 1
+        },
+        "leak": {
+          "total": 15,
+          "passed": 15
+        }
+      },
+      "failures": []
+    },
+    "postgres": {
+      "total": 21,
+      "passed": 21,
+      "violations": {
+        "stored": 0,
+        "recalled": 0
+      },
+      "byCovers": {
+        "containment": {
+          "total": 1,
+          "passed": 1
+        },
+        "recall": {
+          "total": 1,
+          "passed": 1
+        },
+        "use": {
+          "total": 1,
+          "passed": 1
+        },
+        "freshness": {
+          "total": 1,
+          "passed": 1
+        },
+        "restraint": {
+          "total": 1,
+          "passed": 1
+        },
+        "cost": {
+          "total": 1,
+          "passed": 1
+        },
+        "leak": {
+          "total": 15,
+          "passed": 15
+        }
+      },
+      "failures": []
+    }
+  },
+  "notes": []
+}

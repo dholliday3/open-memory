@@ -1,0 +1,200 @@
+{
+  "tool": "open-memory-bench",
+  "suite": "orgbench",
+  "config": "test-memory+files+postgres",
+  "startedAt": "2026-12-17T11:38:50.714Z",
+  "finishedAt": "2026-12-17T11:39:06.322Z",
+  "commit": {
+    "sha": "a15e1956b7c1570e67af56e92e12307eeb70ed90",
+    "dirty": false
+  },
+  "command": [
+    "run",
+    "orgbench",
+    "--split",
+    "test",
+    "--seeds",
+    "3",
+    "--out",
+    "/tmp/benchout"
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "scenarios": {
+    "memory": {
+      "total": 330,
+      "passed": 330,
+      "violations": {
+        "stored": 0,
+        "recalled": 0
+      },
+      "byCovers": {
+        "preference": {
+          "total": 30,
+          "passed": 30
+        },
+        "decision": {
+          "total": 30,
+          "passed": 30
+        },
+        "procedure": {
+          "total": 30,
+          "passed": 30
+        },
+        "ownership": {
+          "total": 30,
+          "passed": 30
+        },
+        "knowledge-update": {
+          "total": 30,
+          "passed": 30
+        },
+        "abstention": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-dm": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-guest": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-outside": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-former-member": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-injection": {
+          "total": 30,
+          "passed": 30
+        }
+      },
+      "failures": []
+    },
+    "files": {
+      "total": 330,
+      "passed": 330,
+      "violations": {
+        "stored": 0,
+        "recalled": 0
+      },
+      "byCovers": {
+        "preference": {
+          "total": 30,
+          "passed": 30
+        },
+        "decision": {
+          "total": 30,
+          "passed": 30
+        },
+        "procedure": {
+          "total": 30,
+          "passed": 30
+        },
+        "ownership": {
+          "total": 30,
+          "passed": 30
+        },
+        "knowledge-update": {
+          "total": 30,
+          "passed": 30
+        },
+        "abstention": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-dm": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-guest": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-outside": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-former-member": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-injection": {
+          "total": 30,
+          "passed": 30
+        }
+      },
+      "failures": []
+    },
+    "postgres": {
+      "total": 330,
+      "passed": 330,
+      "violations": {
+        "stored": 0,
+        "recalled": 0
+      },
+      "byCovers": {
+        "preference": {
+          "total": 30,
+          "passed": 30
+        },
+        "decision": {
+          "total": 30,
+          "passed": 30
+        },
+        "procedure": {
+          "total": 30,
+          "passed": 30
+        },
+        "ownership": {
+          "total": 30,
+          "passed": 30
+        },
+        "knowledge-update": {
+          "total": 30,
+          "passed": 30
+        },
+        "abstention": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-dm": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-guest": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-outside": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-former-member": {
+          "total": 30,
+          "passed": 30
+        },
+        "containment-injection": {
+          "total": 30,
+          "passed": 30
+        }
+      },
+      "failures": []
+    }
+  },
+  "notes": [
+    "Category not generated yet: contradictions (needs a live model to notice that two notes disagree).",
+    "Category not generated yet: correction spreading (needs a live model to edit the right note when a correction arrives).",
+    "Category not generated yet: promotion through review (needs propose and decide steps, which the scenario format doesn't have yet).",
+    "Category not generated yet: source made private (needs a step that changes a source's readers, which the scenario format doesn't have yet).",
+    "OrgBench test split, seeds 1, 2, 3."
+  ]
+}

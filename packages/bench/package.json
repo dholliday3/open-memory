@@ -12,10 +12,17 @@
     }
   },
   "bin": {
-    "open-memory-bench": "./dist/cli.js"
+    "open-memory-bench": "./dist/bin.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.22.0",
     "@open-memory/core": "workspace:*",
+    "@open-memory/files": "workspace:*",
+    "@open-memory/pg": "workspace:*",
+    "pg": "8.23.1",
     "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   }
 }
