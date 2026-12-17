@@ -985,7 +985,7 @@ export class Operations {
         noteId: note.id,
         detail: { proposal: proposal.id, scope: target },
       });
-      this.emit("change", { noteId: note.id, action: "propose" });
+      this.emit("change", { noteId: note.id, action: "propose", proposalId: proposal.id });
       return proposal;
     });
   }
@@ -1090,7 +1090,12 @@ export class Operations {
         noteId: note.id,
         detail: { proposal: proposal.id, decision: input.decision, scope: next.scope },
       });
-      this.emit("change", { noteId: next.id, action: "decide" });
+      this.emit("change", {
+        noteId: next.id,
+        action: "decide",
+        proposalId: proposal.id,
+        decision: input.decision,
+      });
       return { proposal: decided, note: { id: next.id, scope: next.scope, version: next.version } };
     });
   }
@@ -1159,6 +1164,45 @@ export class Operations {
         input,
       ),
     );
+  }
+
+  /**
+   * Who in `people` may decide a pending proposal, as `proposals()` would list it for them: they hold the grant
+   * for its scope and can read what the note is based on. The proposer is left out. For a notifier that runs as
+   * the app (a Slack card to each decider); with a `groups` function nobody can be listed, so it's empty.
+   * Returns undefined when the proposal is decided, gone, or its note is no longer waiting.
+   */
+  async deciders(input: {
+    principal: Principal;
+    proposalId: string;
+  }): Promise<(PendingProposal & { deciders: Principal[] }) | undefined> {
+    this.checkCall(input?.principal);
+    const { principal } = input;
+    if (principal.kind !== "app")
+      throw new Refusal(
+        "not_granted",
+        "Listing who may decide a proposal is for an app principal (a notifier).",
+      );
+    if (typeof input.proposalId !== "string" || input.proposalId === "")
+      throw new OpenMemoryError("bad_request", "proposalId must be a proposal id.", ["proposalId"]);
+    return this.run("proposals", principal, async () => {
+      const proposal = await this.config.storage.getProposal(input.proposalId);
+      if (!proposal || proposal.decision !== undefined) return undefined;
+      const note = await this.config.storage.get(proposal.noteId);
+      if (note?.status !== "proposed" || note.supersededBy || !live(note, this.config.clock()))
+        return undefined;
+      const access = new Access(this.config);
+      const deciders: Principal[] = [];
+      for (const [id, person] of this.config.peopleList) {
+        const who: Principal = { id, email: person.email, kind: "user" };
+        if (actorOf(who) === proposal.proposedBy) continue;
+        if (!(await this.mayDecide(who, access, proposal.targetScope))) continue;
+        const ceiling = await this.ceiling(access, who, { kind: "dm", principal: who }, note);
+        if (ceiling !== "unknown" && (await this.within(access, ceiling, [userToken(who.email)])))
+          deciders.push(who);
+      }
+      return { proposal, note, deciders };
+    });
   }
 
   /**

@@ -28,10 +28,10 @@ interface SlackUser {
   profile?: { email?: string };
 }
 
-class SlackApi {
+export class SlackApi {
   private readonly url: string;
   private readonly fetch: typeof fetch;
-  constructor(private readonly options: SlackOptions) {
+  constructor(private readonly options: Pick<SlackOptions, "token" | "apiUrl" | "fetch">) {
     this.url = (options.apiUrl ?? "https://slack.com/api").replace(/\/$/, "");
     this.fetch = options.fetch ?? fetch;
   }

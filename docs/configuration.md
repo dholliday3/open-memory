@@ -220,6 +220,10 @@ What the provider does:
 
 `lintSchedule({ memory, cron, timezone, checks, principal, onResult })` runs lint as an app principal (default daily at 06:00); `onResult` gets each run's result. Findings reach their owners through the `lint.onFinding` option; for Slack, `lint: { onFinding: slackFindings({ token, people }) }` DMs each owner.
 
+**Proposals as Slack cards (team tier).** `slackProposals({ memory, token, people, teamId })` sends each new proposal to everyone in `people` who may decide it (`memory.deciders()`: they hold the grant and can read what the note is based on; the proposer is left out) as a Slack DM with Approve and Reject buttons. Approve asks Slack to confirm first. A press decides the proposal as the person who pressed it, so the grant is checked again, and every card for that proposal then shows the outcome without buttons, whoever decided and wherever. The note's text is shown as plain text, never as Slack markup. Cards already sent are kept in storage, so a repeat sends no second card. It needs the bot scope `chat:write`.
+
+In an eve agent, pass `onInteraction: cards.onInteraction` to eve's `slackChannel()`: eve checks Slack's signature on its own route and hands the press over. Elsewhere, `slackInteractions({ signingSecret, onPayload })` is a fetch-style handler for the Slack app's interactivity request URL: it checks Slack's signature and timestamp (five minutes either way), answers 401 to anything else, and passes the payload on; give it `onPayload: (p) => cards.handle(p)`. With `teamId` set, a press from another workspace is refused. See [docs/dwight.md](dwight.md) for wiring it into Dwight.
+
 ## 4. Extension points
 
 Each is a small TypeScript interface in `core`, with a conformance test any implementation can run:

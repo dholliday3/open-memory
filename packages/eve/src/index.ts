@@ -1,3 +1,13 @@
+export {
+  APPROVE_ACTION,
+  type EveSlackAction,
+  REJECT_ACTION,
+  type SlackInteractionsOptions,
+  type SlackProposals,
+  type SlackProposalsOptions,
+  slackInteractions,
+  slackProposals,
+} from "./proposals.js";
 export { type OpenMemoryProviderOptions, openMemoryProvider, RECALL_ID } from "./provider.js";
 export {
   type Caller,
