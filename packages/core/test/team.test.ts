@@ -394,7 +394,44 @@ describe("team tier: approval can't widen past the sources", () => {
     expect(ok.note.scope).toBe("department:sales");
   });
 
-  it("narrows a note's origin when it's edited somewhere narrower", async () => {
+  it("doesn't let an edit in the owner's DM make a channel note look like their own words", async () => {
+    const { memory } = teamMemory();
+    const room = channel("C-deal", "private", [member(riley), member(casey)]);
+    const note = written(
+      await memory.write({
+        principal: riley,
+        room,
+        title: "Pricing discount Casey mentioned",
+        body: "Casey said in confidence the floor is $30.",
+        scope: "personal",
+        sources: [{ uri: "doc:public/pricing" }],
+      }),
+    );
+    const fixed = await memory.edit({
+      principal: riley,
+      room: dm(riley),
+      noteId: note.id,
+      title: "Pricing floor",
+    });
+    expect(fixed.note.origin).toEqual(["user:riley@servicepro.test", "user:casey@servicepro.test"]);
+    expect(await refusal(memory.propose({ principal: riley, noteId: note.id, scope: "company" }))).toBe(
+      "audience_too_wide",
+    );
+    const fact = await memory.edit({
+      principal: riley,
+      room: dm(riley),
+      noteId: note.id,
+      body: "Now $35.",
+      change: "fact",
+      sources: [{ uri: "doc:public/pricing" }],
+    });
+    expect(fact.note.origin).toEqual(["user:riley@servicepro.test", "user:casey@servicepro.test"]);
+    expect(
+      await refusal(memory.propose({ principal: riley, noteId: fact.note.id, scope: "department:sales" })),
+    ).toBe("audience_too_wide");
+  });
+
+  it("keeps a note's origin when its owner edits it in their DM", async () => {
     const { memory } = teamMemory();
     const pub = channel("C-general", "public");
     const note = written(
@@ -408,9 +445,37 @@ describe("team tier: approval can't widen past the sources", () => {
       }),
     );
     expect(note.origin).toEqual(["public"]);
-    // A personal note can be edited only where its owner alone reads, so the origin narrows to them.
     const edited = await memory.edit({ principal: riley, room: dm(riley), noteId: note.id, body: "More." });
-    expect(edited.note.origin).toEqual(["user:riley@servicepro.test"]);
+    expect(edited.note.origin).toEqual(["public"]);
+  });
+
+  it("lets a note approved for a department later go company-wide when its sources allow", async () => {
+    const { memory } = teamMemory();
+    const note = await personalNote(memory, riley, "Pricing discount widening");
+    const p = await memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" });
+    await memory.decide({ principal: sam, proposalId: p.id, decision: "approve" });
+    const c = await memory.propose({ principal: sam, noteId: note.id, scope: "company" });
+    const ok = await memory.decide({ principal: ola, proposalId: c.id, decision: "approve" });
+    expect(ok.note.scope).toBe("company");
+  });
+
+  it("keeps own words shared with a department from going further without new evidence", async () => {
+    const { memory } = teamMemory();
+    const note = written(
+      await memory.write({
+        principal: riley,
+        room: dm(riley),
+        title: "Pricing discount told to sales",
+        body: "I give 10% to repeat customers.",
+        scope: "personal",
+        sources: [{ uri: "conversation:dm:riley@servicepro.test/m1" }],
+      }),
+    );
+    const p = await memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" });
+    await memory.decide({ principal: sam, proposalId: p.id, decision: "approve" });
+    expect(await refusal(memory.propose({ principal: sam, noteId: note.id, scope: "company" }))).toBe(
+      "audience_too_wide",
+    );
   });
 
   it("refuses to promote a note with no recorded origin", async () => {
@@ -422,6 +487,78 @@ describe("team tier: approval can't widen past the sources", () => {
     expect(
       await refusal(memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" })),
     ).toBe("audience_too_wide");
+  });
+});
+
+describe("team tier: proposals that go stale or lose their note", () => {
+  it("lets a stale proposal be rejected or withdrawn", async () => {
+    const { memory } = teamMemory();
+    const note = await personalNote(memory, riley, "Pricing discount stale");
+    const p = await memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" });
+    await memory.edit({ principal: riley, room: dm(riley), noteId: note.id, body: "Changed." });
+    const r = await memory.decide({ principal: sam, proposalId: p.id, decision: "reject" });
+    expect(r.note.scope).toBe("personal");
+    expect((await memory.proposals({ principal: sam })).toDecide).toHaveLength(0);
+  });
+
+  it("closes a proposal when its note is replaced, archived or forgotten", async () => {
+    const { memory } = teamMemory();
+    const a = await personalNote(memory, riley, "Pricing discount replaced");
+    const pa = await memory.propose({ principal: riley, noteId: a.id, scope: "department:sales" });
+    const fact = await memory.edit({
+      principal: riley,
+      room: dm(riley),
+      noteId: a.id,
+      body: "New fact.",
+      change: "fact",
+      sources: [{ uri: "doc:public/pricing" }],
+    });
+    expect(fact.note.status).toBe("approved");
+    const b = await personalNote(memory, riley, "Pricing discount archived");
+    const pb = await memory.propose({ principal: riley, noteId: b.id, scope: "department:sales" });
+    await memory.archive({ principal: riley, room: dm(riley), noteId: b.id });
+    const c = await personalNote(memory, riley, "Pricing discount forgotten");
+    const pc = await memory.propose({ principal: riley, noteId: c.id, scope: "department:sales" });
+    await memory.forget({ principal: riley, noteId: c.id });
+
+    expect((await memory.proposals({ principal: sam })).toDecide).toHaveLength(0);
+    expect((await memory.proposals({ principal: riley })).mine).toHaveLength(0);
+    for (const p of [pa, pb, pc])
+      expect(await refusal(memory.decide({ principal: sam, proposalId: p.id, decision: "approve" }))).toBe(
+        "bad_request",
+      );
+    // The replacing note can be proposed on its own.
+    await memory.propose({ principal: riley, noteId: fact.note.id, scope: "department:sales" });
+  });
+
+  it("refuses to move a department note to another department", async () => {
+    const { memory } = teamMemory();
+    const note = written(
+      await memory.write({
+        principal: sam,
+        room: channel("C-general", "public"),
+        title: "Pricing discount sales note",
+        body: "Sales only.",
+        scope: "department:sales",
+        sources: [{ uri: "doc:public/pricing" }],
+      }),
+    );
+    expect(note.scope).toBe("department:sales");
+    expect(await refusal(memory.propose({ principal: sam, noteId: note.id, scope: "department:cx" }))).toBe(
+      "bad_request",
+    );
+  });
+
+  it("accepts notes.propose:dept:<name> as a grant", async () => {
+    const { memory } = teamMemory({
+      grants: { ...access.grants, "notes.propose:dept": [], "notes.propose:dept:sales": ["dept-cx"] },
+    });
+    const note = await personalNote(memory, casey, "Pricing discount from support");
+    await memory.propose({ principal: casey, noteId: note.id, scope: "department:sales" });
+    const other = await personalNote(memory, casey, "Pricing discount support only");
+    expect(
+      await refusal(memory.propose({ principal: casey, noteId: other.id, scope: "department:cx" })),
+    ).toBe("not_granted");
   });
 });
 

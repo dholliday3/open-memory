@@ -638,7 +638,7 @@ export class Operations {
         refs,
         roomAudience,
       } = await this.sourceAudience(access, principal, room, sources);
-      const origin = await this.joinOrigin(access, old.origin, roomAudience);
+      const origin = await this.joinOrigin(access, principal, old.origin, roomAudience);
       const now = this.now();
       if (input.change === "fact") this.requireSources(old.scope, sources);
       // An edit, a fix or a changed fact, keeps the note's readers, so its evidence (and the room it was
@@ -692,6 +692,7 @@ export class Operations {
             "The note changed while you were editing it. Read it again and redo the change.",
           );
         }
+        await this.closeProposals(old.id, principal, "The note was replaced by a newer one.");
         await this.log({
           principal: actorOf(principal),
           action: "edit",
@@ -743,15 +744,34 @@ export class Operations {
     });
   }
 
-  /** The conversations a note has been worked on in: who could read all of them. */
+  /**
+   * The conversations a note has been worked on in: who could read all of them. An edit made where only the
+   * editor reads (their own DM) adds no limit, because it's the editor's own words. Taking the meet there would
+   * turn any note into one that looks written in its owner's DM, which the own-words rule would then share.
+   */
   private async joinOrigin(
     access: Access,
+    principal: Principal,
     old: Note["origin"],
     room: AudienceToken[] | "unknown",
   ): Promise<Note["origin"]> {
     if (old === undefined) return undefined;
     if (old === "unknown" || room === "unknown") return "unknown";
+    if (room.length === 1 && room[0]?.toLowerCase() === userToken(principal.email)) return [...old];
     return access.meet(old, room);
+  }
+
+  /** Closes the pending proposals of a note that was replaced, archived or forgotten. */
+  private async closeProposals(noteId: string, principal: Principal, reason: string): Promise<void> {
+    for (const p of await this.config.storage.listProposals())
+      if (p.noteId === noteId && p.decision === undefined)
+        await this.config.storage.updateProposal({
+          ...p,
+          decision: "reject",
+          decidedBy: actorOf(principal),
+          decidedAt: this.now(),
+          reason,
+        });
   }
 
   /** Whether the principal may propose notes for a scope. */
@@ -863,9 +883,21 @@ export class Operations {
         throw new OpenMemoryError("bad_request", `"${note.title}" is already a ${target} note.`, ["scope"]);
       if (note.scope === "company")
         throw new OpenMemoryError("bad_request", "A company note is already read by everyone.", ["scope"]);
-      const pending = (await this.config.storage.listProposals()).filter(
+      if (note.scope !== "personal" && target !== "company")
+        throw new OpenMemoryError(
+          "bad_request",
+          "A department note can only be proposed for the company; to move it to another department, write a new note there.",
+          ["scope"],
+        );
+      let pending = (await this.config.storage.listProposals()).filter(
         (p) => p.noteId === note.id && p.decision === undefined,
       );
+      // A decision that was saved on the note but not on its proposal (a crash between the two) leaves a
+      // proposal pending for a note that isn't proposed. Close it rather than let it block.
+      if (note.status !== "proposed" && pending.length > 0) {
+        await this.closeProposals(note.id, principal, "Left pending after the note was decided.");
+        pending = [];
+      }
       const same = pending.find((p) => p.targetScope === target && p.proposedBy === actorOf(principal));
       if (same && same.noteVersion === note.version) return same;
       if (pending.length > 0 && !same)
@@ -890,7 +922,9 @@ export class Operations {
         throw new Refusal(
           "audience_too_wide",
           ceiling === "unknown"
-            ? `Who can read the sources of "${note.title}" can't be worked out, so it can't be shared more widely. Cite documents the ${target} readers can open.`
+            ? note.origin === undefined
+              ? `"${note.title}" was written before notes recorded where they came from, so it can't be shared more widely. Write it again as a new note.`
+              : `Who can read the sources of "${note.title}", or the conversation it came from, can't be worked out, so it can't be shared more widely. Cite documents the ${target} readers can open.`
             : `Not everyone in ${target} can read what "${note.title}" is based on (its sources or the conversation it came from), so it can't be shared there.`,
         );
       const now = this.now();
@@ -912,8 +946,12 @@ export class Operations {
             "The note changed just now. Read it again and propose it again.",
           );
       }
-      if (same) await this.config.storage.updateProposal(proposal);
-      else await this.config.storage.createProposal(proposal);
+      if (same) {
+        const current = await this.config.storage.getProposal(same.id);
+        if (current?.decision !== undefined)
+          throw new Refusal("stale_version", "This proposal was decided just now. Read it again.");
+        await this.config.storage.updateProposal(proposal);
+      } else await this.config.storage.createProposal(proposal);
       await this.log({
         principal: actorOf(principal),
         action: "propose",
@@ -965,7 +1003,11 @@ export class Operations {
           "not_found",
           "The proposed note is gone or replaced; the proposal can't be decided.",
         );
-      if (proposal.noteVersion !== undefined && note.version !== proposal.noteVersion)
+      if (
+        input.decision === "approve" &&
+        proposal.noteVersion !== undefined &&
+        note.version !== proposal.noteVersion
+      )
         throw new Refusal(
           "stale_version",
           "The note changed after it was proposed. Ask its owner to propose it again so you decide on what's there now.",
@@ -990,11 +1032,17 @@ export class Operations {
           scope: proposal.targetScope,
           audience,
           status: "approved",
-          // What was said is now shared with these readers; a later promotion starts from them.
-          origin: [...audience],
+          // What the note rests on allows these readers; a later promotion starts from there. Own words with
+          // nothing else limiting them were shared with this audience only.
+          origin: ceiling === null ? [...audience] : [...ceiling],
           version: note.version + 1,
         };
-      } else next = { ...note, status: "approved", version: note.version + 1 };
+      } else
+        next = {
+          ...note,
+          status: note.status === "proposed" ? "approved" : note.status,
+          version: note.version + 1,
+        };
       if (!(await this.config.storage.update(next, note.version)))
         throw new Refusal(
           "stale_version",
@@ -1038,7 +1086,7 @@ export class Operations {
       for (const proposal of await this.config.storage.listProposals()) {
         if (proposal.decision !== undefined) continue;
         const note = await this.config.storage.get(proposal.noteId);
-        if (note?.status !== "proposed") continue;
+        if (note?.status !== "proposed" || note.supersededBy) continue;
         if (proposal.proposedBy === me && canRead(note.audience, [await access.tokensOf(principal)]))
           mine.push({ proposal, note });
         else if (await this.mayDecide(principal, access, proposal.targetScope)) {
@@ -1061,6 +1109,7 @@ export class Operations {
       const next: Note = { ...old, status: "archived", version: old.version + 1 };
       if (!(await this.config.storage.update(next, old.version)))
         throw new Refusal("stale_version", "The note changed meanwhile. Try again.");
+      await this.closeProposals(old.id, principal, "The note was archived.");
       await this.log({ principal: actorOf(principal), action: "archive", noteId: old.id });
       return next;
     });
@@ -1090,6 +1139,7 @@ export class Operations {
             gone.push(older);
       }
       for (const n of gone) {
+        await this.closeProposals(n.id, principal, "The note was forgotten.");
         await this.config.storage.delete(n.id);
         await this.log({
           principal: actorOf(principal),
