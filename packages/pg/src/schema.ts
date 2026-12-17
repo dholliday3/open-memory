@@ -111,6 +111,37 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
       revoke all on schema $s from public;
     `,
   },
+  {
+    version: 2,
+    name: "all-of audience tokens",
+    sql: `
+      -- The parts of an all-of audience token (all:["user:…","group:memory:…"]): a reader must hold every
+      -- one. Parts are normalized as single tokens are. Anything malformed, or with no parts, comes back as
+      -- itself, a token nobody holds.
+      create function $s.om_all_parts(token text) returns text[] language plpgsql immutable as $fn$
+      declare
+        parts text[];
+        list jsonb;
+      begin
+        list := substr(token, 5)::jsonb;
+        -- As core: a list of strings, none of them all-of tokens themselves.
+        if jsonb_typeof(list) <> 'array'
+           or exists (select 1 from jsonb_array_elements(list) e
+                      where jsonb_typeof(e) <> 'string' or e #>> '{}' like 'all:%') then
+          return array[token];
+        end if;
+        parts := array(
+          select case when p = 'group:memory:everyone' then 'public'
+                      when p like 'user:%' then 'user:' || lower(substr(p, 6))
+                      else p end
+          from jsonb_array_elements_text(list) p);
+        if coalesce(array_length(parts, 1), 0) = 0 then return array[token]; end if;
+        return parts;
+      exception when others then
+        return array[token];
+      end $fn$;
+    `,
+  },
 ];
 
 const quote = (schema: string) => `"${checkSchemaName(schema)}"`;

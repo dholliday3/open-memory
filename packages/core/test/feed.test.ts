@@ -253,7 +253,11 @@ describe("the tokens option", () => {
         scope: "company",
       }),
     );
-    expect(note.audience.sort()).toEqual(["user:ana@acme.test", "user:bob@acme.test"]);
+    // Bob reads through the group token, checked again at every read; Ana wrote it.
+    expect(note.audience.sort()).toEqual([
+      'all:["group:slack:C0ENG","user:bob@acme.test"]',
+      "user:ana@acme.test",
+    ]);
   });
 
   // Mallory isn't in people. Each case gives a source that only the token tokens() claims for her would cover.

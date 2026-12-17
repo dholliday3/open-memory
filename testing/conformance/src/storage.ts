@@ -269,5 +269,36 @@ export function storageConformance(
       expect(await ids([["public"]])).toEqual(["everyone"]);
       expect(await ids([["user:ana@acme.test"]])).toEqual(["user"]);
     });
+
+    it("finds a note with an all-of token only for readers who hold every part", async () => {
+      const s = await make();
+      if (!s.search) return;
+      await s.create(
+        sampleNote({
+          id: "both",
+          audience: ['all:["group:memory:sales","user:Ben@Acme.test"]', "user:ana@acme.test"],
+          title: "Floor both",
+          body: "Floor.",
+        }),
+      );
+      // Malformed all-of tokens are read by nobody, and don't break the search for anyone else.
+      await s.create(sampleNote({ id: "open", scope: "company", audience: ["public"], title: "Floor open" }));
+      const ids = async (readers: string[][]) =>
+        (await s.search?.({ text: "floor", readers, limit: 10 }))?.map((h) => h.id).sort();
+      const ben = ["user:ben@acme.test", "public", "group:memory:sales"];
+      expect(await ids([ben])).toEqual(["both", "open"]);
+      // Ben after leaving Sales, and Sales without Ben, hold only one part.
+      expect(await ids([["user:ben@acme.test", "public"]])).toEqual(["open"]);
+      expect(await ids([["user:cy@acme.test", "public", "group:memory:sales"]])).toEqual(["open"]);
+      // The writer still reads it; a second reader narrows the search to what both can read.
+      expect(await ids([["user:ana@acme.test", "public"]])).toEqual(["both", "open"]);
+      expect(await ids([["user:ana@acme.test", "public"], ben])).toEqual(["both", "open"]);
+      expect(
+        await ids([
+          ["user:ana@acme.test", "public"],
+          ["user:ben@acme.test", "public"],
+        ]),
+      ).toEqual(["open"]);
+    });
   });
 }

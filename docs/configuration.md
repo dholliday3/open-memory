@@ -91,7 +91,7 @@ DATABASE_URL=postgres://... npx open-memory migrate            # schema open_mem
 DATABASE_URL=postgres://... npx open-memory migrate --schema team_memory
 ```
 
-or from code, `await migrate(pool, { schema })`. Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows.
+or from code, `await migrate(pool, { schema })`. Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows. Run it again after every upgrade: version 2 adds what search needs for `all:` audience tokens, and search fails on a schema without it.
 
 | Option | Default | What it does |
 |---|---|---|

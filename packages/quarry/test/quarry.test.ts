@@ -75,7 +75,7 @@ function setup(extra: Partial<OpenMemoryOptions> = {}, companyDomains?: string[]
     storage: memoryStorage(),
     people,
     audience: quarryAudience(client, companyDomains ? { companyDomains, people } : {}),
-    tokens: quarryTokens(client),
+    tokens: quarryTokens(client, { now: () => now.getTime() }),
     changes: quarryChanges(client),
     sources: quarrySources(client),
     clock,
@@ -116,7 +116,7 @@ describe("quarryAudience: a note inherits the audience of the Quarry documents i
   });
 
   it("lets people holding a Quarry group token read a note based on that group's document", async () => {
-    const { q, memory } = setup();
+    const { q, memory, advance } = setup();
     q.groups.set("group:slack:C0ENG", new Set(["ana@acme.test", "bob@acme.test"]));
     q.put("slack://C0ENG/p1", ["group:slack:C0ENG"]);
     const note = written(
@@ -129,10 +129,50 @@ describe("quarryAudience: a note inherits the audience of the Quarry documents i
         sources: [{ uri: "slack://C0ENG/p1" }],
       }),
     );
-    // Of the room's members, those Quarry says hold the group token.
-    expect(note.audience.sort()).toEqual(["user:ana@acme.test", "user:bob@acme.test"]);
+    // Of the room's members, those who hold the group token when they read; Ana wrote it.
+    expect(note.audience.sort()).toEqual([
+      'all:["group:slack:C0ENG","user:bob@acme.test"]',
+      "user:ana@acme.test",
+    ]);
     expect(await titles(memory, bob)).toContain("Deploy freeze");
     expect(await titles(memory, carol)).not.toContain("Deploy freeze");
+    // The group is checked at every read: Bob leaving #eng takes the note away from him.
+    q.groups.set("group:slack:C0ENG", new Set(["ana@acme.test"]));
+    advance(61_000); // past the token cache
+    expect(await titles(memory, bob)).not.toContain("Deploy freeze");
+    expect(await titles(memory, ana)).toContain("Deploy freeze");
+  });
+
+  it("pushes only the plain tokens of a note, and removes one nobody could find in Quarry", async () => {
+    const { q, client, memory } = setup();
+    q.groups.set("group:slack:C0ENG", new Set(["ana@acme.test", "bob@acme.test"]));
+    q.put("slack://C0ENG/p1", ["group:slack:C0ENG"]);
+    const pusher = pushNotes(memory, client, { sourceId: q.memorySourceId, people });
+    await pusher.sync();
+    const note = written(
+      await memory.write({
+        principal: ana,
+        room: deals,
+        title: "Deploy freeze",
+        body: "No deploys on Fridays.",
+        scope: "company",
+        sources: [{ uri: "slack://C0ENG/p1" }],
+      }),
+    );
+    await pusher.flush();
+    // Quarry's ACL is any-of, so Bob's all-of token can't go: Bob finds it through open-memory, not Quarry.
+    const inQuarry = (id: string) =>
+      [...q.docs.values()].find((d) => d.source === "memory" && d.externalId === id);
+    expect(inQuarry(note.id)?.acl).toEqual(["user:ana@acme.test"]);
+    const onlyAllOf = {
+      ...note,
+      id: "only-all-of",
+      audience: ['all:["group:slack:C0ENG","user:bob@acme.test"]'],
+    };
+    await memory.config.storage.create(onlyAllOf);
+    await pusher.sync();
+    expect(inQuarry("only-all-of")).toBeUndefined();
+    expect(inQuarry(note.id)).toBeDefined();
   });
 
   it("narrows to the writer when Quarry can't say who holds a group token", async () => {

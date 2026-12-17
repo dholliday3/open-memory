@@ -25,7 +25,7 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
   it("migrates once, and two processes migrating at once apply each step once", async () => {
     const schema = `om_test_${randomBytes(5).toString("hex")}`;
     const [a, b] = await Promise.all([migrate(pool(), { schema }), migrate(pool(), { schema })]);
-    expect([...a, ...b].sort()).toEqual([1]);
+    expect([...a, ...b].sort()).toEqual([1, 2]);
     expect(await migrate(db, { schema })).toEqual([]);
     await db.query(`drop schema "${schema}" cascade`);
   });
@@ -206,6 +206,38 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     await expect(om.search({ principal: ana, room, query: "refund", limit: 2.5 })).rejects.toMatchObject({
       code: "bad_request",
     });
+  });
+
+  it("searches all-of tokens by their normalized parts, and lets nobody read a malformed one", async () => {
+    const schema = await freshSchema(db);
+    const s = postgres(db, { schema });
+    const parts = async (token: string) =>
+      (await db.query<{ p: string[] }>(`select "${schema}".om_all_parts($1) as p`, [token])).rows[0]?.p;
+    expect(await parts('all:["user:Ben@Acme.test","group:memory:everyone","group:slack:C0Eng"]')).toEqual([
+      "user:ben@acme.test",
+      "public",
+      "group:slack:C0Eng",
+    ]);
+    for (const bad of [
+      "all:nope",
+      "all:[]",
+      'all:{"a":"public"}',
+      "all:[",
+      'all:[1,"public"]',
+      'all:["all:x","public"]',
+    ])
+      expect(await parts(bad)).toEqual([bad]);
+    // Storage doesn't check tokens; a hand-edited row with broken ones still searches without error.
+    for (const [id, audience] of [
+      ["mixed", ['all:["user:Ben@Acme.test","group:memory:sales"]']],
+      ["broken", ["all:nope", "all:[]", 'all:[1,"public"]']],
+    ] as const)
+      await s.create({ ...base, id, audience: [...audience], title: `Floor ${id}`, body: "Floor." });
+    const ids = async (readers: string[][]) =>
+      (await s.search?.({ text: "floor", readers, limit: 10 }))?.map((h) => h.id).sort();
+    expect(await ids([["user:ben@acme.test", "public", "group:memory:sales"]])).toEqual(["mixed"]);
+    expect(await ids([["user:ben@acme.test", "public"]])).toEqual([]);
+    expect(await ids([["public", "1"]])).toEqual([]);
   });
 
   it("refuses NUL as bad input, and keeps every version's history", async () => {

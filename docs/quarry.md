@@ -79,6 +79,7 @@ The push source must be named `memory`: a connector token may only report member
 ### How notes look in Quarry
 
 - Each live approved, proposed or stale note is one document: `external_id` is the note id, `url` is `open-memory://notes/<id>`, `acl` is the note's audience.
+- Quarry's ACL is any-of, so an `all:` token (someone who reads the note only while they're in a group) is left out of the pushed ACL. That person still finds the note through open-memory's own recall, not through Quarry search. A note whose ACL would be empty is deleted from Quarry rather than pushed.
 - A company note's `public` goes to Quarry as `group:memory:everyone`, whose members `sync()` pushes from `people`. So only people in the access config find company notes in Quarry; a service token with no person behind it never does.
 - A forgotten, archived or superseded note is deleted from Quarry. A push that fails is tried again with the next change, and the next `sync()` catches up whatever is left.
 - `sync()` sends every group it has ever pushed, and every `group:memory:` group a note is shared with, so a group whose last member left is sent empty rather than keeping its old members in Quarry. It always ends with `retain`, even when a batch of notes failed (it then throws, naming how many).

@@ -403,10 +403,12 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
       }
       const filters = [...readerSets.values()].map((tokens) => {
         params.push(tokens);
+        // An all-of token (`all:["user:…","group:memory:…"]`, written normalized by core) needs every part.
         return `exists (select 1 from unnest(n.audience) a
-                  where (case when a = 'group:memory:everyone' then 'public'
-                              when a like 'user:%' then 'user:' || lower(substr(a, 6))
-                              else a end) = any($${params.length}::text[]))`;
+                  where case when a like 'all:[%' then ${s}.om_all_parts(a) <@ $${params.length}::text[]
+                             else (case when a = 'group:memory:everyone' then 'public'
+                                        when a like 'user:%' then 'user:' || lower(substr(a, 6))
+                                        else a end) = any($${params.length}::text[]) end)`;
       });
       const { rows } = await pool.query<{ id: string; score: number }>(
         `select n.id, ts_rank_cd(n.search, q) as score

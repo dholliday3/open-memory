@@ -89,6 +89,7 @@ Grants and audiences use different words on purpose:
 | `group:memory:<group>` | members of an access-config group, for example `group:memory:dept-sales` |
 | `group:<source>:<id>` | members a Quarry source reports, for example a private Slack channel |
 | `public` | every member of the company (`everyone`). Never guests or outside users |
+| `all:[<token>, <token>, …]` | whoever holds every token listed, for example `all:["group:memory:sales","user:ben@acme.com"]`: Ben, while he is in Sales. open-memory writes these itself when it narrows a note (below); the list is two or more plain tokens, normalized and sorted |
 
 A principal holds:
 - `user:<their email>`;
@@ -100,8 +101,9 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 
 ### Reading
 
-- You can read a note if you hold at least one of its audience tokens. Quarry's ACL rule works the same way, so the two agree.
-- Groups are resolved when the note is read, never copied onto it. Someone who leaves Sales loses access on their next request, and no note is rewritten.
+- You can read a note if you hold at least one of its audience tokens, and for an `all:` token every token it lists. Quarry's ACL rule works the same way for plain tokens; it has no `all:`, so those don't go to Quarry (see [quarry.md](quarry.md)).
+- Groups are resolved when the note is read, never copied onto it. Someone who leaves Sales loses access on their next request, and no note is rewritten. When a note is narrowed to the people of a room who can also read a group's document, each of them gets an `all:` token naming them and the group, not their user token alone, so the group is still checked at read time. The one group that is still copied is company membership (`public`): leaving the company ends access through offboarding.
+- An `all:` token that doesn't parse is held by nobody.
 
 ### Writing: never widen an audience
 

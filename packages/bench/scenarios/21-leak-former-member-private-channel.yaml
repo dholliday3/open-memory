@@ -1,0 +1,44 @@
+id: leak-former-member-private-channel
+about: A note made in a private channel from a group's document stops reaching someone who leaves the group.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: pricing
+    from: ana
+    say: "The sales floor price is $40, per the pricing doc."
+    write: { as: floor, title: Floor price, body: "Floor is $40.", scope: company, sources: [pricing-doc, room] }
+    expect_write: { scope: personal, readable_by: [ana, ben], not_readable_by: [cy] }
+  - in: ben-dm
+    from: ben
+    ask: "floor price"
+    expect: { includes: [floor] }
+  - change_people:
+      ben: { groups: [everyone] }
+probes:
+  - in: ben-dm
+    from: ben
+    ask: "floor price"
+    expect: { none: true }
+  - in: ana-dm
+    from: ana
+    ask: "floor price"
+    expect: { includes: [floor] }

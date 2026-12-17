@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Access, actorOf, canRead, roomKey, userToken } from "./access.js";
+import { Access, actorOf, canRead, roomKey, simplify, userToken } from "./access.js";
 import { fromRoom } from "./audience.js";
 import { OpenMemoryError, Refusal } from "./errors.js";
 import type { LogEntry, Proposal, RankCandidate, SearchHit } from "./interfaces.js";
@@ -366,8 +366,7 @@ export class Operations {
     for (const t of wanted) if (!(await access.covers(sourceAudience, t))) all = false;
     if (all) return { scope: requested, audience: wanted };
     const narrowed = await access.meet(sourceAudience, wanted);
-    if (!narrowed.includes(writer)) narrowed.push(writer);
-    return { scope: "personal", audience: narrowed, narrowedFrom: requested };
+    return { scope: "personal", audience: simplify([...narrowed, writer]), narrowedFrom: requested };
   }
 
   /**

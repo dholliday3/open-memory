@@ -53,14 +53,25 @@ export function pushNotes(memory: OpenMemory, client: QuarryClient, options: Pus
     text: n.body,
     url: `${NOTE_URL_PREFIX}${encodeURIComponent(n.id)}`,
     updated_at: Math.floor(Date.parse(n.validFrom) / 1000),
-    acl: [...new Set(n.audience.map((t) => (t === "public" ? "group:memory:everyone" : t)))],
+    // Quarry's ACL is any-of, so an all-of token can't be sent: dropping it only narrows who finds the note.
+    acl: [
+      ...new Set(
+        n.audience
+          .filter((t) => !t.startsWith("all:"))
+          .map((t) => (t === "public" ? "group:memory:everyone" : t)),
+      ),
+    ],
   });
 
   async function push(noteIds: string[]): Promise<void> {
     const events: unknown[] = [];
     for (const id of new Set(noteIds)) {
       const n = await config.storage.get(id);
-      events.push(n && shown(n) ? { type: "upsert", document: doc(n) } : { type: "delete", external_id: id });
+      const d = n && shown(n) ? doc(n) : undefined;
+      // A note nobody could find in Quarry (its ACL would be empty) is removed rather than sent.
+      events.push(
+        d && d.acl.length > 0 ? { type: "upsert", document: d } : { type: "delete", external_id: id },
+      );
     }
     for (let i = 0; i < events.length; i += size)
       await client.push(options.sourceId, events.slice(i, i + size));
@@ -115,7 +126,8 @@ export function pushNotes(memory: OpenMemory, client: QuarryClient, options: Pus
         members.add(p.email.toLowerCase());
         groups.set(`group:memory:${g}`, members);
       }
-    const notes = (await config.storage.list()).filter(shown);
+    const findable = (n: Note) => shown(n) && doc(n).acl.length > 0;
+    const notes = (await config.storage.list()).filter(findable);
     // A group that lost its last member is sent empty, or Quarry keeps its old members: every group pushed
     // before, and every group a note is shared with.
     const known = new Set<string>(JSON.parse((await config.storage.getOperation(GROUPS_KEY)) ?? "[]"));
@@ -142,7 +154,7 @@ export function pushNotes(memory: OpenMemory, client: QuarryClient, options: Pus
     // Keep what is a note now too, in case one was written while this ran.
     const keep = new Set([
       ...notes.map((n) => n.id),
-      ...(await config.storage.list()).filter(shown).map((n) => n.id),
+      ...(await config.storage.list()).filter(findable).map((n) => n.id),
     ]);
     await client.push(options.sourceId, [{ type: "retain", keep: [...keep] }]);
     if (errors.length > 0)
