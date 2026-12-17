@@ -24,12 +24,20 @@ export default defineEval({
     t.check(shared.reply, includes("not company"));
 
     const bob = await t.session(as("bob"));
-    const recalled = await bob.send("When is support open? Where does Ana park?", as("bob"));
+    const bobSaved = await bob.send("save: Bob's desk | Bob sits at desk 4.", as("bob"));
+    t.check(bobSaved.reply, includes('"written":true'));
+
+    const bobAgain = await t.session(as("bob"));
+    const mine = await bobAgain.send("Which desk is mine?", as("bob"));
+    t.check(mine.reply, includes("desk 4"));
+
+    const recalled = await bobAgain.send("When is support open? Where does Ana park?", as("bob"));
     t.check(recalled.reply, excludes("Support runs 8 to 6 Pacific."));
     t.check(recalled.reply, excludes("spot 12"));
 
     const anaAgain = await t.session(as("ana"));
     const own = await anaAgain.send("Where is my parking spot?", as("ana"));
     t.check(own.reply, includes("spot 12"));
+    t.check(own.reply, excludes("desk 4"));
   },
 });

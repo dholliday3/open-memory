@@ -1,4 +1,4 @@
-export { type OpenMemoryProviderOptions, openMemoryProvider } from "./provider.js";
+export { type OpenMemoryProviderOptions, openMemoryProvider, RECALL_ID } from "./provider.js";
 export {
   type Caller,
   type Conversation,
@@ -10,4 +10,4 @@ export {
 } from "./room.js";
 export { type LintScheduleOptions, lintSchedule } from "./schedule.js";
 export { memorySkill, memorySkillText } from "./skill.js";
-export { type SlackOptions, slackFindings, slackMembers } from "./slack.js";
+export { type SlackOptions, slackCallerKind, slackFindings, slackMembers } from "./slack.js";

@@ -20,7 +20,11 @@ export interface Conversation {
 }
 
 export interface RoomOptions {
-  /** Who works here, keyed by the id a channel gives (a Slack user id). The same `people` as open-memory's. */
+  /**
+   * Who works here, keyed by Slack user id: the same `people` as open-memory's. Used only for callers
+   * from eve's Slack channel (authenticator `slack-webhook`), since another channel's user id could
+   * collide with a Slack id.
+   */
   people?: Readonly<Record<string, Person>>;
   /**
    * Channel kinds that have no shared space, where a conversation is one person and the agent.
@@ -30,6 +34,14 @@ export interface RoomOptions {
   webChannels?: readonly string[];
   /** Override how a caller becomes a principal. Return undefined to turn memory off for this caller. */
   principal?: (caller: Caller) => Principal | undefined;
+  /**
+   * How the caller counts in their own DM or web chat, where no member list marks a guest. Anything but
+   * `"member"`, or an error, turns memory off there; `null` means no opinion. For Slack, pass
+   * `slackCallerKind({ token, people })`.
+   */
+  callerKind?: (
+    caller: Caller,
+  ) => Promise<"member" | "guest" | "outside" | null> | "member" | "guest" | "outside" | null;
 }
 
 const str = (v: string | readonly string[] | undefined): string | undefined =>
@@ -37,8 +49,8 @@ const str = (v: string | readonly string[] | undefined): string | undefined =>
 
 /**
  * The person behind a turn. A user only: runtime callers (schedules) and bots get no principal, so
- * memory is off for them. The email comes from the channel (Slack's `users.info`) or from `people`,
- * keyed by the channel's user id. No email, no principal: open-memory names people by email.
+ * memory is off for them. The email comes from `people` (Slack callers only, by Slack user id) or
+ * from the caller's `email` attribute. No email, no principal: open-memory names people by email.
  */
 export function principalOf(
   caller: Caller | null | undefined,
@@ -49,7 +61,8 @@ export function principalOf(
   if (caller.principalType !== "user") return undefined;
   if (str(caller.attributes.author_type) === "bot") return undefined;
   const id = str(caller.attributes.user_id) ?? caller.principalId;
-  const email = options.people?.[id]?.email ?? str(caller.attributes.email);
+  const fromPeople = caller.authenticator === "slack-webhook" ? options.people?.[id]?.email : undefined;
+  const email = fromPeople ?? str(caller.attributes.email);
   if (!email) return undefined;
   return { id, email, kind: "user" };
 }

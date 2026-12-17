@@ -9,7 +9,7 @@ import {
   type Room,
   type SourceInput,
 } from "@open-memory/core";
-import { openMemoryProvider } from "../src/provider.js";
+import { openMemoryProvider, RECALL_ID } from "../src/provider.js";
 import { slackMembers } from "../src/slack.js";
 import { caller, fakeSlack, recallContext, slackChannel, slackDm, TEAM, toolsContext, web } from "./fakes.js";
 
@@ -148,7 +148,7 @@ export function eveSurface() {
               : input.pinned
                 ? "pinning a note"
                 : (input.sources ?? []).length === 0
-                  ? "a note with no sources (eve always cites the conversation)"
+                  ? "a note with no sources (through eve the conversation is always a source, by design)"
                   : undefined;
           if (why || typeof e === "string") {
             direct(why ?? "");
@@ -211,18 +211,20 @@ export function eveSurface() {
           );
           const r = last.recall as Awaited<ReturnType<OpenMemory["recall"]>> | undefined;
           if (!r) throw new Error("eve recalled nothing for a person it should know");
-          const messages = (out?.messages ?? []) as Array<{ id: string; content: string }>;
+          const messages = (out?.messages ?? []) as Array<{ id?: string; content: string }>;
+          if (messages.length !== 1 || messages[0]?.id !== RECALL_ID)
+            throw new Error("eve's recall isn't one record under the recall id");
+          const content = messages[0].content;
+          const shown = [...content.matchAll(/<note id="([^"]+)">\n([\s\S]*?)\n<\/note>/g)];
           sameIds(
-            messages.filter((m) => m.id.startsWith("note:")).map((m) => m.id.slice(5)),
+            shown.map((m) => m[1] as string),
             r.notes.map((n) => n.note.id),
             "recalled notes",
           );
-          if (Boolean(r.index.trim()) !== messages.some((m) => m.id === "open-memory:index"))
-            throw new Error("eve's index message doesn't match the library's index");
-          for (const n of r.notes) {
-            const m = messages.find((x) => x.id === `note:${n.note.id}`);
-            if (m?.content !== n.text) throw new Error(`eve changed the text of ${n.note.id}`);
-          }
+          for (const [i, n] of r.notes.entries())
+            if (shown[i]?.[2] !== n.text) throw new Error(`eve changed the text of ${n.note.id}`);
+          if (Boolean(r.index.trim()) !== content.includes(r.index.trim() || "\u0000"))
+            throw new Error("eve's recall doesn't carry the library's index");
           return r;
         },
 

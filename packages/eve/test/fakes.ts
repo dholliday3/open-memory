@@ -13,7 +13,7 @@ export function caller(userId: string, attributes: Record<string, string> = {}) 
   return {
     principalId: `slack:${TEAM}:${userId}`,
     principalType: "user",
-    authenticator: "slack",
+    authenticator: "slack-webhook",
     attributes: { user_id: userId, team_id: TEAM, author_type: "user", ...attributes },
   };
 }

@@ -39,6 +39,10 @@ export interface OpenMemoryProviderOptions extends RoomOptions {
   untrustedSource?: (uri: string) => boolean;
 }
 
+/** The id of the one record recall returns each turn. */
+export const RECALL_ID = "open-memory:recall";
+const NOTHING = "No notes are recalled for this conversation.";
+
 /** The input text of a turn: what the people in it just said. */
 function inputText(input: readonly unknown[]): string {
   const parts: string[] = [];
@@ -140,41 +144,54 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
     return options.memory;
   };
 
-  const where = (
+  const where = async (
     caller: Caller | null | undefined,
     conversation: Conversation | undefined,
-  ): { principal: Principal; room: Room } | undefined => {
+  ): Promise<{ principal: Principal; room: Room } | undefined> => {
     const principal = principalOf(caller, options);
-    if (!principal) return undefined;
+    if (!principal || !caller) return undefined;
     const room = roomOf(principal, conversation, options);
-    return room ? { principal, room } : undefined;
+    if (!room) return undefined;
+    // In a DM or web chat nobody else marks a guest, so ask; unknown turns memory off.
+    if ((room.kind === "dm" || room.kind === "web") && options.callerKind) {
+      const kind = await Promise.resolve()
+        .then(() => options.callerKind?.(caller))
+        .catch(() => "unknown" as const);
+      if (kind !== null && kind !== "member") return undefined;
+    }
+    return { principal, room };
   };
 
   return defineMemoryProvider({
     recall: {
       async "turn.started"(ctx) {
-        const here = where(ctx.session.auth.current, ctx.conversation);
-        if (!here) return null;
+        // One record, always under the same id: eve keeps a keyed record until a later recall replaces
+        // it, so a narrower room (a guest joins, Slack is down, someone else asks) must replace what an
+        // earlier turn recalled, never leave it in the model's context.
+        const record = (content: string) => ({ messages: [{ id: RECALL_ID, content }] });
+        const here = await where(ctx.session.auth.current, ctx.conversation);
+        if (!here) return record(NOTHING);
         const memory = await memoryFor(ctx.memory.scope);
         const result = await memory.recall({
           ...here,
           query: inputText(ctx.turn.input),
           ...(options.recallLimit !== undefined ? { limit: options.recallLimit } : {}),
         });
-        const messages: Array<{ id: string; content: string }> = [];
+        if (!result.index.trim() && result.notes.length === 0) return record(NOTHING);
+        const parts: string[] = [];
         if (result.index.trim())
-          messages.push({
-            id: "open-memory:index",
-            content: `Titles of notes the people here can read. Use ${ctx.memory.slot}__search to read one.\n\n${result.index}`,
-          });
-        for (const n of result.notes) messages.push({ id: `note:${n.note.id}`, content: n.text });
-        return { messages };
+          parts.push(
+            `Titles of notes the people here can read. Use ${ctx.memory.slot}__search to read one.\n\n${result.index}`,
+          );
+        for (const n of result.notes)
+          parts.push(`<note id="${n.note.id}">\n${n.text.replaceAll(/<\/note/gi, "<\\/note")}\n</note>`);
+        return record(parts.join("\n\n"));
       },
     },
 
     async tools(ctx): Promise<MemoryToolSet | null> {
       const caller = ctx.session.auth.current;
-      const here = where(caller, ctx.conversation);
+      const here = await where(caller, ctx.conversation);
       if (!here) return null;
       const { principal, room } = here;
       const memory = await memoryFor(ctx.memory.scope);
@@ -317,9 +334,16 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
         }),
 
         proposals: defineTool({
-          description: "List the proposals the caller may decide, and their own pending ones.",
+          description:
+            "List the proposals the caller may decide, and their own pending ones. Only in a DM or web chat with the caller, since the notes are theirs or waiting on them.",
           inputSchema: { type: "object", properties: {}, additionalProperties: false },
           async execute() {
+            if (room.kind !== "dm" && room.kind !== "web")
+              return {
+                refused: "audience_too_wide",
+                message:
+                  "Proposals hold notes other people here may not read. Ask for them in a direct message with me.",
+              };
             return answer(async () => {
               const { toDecide, mine } = await memory.proposals({ principal });
               const row = (p: (typeof toDecide)[number]) => ({

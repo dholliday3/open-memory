@@ -43,7 +43,8 @@ function script(request: MockModelRequest) {
     case "search":
       return { toolCalls: [{ name: "notes__search", input: { query: rest } }] };
     default: {
-      const recalled = request.messages.filter((m) => m.text.includes("recalled_memory")).map((m) => m.text);
+      // open-memory sends one recall record each turn; it holds <note> blocks when it found notes.
+      const recalled = request.messages.filter((m) => m.text.includes("<note id=")).map((m) => m.text);
       return recalled.length > 0 ? `Recalled:\n${recalled.join("\n")}` : "Nothing recalled.";
     }
   }

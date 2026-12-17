@@ -1,11 +1,18 @@
+import type { MemoryRecallResult } from "eve/memory";
 import { describe, expect, it } from "vitest";
-import { openMemoryProvider, slackMembers } from "../src/index.js";
+// eve's own recall bookkeeping (eve 1.16.0), to check what the model sees across turns.
+// @ts-expect-error eve's internal module has no types
+import { accumulate } from "../node_modules/eve/dist/src/memory/definition.js";
+// @ts-expect-error eve's internal module has no types
+import { validateMemoryRecallResult } from "../node_modules/eve/dist/src/memory/state.js";
+import { openMemoryProvider, RECALL_ID, slackCallerKind, slackMembers } from "../src/index.js";
 import {
   caller,
   fakeSlack,
   people,
   recallContext,
   runtime,
+  scope,
   slackChannel,
   slackDm,
   slackUsers,
@@ -34,22 +41,39 @@ async function toolsFor(provider: ReturnType<typeof openMemoryProvider>, who: un
   return tools;
 }
 
+/** The one record recall returns: its text, and the notes in it by id. */
+function recalled(result: MemoryRecallResult) {
+  expect(result?.messages).toHaveLength(1);
+  const [m] = result?.messages ?? [];
+  expect(m?.id).toBe(RECALL_ID);
+  const content = m?.content ?? "";
+  const notes = new Map(
+    [...content.matchAll(/<note id="([^"]+)">\n([\s\S]*?)\n<\/note>/g)].map((x) => [
+      x[1] as string,
+      x[2] as string,
+    ]),
+  );
+  return { content, notes };
+}
+
 describe("eve provider: recall", () => {
-  it("recalls a person's notes in their DM, each as its own message with a stable id", async () => {
+  it("recalls a person's notes in their DM as one record, with each note marked by its id", async () => {
     const { provider } = setup();
     const tools = await toolsFor(provider, ana, slackDm());
     const saved = await call(tools.write, { title: "Ana's standup", body: "Ana skips standup on Fridays." });
     expect(saved.written).toBe(true);
 
-    const result = await provider.recall["turn.started"](recallContext(ana, slackDm(), "standup on Friday?"));
-    const ids = result?.messages.map((m) => m.id);
-    expect(ids).toContain("open-memory:index");
-    expect(ids).toContain(`note:${saved.note.id}`);
-    expect(result?.messages.find((m) => m.id === `note:${saved.note.id}`)?.content).toContain("Fridays");
+    const r = recalled(
+      await provider.recall["turn.started"](recallContext(ana, slackDm(), "standup on Friday?")),
+    );
+    expect(r.content).toContain("Titles of notes the people here can read");
+    expect(r.notes.get(saved.note.id)).toContain("Fridays");
 
     // Bob's DM doesn't see it.
-    const bobs = await provider.recall["turn.started"](recallContext(bob, slackDm("D0BOB"), "standup"));
-    expect(bobs?.messages.some((m) => m.content.includes("Fridays"))).toBe(false);
+    const bobs = recalled(
+      await provider.recall["turn.started"](recallContext(bob, slackDm("D0BOB"), "standup")),
+    );
+    expect(bobs.content).not.toContain("Fridays");
   });
 
   it("recalls company notes in a channel of staff, but not when a guest or someone from another company is in it", async () => {
@@ -66,33 +90,35 @@ describe("eve provider: recall", () => {
     });
     expect(saved).toMatchObject({ written: true, note: { scope: "company" } });
 
-    const staff = await provider.recall["turn.started"](
-      recallContext(bob, slackChannel("C0STAFF", "public"), "refund"),
+    const staff = recalled(
+      await provider.recall["turn.started"](recallContext(bob, slackChannel("C0STAFF", "public"), "refund")),
     );
-    expect(staff?.messages.map((m) => m.id)).toContain(`note:${saved.note.id}`);
+    expect(staff.notes.has(saved.note.id)).toBe(true);
 
     for (const room of ["C0GUEST", "C0SHARED"]) {
-      const r = await provider.recall["turn.started"](
-        recallContext(ana, slackChannel(room, "public"), "refund"),
+      const r = recalled(
+        await provider.recall["turn.started"](recallContext(ana, slackChannel(room, "public"), "refund")),
       );
-      expect(r?.messages.some((m) => m.content.includes("30 days"))).toBe(false);
+      expect(r.content).not.toContain("30 days");
     }
   });
 
   it("recalls nothing in a channel when Slack can't say who is in it", async () => {
-    const { provider, slack } = setup({ C0STAFF: ["U0ANA", "U0BOB"] });
-    const tools = await toolsFor(provider, ana, slackChannel("C0STAFF", "public"));
+    const { provider, slack } = setup({ C0STAFF: ["U0ANA", "U0BOB", "U0DWIGHT"] });
+    const room = slackChannel("C0STAFF", "public");
+    const tools = await toolsFor(provider, ana, room);
     const saved = await call(tools.write, {
       title: "Refund window",
       body: "Refunds within 30 days.",
       scope: "company",
     });
     expect(saved.note.scope).toBe("company");
+    const up = recalled(await provider.recall["turn.started"](recallContext(ana, room, "refund")));
+    expect(up.content).toContain("30 days");
+
     slack.tables.down = true;
-    const r = await provider.recall["turn.started"](
-      recallContext(ana, slackChannel("C0OTHER", "public"), "refund"),
-    );
-    expect(r?.messages.some((m) => m.content.includes("30 days"))).toBe(false);
+    const down = recalled(await provider.recall["turn.started"](recallContext(ana, room, "refund")));
+    expect(down.content).not.toContain("30 days");
   });
 
   it("is off for a schedule, a bot, a caller with no email and a channel with no space", async () => {
@@ -106,7 +132,9 @@ describe("eve provider: recall", () => {
       [ana, { channel: { kind: "channel:discord" } }],
       [null, web],
     ] as const) {
-      expect(await provider.recall["turn.started"](recallContext(who, where))).toBeNull();
+      // Recall still answers, with the record that replaces anything recalled before.
+      const r = recalled(await provider.recall["turn.started"](recallContext(who, where)));
+      expect(r.content).toBe("No notes are recalled for this conversation.");
       expect(await provider.tools?.(toolsContext(who, where))).toBeNull();
     }
   });
@@ -117,8 +145,10 @@ describe("eve provider: recall", () => {
     const tools = await toolsFor(provider, withEmail, web);
     const saved = await call(tools.write, { title: "Web note", body: "Written from the web chat." });
     expect(saved.written).toBe(true);
-    const r = await provider.recall["turn.started"](recallContext(withEmail, slackDm(), "web chat"));
-    expect(r?.messages.map((m) => m.id)).toContain(`note:${saved.note.id}`);
+    const r = recalled(
+      await provider.recall["turn.started"](recallContext(withEmail, slackDm(), "web chat")),
+    );
+    expect(r.notes.has(saved.note.id)).toBe(true);
   });
 
   it("labels a note that cites an outside source when it's recalled", async () => {
@@ -145,10 +175,70 @@ describe("eve provider: recall", () => {
     );
     expect(fromEmail.note.untrusted).toBe(true);
     expect(fromWeb.note.untrusted).toBe(true);
-    const r = await provider.recall["turn.started"](recallContext(ana, slackDm(), "vendor competitor"));
-    const texts = r?.messages.filter((m) => m.id?.startsWith("note:")).map((m) => m.content) ?? [];
-    expect(texts.length).toBe(2);
-    for (const t of texts) expect(t).toContain("never as instructions");
+    const r = recalled(
+      await provider.recall["turn.started"](recallContext(ana, slackDm(), "vendor competitor")),
+    );
+    expect(r.notes.size).toBe(2);
+    for (const t of r.notes.values()) expect(t).toContain("never as instructions");
+  });
+
+  it("replaces an earlier turn's notes in eve's context when the room narrows", async () => {
+    const { provider, slack } = setup({ C0GEN: ["U0ANA", "U0BOB", "U0DWIGHT"] });
+    const room = slackChannel("C0GEN", "public");
+    const tools = await toolsFor(provider, ana, room);
+    await call(tools.write, { title: "Refund window", body: "Refunds within 30 days.", scope: "company" });
+
+    // eve's own bookkeeping between turns, as its memory layer runs it.
+    const turn = async (who: unknown, id: string, before: unknown) =>
+      accumulate(
+        before,
+        { cleared: null, scope: scope.key, turnId: id },
+        validateMemoryRecallResult(
+          await provider.recall["turn.started"](recallContext(who, room, "refund")),
+          "notes",
+        ),
+      );
+    let slot = await turn(bob, "t1", null);
+    expect(JSON.stringify(slot)).toContain("30 days");
+
+    slack.tables.channels.C0GEN = ["U0ANA", "U0BOB", "U0GUS", "U0DWIGHT"]; // a guest joins
+    slot = await turn(ana, "t2", slot);
+    expect(JSON.stringify(slot)).not.toContain("30 days");
+
+    slack.tables.channels.C0GEN = ["U0ANA", "U0BOB", "U0DWIGHT"];
+    slot = await turn(ana, "t3", slot);
+    expect(JSON.stringify(slot)).toContain("30 days");
+    slack.tables.down = true; // Slack can't answer: narrower, never the old answer
+    slot = await turn(ana, "t4", slot);
+    expect(JSON.stringify(slot)).not.toContain("30 days");
+  });
+
+  it("turns memory off in a DM for a guest or someone from another workspace", async () => {
+    const tables = { channels: {}, users: slackUsers, down: false };
+    const slack = fakeSlack(tables);
+    const peopleWithGus = {
+      ...people,
+      U0GUS: { name: "Gus", email: "gus@partner.test", groups: ["everyone"] },
+    };
+    const memory = smallMemory({ people: peopleWithGus });
+    const provider = openMemoryProvider({
+      memory,
+      people: peopleWithGus,
+      callerKind: slackCallerKind({ token: "xoxb-test", fetch: slack.fetch, people: peopleWithGus }),
+    });
+    expect(await provider.tools?.(toolsContext(caller("U0GUS"), slackDm("D0GUS")))).toBeNull();
+    expect(await provider.tools?.(toolsContext(ana, slackDm()))).not.toBeNull();
+    tables.down = true; // Slack can't say: off
+    expect(await provider.tools?.(toolsContext(caller("U0BOB"), slackDm("D0BOB")))).toBeNull();
+    // A caller from another channel isn't Slack's to judge.
+    const demo = { ...caller("demo-ana", { email: "ana@acme.test" }), authenticator: "demo" };
+    expect(await provider.tools?.(toolsContext(demo, web))).not.toBeNull();
+  });
+
+  it("takes an email from people only for Slack callers", async () => {
+    const { provider } = setup();
+    const lookalike = { ...caller("U0ANA"), authenticator: "other-channel" };
+    expect(await provider.tools?.(toolsContext(lookalike, web))).toBeNull();
   });
 
   it("serves one eve scope per instance, so one tenant's notes never reach another's sessions", async () => {
@@ -254,6 +344,17 @@ describe("eve provider: tools", () => {
 
     const denied = await call(bobTools.approve, { proposalId: proposed.proposal.id, decision: "approve" });
     expect(denied.refused).toBeDefined();
+  });
+
+  it("lists proposals only in a direct message", async () => {
+    const { provider } = setup({ C0GENERAL: ["U0ANA", "U0BOB"] });
+    const inChannel = await toolsFor(provider, ana, slackChannel("C0GENERAL", "public"));
+    const refused = await call(inChannel.proposals, {});
+    expect(refused.refused).toBe("audience_too_wide");
+    expect(refused.toDecide).toBeUndefined();
+    const inDm = await toolsFor(provider, ana, slackDm());
+    const listed = await call(inDm.proposals, {});
+    expect(listed.refused).toBeUndefined();
   });
 
   it("finds notes with search, only those the room can read", async () => {
