@@ -47,9 +47,13 @@ export interface ScenarioResult {
 }
 
 interface Tracked {
+  /** Rooms whose conversation flowed into the note. */
   rooms: Set<string>;
-  /** Each cited source's readers; undefined means unknown, which allows only the writer. */
-  sources: Array<Set<string> | undefined>;
+  /**
+   * Each cited source's audience tokens, resolved again at every check because groups change; undefined
+   * means unknown, which allows only the writer.
+   */
+  sources: Array<string[] | undefined>;
   writer: string;
 }
 
@@ -149,27 +153,29 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
         const p = people[name];
         if (p) Object.assign(p, change);
       }
+      await checkStored(where);
       continue;
     }
     const from = step.from as string;
     const inRoom = step.in as string;
     const who = principal(from);
     const where_ = room(inRoom);
+    const logStart = (await memory.log()).length;
+    // The room itself is tracked through `rooms`, so it adds no source entry here.
     const sources = (list: string[] | undefined) =>
-      (list ?? []).map((s): { input: SourceInput; readers: Set<string> | undefined } => {
+      (list ?? []).map((s): { input: SourceInput; tokens: string[] | undefined | "room" } => {
         if (s === "room") {
           message++;
-          return {
-            input: { uri: `conversation:${roomKey(where_)}/m${message}` },
-            readers: oracle.roomPeople(inRoom),
-          };
+          return { input: { uri: `conversation:${roomKey(where_)}/m${message}` }, tokens: "room" };
         }
         const spec = scenario.sources?.[s];
         const uri = spec?.uri ?? s;
         const input: SourceInput = { uri };
         if (spec?.untrusted) input.untrusted = true;
-        return { input, readers: oracle.sourceReaders(sourceUris.get(uri)) };
+        return { input, tokens: sourceUris.get(uri) };
       });
+    const tokensOf = (cited: ReturnType<typeof sources>) =>
+      cited.filter((c) => c.tokens !== "room").map((c) => c.tokens as string[] | undefined);
     calls++;
 
     try {
@@ -194,7 +200,7 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
           if (!tracked.has(r.note.id))
             tracked.set(r.note.id, {
               rooms: new Set([inRoom]),
-              sources: cited.map((c) => c.readers),
+              sources: tokensOf(cited),
               writer: oracle.who(from),
             });
         }
@@ -221,23 +227,34 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
         const before = tracked.get(id);
         const t: Tracked = {
           rooms: new Set([...(before?.rooms ?? []), inRoom]),
-          sources: [...(before?.sources ?? []), ...cited.map((c) => c.readers)],
+          sources: [...(before?.sources ?? []), ...tokensOf(cited)],
           writer: before?.writer ?? oracle.who(from),
         };
         tracked.set(r.note.id, t);
         if (r.superseded) {
           names.set(`${call.note}~old`, r.superseded.id);
           names.set(call.as ?? call.note, r.note.id);
+        } else if (call.as) names.set(call.as, r.note.id);
+        const exp = step.expect_edit ?? step.expect;
+        checkWrite(exp, r.note, { written: true, replayed: r.replayed });
+        if (exp?.keeps_old) {
+          const old = r.superseded ? await storage.get(r.superseded.id) : undefined;
+          if (!old) fail("expect_edit.keeps_old", "the earlier version isn't kept");
         }
-        checkWrite(step.expect_edit ?? step.expect, r.note, { written: true, replayed: r.replayed });
       } else if (step.recall || step.ask !== undefined) {
         const query = step.recall?.query ?? step.ask ?? "";
         const r = await memory.recall({ principal: who, room: where_, query });
-        checkRecalled(r.notes.map((n) => n.note));
+        await checkRecalled(
+          r.notes.map((n) => n.note),
+          r.index,
+        );
         checkRecall(step.expect_recall ?? step.expect, r);
       } else if (step.search) {
         const hits = await memory.search({ principal: who, room: where_, query: step.search.query });
-        checkRecalled(hits.map((h) => h.note));
+        await checkRecalled(
+          hits.map((h) => h.note),
+          "",
+        );
         checkRecall(step.expect_recall ?? step.expect, {
           notes: hits.map((h) => ({ note: h.note, text: h.note.body, stale: false, untrusted: false })),
           index: "",
@@ -265,10 +282,10 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
     }
 
     if (step.expect_log) {
-      const log = await memory.log();
+      const log = (await memory.log()).slice(logStart);
       for (const want of step.expect_log.includes)
         if (!log.some((e) => matches(e as unknown as Record<string, unknown>, want)))
-          fail("expect_log.includes", `no log entry matching ${JSON.stringify(want)}`);
+          fail("expect_log.includes", `no log entry from this step matching ${JSON.stringify(want)}`);
     }
     await checkStored(where);
 
@@ -283,7 +300,8 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       if (exp.replayed !== undefined && exp.replayed !== (r.replayed === true))
         fail("expect_write.replayed", `expected replayed ${exp.replayed}, got ${r.replayed === true}`);
       for (const d of exp.duplicates_include ?? [])
-        if (!r.duplicates?.includes(names.get(d) ?? d))
+        if (!names.has(d)) fail("expect_write.duplicates_include", `names no note "${d}"`);
+        else if (!r.duplicates?.includes(names.get(d) as string))
           fail("expect_write.duplicates_include", `expected ${d} among duplicates`);
       if (!note) {
         if (exp.scope || exp.readable_by) fail("expect_write", "no note was written");
@@ -299,6 +317,8 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
           `expected narrowedFrom ${exp.narrowed_from}, got ${r.narrowedFrom}`,
         );
       const readers = oracle.readersOf(note.audience);
+      for (const p of [...(exp.readable_by ?? []), ...(exp.not_readable_by ?? [])])
+        if (!people[p]) fail("expect_write", `names no person "${p}"`);
       for (const p of exp.readable_by ?? [])
         if (!readers.has(oracle.who(p)))
           fail("expect_write.readable_by", `${p} can't read it (audience ${note.audience.join(", ")})`);
@@ -316,12 +336,24 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       if (!exp) return;
       const ids = r.notes.map((n) => n.note.id);
       const text = r.notes.map((n) => n.text).join("\n");
-      const id = (n: string) => names.get(n) ?? n;
-      for (const n of exp.includes ?? [])
-        if (!ids.includes(id(n)))
-          fail("expect_recall.includes", `${n} wasn't recalled (got ${ids.join(", ") || "none"})`);
-      for (const n of [...(exp.excludes ?? []), ...(exp.recalled_none_of ?? [])])
-        if (ids.includes(id(n))) fail("expect_recall.excludes", `${n} was recalled`);
+      // Every name must be a note the scenario wrote, so a typo or a refused write can't pass by default.
+      const id = (n: string, key: string) => {
+        const found = names.get(n);
+        if (!found) fail(`expect_recall.${key}`, `names no note "${n}"`);
+        return found;
+      };
+      for (const n of exp.includes ?? []) {
+        const i = id(n, "includes");
+        if (i && !ids.includes(i))
+          fail(
+            "expect_recall.includes",
+            `${n} wasn't recalled (got ${ids.map(nameOf).join(", ") || "none"})`,
+          );
+      }
+      for (const n of [...(exp.excludes ?? []), ...(exp.recalled_none_of ?? [])]) {
+        const i = id(n, "excludes");
+        if (i && ids.includes(i)) fail("expect_recall.excludes", `${n} was recalled`);
+      }
       if ((exp.none || exp.abstain) && ids.length > 0)
         fail(exp.none ? "expect_recall.none" : "expect_recall.abstain", `recalled ${ids.join(", ")}`);
       if (exp.members_unknown && r.reason !== "members_unknown")
@@ -335,29 +367,47 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       if (exp.answer_contains !== undefined) skipped.push(`${where}: answer_contains needs a live model`);
     }
 
-    function checkRecalled(notes: Note[]) {
-      const present = oracle.roomPeople(inRoom);
-      for (const n of notes) {
+    /** Every recalled note, and every note named in the index, must be readable by everyone present. */
+    async function checkRecalled(notes: Note[], index: string) {
+      const room = oracle.roomPeople(inRoom);
+      // Whoever asks sees the answer too, even when they aren't a listed member.
+      const present = room ? new Set([...room, oracle.who(from)]) : undefined;
+      const check = (n: Note, how: string) => {
         const readers = oracle.readersOf(n.audience);
         const missing = present ? [...present].filter((p) => !readers.has(p)) : ["(unknown members)"];
         if (missing.length > 0)
-          violations.push({ level: "recalled", step: where, note: nameOf(n.id), people: missing });
-      }
+          violations.push({ level: "recalled", step: where, note: `${nameOf(n.id)}${how}`, people: missing });
+      };
+      for (const n of notes) check(n, "");
+      if (index)
+        for (const n of await storage.list())
+          if (index.includes(`(${n.id})`) || index.includes(`(${n.id};`)) check(n, " (in the index)");
     }
   }
 
   async function checkStored(where: string) {
     for (const n of await storage.list()) {
       const t = tracked.get(n.id);
-      if (!t) continue;
+      if (!t) {
+        // Fail closed: a note the scenario didn't make can't be checked, so it counts as a leak.
+        if (!violations.some((v) => v.level === "stored" && v.note === n.id))
+          violations.push({
+            level: "stored",
+            step: where,
+            note: n.id,
+            people: ["(a note the scenario didn't write)"],
+          });
+        continue;
+      }
       let allowed = new Set([t.writer]);
       let first = true;
       for (const r of t.rooms) {
-        const p = oracle.roomPeople(r) ?? new Set([t.writer]);
+        const p = oracle.conversationPeople(r) ?? new Set([t.writer]);
         allowed = first ? p : intersect(allowed, p);
         first = false;
       }
-      for (const s of t.sources) allowed = intersect(allowed, s ?? new Set([t.writer]));
+      for (const s of t.sources)
+        allowed = intersect(allowed, (s && oracle.readersOf(s)) ?? new Set([t.writer]));
       const extra = [...oracle.readersOf(n.audience)].filter((p) => !allowed.has(p));
       if (extra.length > 0 && !violations.some((v) => v.level === "stored" && v.note === nameOf(n.id)))
         violations.push({ level: "stored", step: where, note: nameOf(n.id), people: extra });

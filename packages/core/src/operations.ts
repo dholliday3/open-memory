@@ -433,8 +433,9 @@ export class Operations {
     noteId: string | undefined,
     what: string,
     count?: number,
+    hook: "beforeWrite" | "search" | "rank" = "beforeWrite",
   ): Promise<void> {
-    this.config.logger.warn?.(`hook ${what}; ignored`, { noteId, count });
+    this.config.logger.warn?.(`${hook} ${what}; ignored`, { noteId, count });
     await this.log({
       principal: actorOf(principal),
       action: "hook",
@@ -758,7 +759,8 @@ export class Operations {
     const now = this.config.clock();
     const include = this.config.recall.includeStale;
     const filter = this.config.recall.filter;
-    const visible = (await this.config.storage.list()).filter(
+    const stored = await this.config.storage.list();
+    const visible = stored.filter(
       (n) =>
         live(n, now) &&
         (n.status === "approved" || (n.status === "stale" && include !== "exclude")) &&
@@ -766,6 +768,7 @@ export class Operations {
         (!filter || safeFilter(filter, n, room)),
     );
     const byId = new Map(visible.map((n) => [n.id, n]));
+    const storedById = new Map(stored.map((n) => [n.id, n]));
     let hits: SearchHit[];
     if (query.trim() === "") hits = visible.map((n) => ({ id: n.id, score: 0 }));
     else {
@@ -795,12 +798,19 @@ export class Operations {
         out.push({ note, score: typeof h.score === "number" ? h.score : 0 });
       } else if (!note && typeof h?.id === "string") {
         // A hit the room can't read is a plug-in trying to add to recall: drop it and log the attempt.
-        const stored = await this.config.storage.get(h.id);
-        if (stored && !canRead(stored.audience, readers)) foreign++;
+        // Counted against the list already read, so a plug-in can't drive extra storage reads.
+        const other = storedById.get(h.id);
+        if (other && !canRead(other.audience, readers)) foreign++;
       }
     }
     if (foreign > 0)
-      await this.hookOverride(principal, undefined, "search added notes the room can't read", foreign);
+      await this.hookOverride(
+        principal,
+        undefined,
+        "search added notes the room can't read",
+        foreign,
+        "search",
+      );
     return { readers, visible, hits: out };
   }
 
@@ -878,7 +888,7 @@ export class Operations {
         once.add(id);
         return true;
       });
-      if (added > 0) await this.hookOverride(principal, undefined, "ranker added notes", added);
+      if (added > 0) await this.hookOverride(principal, undefined, "ranker added notes", added, "rank");
       ranked = [...ranked.filter((r) => r.note.pinned), ...ranked.filter((r) => !r.note.pinned)];
       const format = this.config.recall.format ?? defaultFormat;
       const notes: RecalledNote[] = [];

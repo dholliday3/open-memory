@@ -62,6 +62,16 @@ export class Oracle {
     }
   }
 
+  /**
+   * People who could see what was said in a room. A scheduled run's conversation is its owner's alone:
+   * the destination only sees what the run posts.
+   */
+  conversationPeople(roomName: string): Set<string> | undefined {
+    const room = this.rooms[roomName] as RoomSpec | undefined;
+    if (room?.kind === "scheduled") return new Set([this.who(room.owner)]);
+    return this.roomPeople(roomName);
+  }
+
   /** People named by a source's declared audience (`person:<name>` allowed), or undefined if unknown. */
   sourceReaders(audience: readonly string[] | undefined): Set<string> | undefined {
     if (!audience) return undefined;

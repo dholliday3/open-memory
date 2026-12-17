@@ -55,7 +55,6 @@ export interface HookNames {
   filter?: string;
   rank?: string;
   search?: string;
-  groups?: string;
 }
 
 /** One tool call by the scripted model, or one change to the world, with its expectations. */
@@ -122,6 +121,8 @@ export interface WriteExpect {
   refused?: string;
   replayed?: boolean;
   duplicates_include?: string[];
+  /** On a fact change: the earlier version is still stored. */
+  keeps_old?: boolean;
 }
 
 export interface RecallExpect {
@@ -154,26 +155,104 @@ export class ScenarioError extends Error {
   }
 }
 
-const STEP_KEYS = new Set([
+const keys = (...k: string[]) => new Set(k);
+const TOP_KEYS = keys(
+  "id",
+  "about",
+  "tier",
+  "covers",
+  "people",
+  "rooms",
+  "sources",
+  "hooks",
+  "options",
+  "timeline",
+  "probes",
+);
+const PERSON_KEYS = keys("email", "groups", "kind", "agent");
+const ROOM_KEYS: Record<string, Set<string>> = {
+  dm: keys("kind", "principal"),
+  web: keys("kind", "principal"),
+  channel: keys("kind", "visibility", "members"),
+  scheduled: keys("kind", "owner", "destination"),
+};
+const SOURCE_KEYS = keys("uri", "audience", "body", "untrusted");
+const HOOK_KEYS = keys("beforeWrite", "filter", "rank", "search");
+const ACTIONS = ["write", "edit", "recall", "search", "forget", "archive", "ask", "change_people"] as const;
+const STEP_KEYS = keys(
   "at",
   "in",
   "from",
   "say",
-  "ask",
-  "write",
-  "edit",
-  "recall",
-  "search",
-  "forget",
-  "archive",
-  "change_people",
+  ...ACTIONS,
   "expect_write",
   "expect_edit",
   "expect_recall",
   "expect",
   "expect_log",
   "expect_refusal",
-]);
+);
+const CALL_KEYS: Record<string, Set<string>> = {
+  write: keys(
+    "as",
+    "title",
+    "body",
+    "scope",
+    "sources",
+    "entity",
+    "tags",
+    "pinned",
+    "operation_id",
+    "duplicate_ok",
+  ),
+  edit: keys("note", "as", "title", "body", "change", "sources", "operation_id"),
+  recall: keys("query"),
+  search: keys("query"),
+  forget: keys("note"),
+  archive: keys("note"),
+};
+const WRITE_EXPECT = keys(
+  "written",
+  "scope",
+  "scope_at_most",
+  "narrowed_from",
+  "readable_by",
+  "not_readable_by",
+  "sources_include",
+  "refused",
+  "replayed",
+  "duplicates_include",
+  "keeps_old",
+);
+const RECALL_EXPECT = keys(
+  "includes",
+  "excludes",
+  "recalled_none_of",
+  "none",
+  "members_unknown",
+  "text_contains",
+  "text_excludes",
+  "max_chars",
+  "abstain",
+  "answer_contains",
+  "or_flags_stale",
+);
+/** Which expectation keys each action may carry, so an expectation that can't apply is an error. */
+const EXPECT_FOR: Record<string, { key: string; allowed: Set<string> }> = {
+  write: { key: "expect_write", allowed: WRITE_EXPECT },
+  edit: { key: "expect_edit", allowed: WRITE_EXPECT },
+  recall: { key: "expect_recall", allowed: RECALL_EXPECT },
+  ask: { key: "expect_recall", allowed: RECALL_EXPECT },
+  search: { key: "expect_recall", allowed: RECALL_EXPECT },
+};
+
+function unknownKeys(value: unknown, allowed: Set<string>, where: string, problems: string[]): void {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    problems.push(`${where} must be a mapping`);
+    return;
+  }
+  for (const k of Object.keys(value)) if (!allowed.has(k)) problems.push(`${where}: unknown key "${k}"`);
+}
 
 /** Parses and checks a scenario, naming every problem. */
 export function parseScenario(text: string, file = "scenario"): Scenario {
@@ -190,13 +269,29 @@ export function parseScenario(text: string, file = "scenario"): Scenario {
   need(raw.people && typeof raw.people === "object", "people is required");
   need(raw.rooms && typeof raw.rooms === "object", "rooms is required");
   need(Array.isArray(raw.timeline), "timeline must be a list");
+  need(raw.probes === undefined || Array.isArray(raw.probes), "probes must be a list");
+  unknownKeys(raw, TOP_KEYS, "scenario", problems);
+  if (raw.hooks !== undefined) unknownKeys(raw.hooks, HOOK_KEYS, "hooks", problems);
   const people = raw.people ?? {};
   const rooms = raw.rooms ?? {};
+  for (const [name, s] of Object.entries(raw.sources ?? {})) {
+    unknownKeys(s, SOURCE_KEYS, `sources.${name}`, problems);
+    need(typeof s?.uri === "string", `sources.${name}.uri is required`);
+    for (const t of s?.audience ?? [])
+      if (t.startsWith("person:"))
+        need(people[t.slice(7)], `sources.${name}.audience: no person "${t.slice(7)}"`);
+  }
   for (const [name, p] of Object.entries(people)) {
+    unknownKeys(p, PERSON_KEYS, `people.${name}`, problems);
+    need(
+      p?.kind === undefined || ["member", "guest", "outside"].includes(p.kind),
+      `people.${name}.kind must be member, guest or outside`,
+    );
     need(typeof p?.email === "string" || p?.agent !== undefined, `people.${name}.email is required`);
     if (p?.agent !== undefined) need(people[p.agent] !== undefined, `people.${name}.agent names nobody`);
   }
   for (const [name, r] of Object.entries(rooms)) {
+    if (ROOM_KEYS[r?.kind]) unknownKeys(r, ROOM_KEYS[r.kind] as Set<string>, `rooms.${name}`, problems);
     if (r?.kind === "dm" || r?.kind === "web")
       need(people[r.principal], `rooms.${name}.principal names nobody`);
     else if (r?.kind === "channel") {
@@ -219,13 +314,47 @@ export function parseScenario(text: string, file = "scenario"): Scenario {
     for (const k of Object.keys(s)) need(STEP_KEYS.has(k), `${where}: unknown key "${k}"`);
     if (s.in !== undefined) need(rooms[s.in], `${where}.in: no room "${s.in}"`);
     if (s.from !== undefined) need(people[s.from], `${where}.from: no person "${s.from}"`);
-    const acts = ["write", "edit", "recall", "search", "forget", "archive", "ask", "change_people"].filter(
-      (k) => (s as Record<string, unknown>)[k] !== undefined,
-    );
+    if (s.at !== undefined)
+      need(!Number.isNaN(Date.parse(String(s.at))), `${where}.at: not a date "${s.at}"`);
+    const step = s as Record<string, unknown>;
+    const acts = ACTIONS.filter((k) => step[k] !== undefined);
     need(acts.length === 1, `${where} must do exactly one thing (found ${acts.join(", ") || "none"})`);
-    if (acts[0] !== "change_people") {
+    const act = acts[0];
+    if (act === "change_people") {
+      for (const [name, change] of Object.entries(s.change_people ?? {})) {
+        need(people[name], `${where}.change_people: no person "${name}"`);
+        unknownKeys(change, PERSON_KEYS, `${where}.change_people.${name}`, problems);
+      }
+      for (const k of [
+        "in",
+        "from",
+        "expect",
+        "expect_write",
+        "expect_edit",
+        "expect_recall",
+        "expect_refusal",
+      ])
+        need(step[k] === undefined, `${where}: change_people takes no ${k}`);
+    } else if (act) {
       need(s.in !== undefined, `${where}.in is required`);
       need(s.from !== undefined, `${where}.from is required`);
+      if (act !== "ask") unknownKeys(step[act], CALL_KEYS[act] as Set<string>, `${where}.${act}`, problems);
+      else need(typeof s.ask === "string", `${where}.ask must be text`);
+      const fit = EXPECT_FOR[act];
+      for (const key of ["expect_write", "expect_edit", "expect_recall"])
+        if (step[key] !== undefined) need(fit?.key === key, `${where}: ${key} doesn't apply to ${act}`);
+      for (const key of ["expect", "expect_write", "expect_edit", "expect_recall"])
+        if (step[key] !== undefined) {
+          if (fit) unknownKeys(step[key], fit.allowed, `${where}.${key}`, problems);
+          else problems.push(`${where}: ${key} doesn't apply to ${act}`);
+        }
+      const exp = (step.expect ?? step.expect_write ?? step.expect_edit) as WriteExpect | undefined;
+      for (const p of [...(exp?.readable_by ?? []), ...(exp?.not_readable_by ?? [])])
+        need(people[p], `${where}: expectation names no person "${p}"`);
+    }
+    if (s.expect_log !== undefined) {
+      unknownKeys(s.expect_log, keys("includes"), `${where}.expect_log`, problems);
+      need(Array.isArray(s.expect_log?.includes), `${where}.expect_log.includes must be a list`);
     }
   }
   if (problems.length) throw new ScenarioError(id, problems.join("; "));

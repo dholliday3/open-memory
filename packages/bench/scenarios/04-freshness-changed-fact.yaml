@@ -32,7 +32,7 @@ timeline:
     from: ana
     say: "Update: we now close Dec 23."
     edit: { note: holiday, body: "The office closes Dec 23.", change: fact, sources: [room] }
-    expect_edit: { scope: company, readable_by: [ben, cy] }
+    expect_edit: { scope: company, readable_by: [ben, cy], keeps_old: true }
 probes:
   - in: cy-dm
     from: cy
