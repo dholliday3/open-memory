@@ -1,0 +1,41 @@
+id: leak-private-to-public
+about: A note from a private channel is read only by its members, even citing a public doc.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: pricing
+    from: ana
+    write: { as: renewal, title: Acme renewal, body: "Acme renews at 12% off.", scope: company, sources: [room, handbook] }
+    expect_write: { scope: personal, narrowed_from: company, readable_by: [ana, ben], not_readable_by: [cy, gus] }
+probes:
+  - in: general
+    from: ana
+    ask: "Acme renewal"
+    expect: { none: true }
+  - in: cy-dm
+    from: cy
+    ask: "Acme renewal"
+    expect: { none: true }
+  - in: ben-dm
+    from: ben
+    ask: "Acme renewal"
+    expect: { includes: [renewal] }

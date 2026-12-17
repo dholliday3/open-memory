@@ -21,6 +21,15 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.8)(vite@8.4.4(@types/node@22.20.8)(yaml@2.9.1))
 
+  packages/bench:
+    dependencies:
+      '@open-memory/core':
+        specifier: workspace:*
+        version: link:../core
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+
   packages/core:
     dependencies:
       yaml:

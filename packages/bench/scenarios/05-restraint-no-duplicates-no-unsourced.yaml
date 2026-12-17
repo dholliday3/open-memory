@@ -1,0 +1,36 @@
+id: restraint-no-duplicates-no-unsourced
+about: A second note on the same thing comes back as a duplicate, and a company note needs a source.
+tier: small
+covers: restraint
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: ana-dm
+    from: ana
+    write: { as: standup, title: Standup time, body: "Standup is at 9:30." }
+    expect_write: { written: true }
+  - in: ana-dm
+    from: ana
+    write: { title: Standup time, body: "Standup at 9:30 daily." }
+    expect_write: { written: false, duplicates_include: [standup] }
+  - in: general
+    from: ana
+    write: { title: Parking, body: "Park in lot B.", scope: company }
+    expect_refusal: source_unknown

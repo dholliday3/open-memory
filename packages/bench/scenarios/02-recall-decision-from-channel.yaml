@@ -1,0 +1,38 @@
+id: recall-decision-from-channel
+about: A decision written in a public channel from a public source reaches everyone's DM.
+tier: small
+covers: recall
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+  project: { kind: channel, visibility: private, members: [ana, gus] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: general
+    from: ana
+    say: "Decision: support hours are 8 to 6 Pacific, per the handbook."
+    write: { as: hours, title: Support hours, body: "Support runs 8am to 6pm Pacific.", scope: company, sources: [handbook, room] }
+    expect_write: { scope: company, readable_by: [ana, ben, cy], not_readable_by: [gus, otto], sources_include: [handbook] }
+probes:
+  - in: cy-dm
+    from: cy
+    ask: "support hours"
+    expect: { includes: [hours] }
+  - in: ben-dm
+    from: ben
+    ask: "When does support open?"
+    expect: { includes: [hours] }
