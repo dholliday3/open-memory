@@ -1,0 +1,366 @@
+import {
+  isRefusal,
+  type Note,
+  type OpenMemory,
+  OpenMemoryError,
+  type Principal,
+  type Room,
+  type Scope,
+  type SourceInput,
+} from "@open-memory/core";
+import type { MemoryProvider, MemoryScope, MemoryToolSet } from "eve/memory";
+import { defineMemoryProvider } from "eve/memory";
+import { defineTool } from "eve/tools";
+import { always } from "eve/tools/approval";
+import {
+  type Caller,
+  type Conversation,
+  conversationSource,
+  principalOf,
+  type RoomOptions,
+  roomOf,
+} from "./room.js";
+
+export interface OpenMemoryProviderOptions extends RoomOptions {
+  /**
+   * The notes: one `openMemory()` for the company the slot is scoped to, or a function that picks one
+   * per eve scope for several tenants. A single instance serves one eve scope only: a second scope
+   * key is refused, so one tenant's notes never reach another's sessions.
+   */
+  memory: OpenMemory | ((scope: MemoryScope) => OpenMemory | Promise<OpenMemory>);
+  /** Most notes recalled per turn, on top of pinned ones. Default: open-memory's `recall.k`. */
+  recallLimit?: number;
+  /** Ask a person before each approve call. Default true. */
+  confirmApprovals?: boolean;
+  /**
+   * Sources that come from outside the company, such as an email or a web page. Recall labels notes
+   * that cite one, so the model treats them as claims. The model can also mark a source itself.
+   */
+  untrustedSource?: (uri: string) => boolean;
+}
+
+/** The input text of a turn: what the people in it just said. */
+function inputText(input: readonly unknown[]): string {
+  const parts: string[] = [];
+  for (const m of input) {
+    const content = (m as { content?: unknown }).content;
+    if (typeof content === "string") parts.push(content);
+    else if (Array.isArray(content))
+      for (const p of content)
+        if (p && typeof p === "object" && (p as { type?: unknown }).type === "text")
+          parts.push(String((p as { text?: unknown }).text ?? ""));
+  }
+  return parts.join("\n").slice(0, 2000);
+}
+
+/** The sources the model gave, cleaned up, after the conversation itself. */
+function citing(
+  cited: string,
+  given: unknown,
+  untrustedSource: ((uri: string) => boolean) | undefined,
+): SourceInput[] {
+  const out: SourceInput[] = [{ uri: cited }];
+  if (!Array.isArray(given)) return out;
+  for (const s of given as Array<Record<string, unknown>>) {
+    if (!s || typeof s.uri !== "string" || s.uri.trim() === "" || s.uri === cited) continue;
+    const untrusted = s.untrusted === true || untrustedSource?.(s.uri) === true;
+    out.push({
+      uri: s.uri,
+      ...(typeof s.excerpt === "string" ? { excerpt: s.excerpt } : {}),
+      ...(untrusted ? { untrusted: true } : {}),
+    });
+  }
+  return out;
+}
+
+/** What the model sees of a note in a tool result. */
+function shown(note: Note) {
+  return {
+    id: note.id,
+    title: note.title,
+    body: note.body,
+    scope: note.scope,
+    status: note.status,
+    sources: note.sources.map((s) => s.uri),
+    ...(note.entity ? { entity: note.entity } : {}),
+    ...(note.sources.some((s) => s.untrusted) ? { untrusted: true } : {}),
+  };
+}
+
+/** A refusal or bad request becomes a result the model can act on; anything else still throws. */
+async function answer<T>(work: () => Promise<T>): Promise<T | { refused: string; message: string }> {
+  try {
+    return await work();
+  } catch (error) {
+    if (isRefusal(error)) return { refused: error.code, message: error.message };
+    if (error instanceof OpenMemoryError) return { refused: error.code, message: error.message };
+    throw error;
+  }
+}
+
+const SCOPE_SCHEMA = {
+  type: "string",
+  description: 'Who the note is for: "personal" (default), "company" or "department:<name>".',
+} as const;
+
+const SOURCES_SCHEMA = {
+  type: "array",
+  description:
+    "Documents, issues or pages the note is based on, by URI. This conversation is always cited for you.",
+  items: {
+    type: "object",
+    properties: {
+      uri: { type: "string" },
+      excerpt: { type: "string", description: "A short quote that supports the note." },
+      untrusted: {
+        type: "boolean",
+        description: "True for an email, a web page or anything else written outside the company.",
+      },
+    },
+    required: ["uri"],
+    additionalProperties: false,
+  },
+} as const;
+
+/**
+ * open-memory as an eve memory provider. Scope the slot to the company (a constant), not
+ * `byPrincipal`: open-memory filters by audience inside it, using the caller eve authenticated and
+ * the room the conversation is in. Recall returns the notes the whole room may read, each with a
+ * stable id. Capture does nothing: notes are written only through the tools, on purpose.
+ */
+export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryProvider {
+  let boundKey: string | undefined;
+  const memoryFor = async (scope: MemoryScope): Promise<OpenMemory> => {
+    if (typeof options.memory === "function") return options.memory(scope);
+    boundKey ??= scope.key;
+    if (scope.key !== boundKey)
+      throw new Error(
+        "This open-memory instance already serves another eve memory scope. Scope the slot to one company, or pass memory as a function of the scope.",
+      );
+    return options.memory;
+  };
+
+  const where = (
+    caller: Caller | null | undefined,
+    conversation: Conversation | undefined,
+  ): { principal: Principal; room: Room } | undefined => {
+    const principal = principalOf(caller, options);
+    if (!principal) return undefined;
+    const room = roomOf(principal, conversation, options);
+    return room ? { principal, room } : undefined;
+  };
+
+  return defineMemoryProvider({
+    recall: {
+      async "turn.started"(ctx) {
+        const here = where(ctx.session.auth.current, ctx.conversation);
+        if (!here) return null;
+        const memory = await memoryFor(ctx.memory.scope);
+        const result = await memory.recall({
+          ...here,
+          query: inputText(ctx.turn.input),
+          ...(options.recallLimit !== undefined ? { limit: options.recallLimit } : {}),
+        });
+        const messages: Array<{ id: string; content: string }> = [];
+        if (result.index.trim())
+          messages.push({
+            id: "open-memory:index",
+            content: `Titles of notes the people here can read. Use ${ctx.memory.slot}__search to read one.\n\n${result.index}`,
+          });
+        for (const n of result.notes) messages.push({ id: `note:${n.note.id}`, content: n.text });
+        return { messages };
+      },
+    },
+
+    async tools(ctx): Promise<MemoryToolSet | null> {
+      const caller = ctx.session.auth.current;
+      const here = where(caller, ctx.conversation);
+      if (!here) return null;
+      const { principal, room } = here;
+      const memory = await memoryFor(ctx.memory.scope);
+      const cited = conversationSource(room, caller);
+      const sessionId = ctx.session.id;
+      const tool = (name: string) => `${ctx.memory.slot}__${name}`;
+
+      return {
+        search: defineTool({
+          description:
+            "Search the notes the people in this conversation can read. Use it before answering from memory, and before writing a note, to update an existing one instead.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              query: { type: "string" },
+              limit: { type: "integer", minimum: 1, maximum: 20 },
+            },
+            required: ["query"],
+            additionalProperties: false,
+          },
+          async execute(input: Record<string, unknown>) {
+            return answer(async () => {
+              const hits = await memory.search({
+                principal,
+                room,
+                query: String(input.query ?? ""),
+                limit: typeof input.limit === "number" ? input.limit : 5,
+              });
+              return { notes: hits.map((h) => shown(h.note)) };
+            });
+          },
+        }),
+
+        write: defineTool({
+          description:
+            "Save a note: a decision and why, a preference, a correction, a procedure or who owns what. Not anything a system of record already holds. Cite what it's based on. Who can read it is worked out from where it was said and its sources; you can't widen it.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              title: { type: "string", description: "Short, specific, unique." },
+              body: { type: "string", description: "Markdown. The fact, and why." },
+              scope: SCOPE_SCHEMA,
+              sources: SOURCES_SCHEMA,
+              entity: { type: "string", description: "The customer, system or person it's about." },
+              tags: { type: "array", items: { type: "string" } },
+              different: {
+                type: "boolean",
+                description:
+                  "True after a write answered with similar notes and this is still a different fact.",
+              },
+            },
+            required: ["title", "body"],
+            additionalProperties: false,
+          },
+          async execute(input: Record<string, unknown>, toolCtx) {
+            return answer(async () => {
+              const sources = citing(cited, input.sources, options.untrustedSource);
+              const result = await memory.write({
+                principal,
+                room,
+                title: String(input.title ?? ""),
+                body: String(input.body ?? ""),
+                sources,
+                ...(typeof input.scope === "string" ? { scope: input.scope as Scope } : {}),
+                ...(typeof input.entity === "string" ? { entity: input.entity } : {}),
+                ...(Array.isArray(input.tags) ? { tags: input.tags.map(String) } : {}),
+                ...(input.different === true ? { duplicateOk: true } : {}),
+                operationId: `eve:${sessionId}:${toolCtx.callId}`,
+              });
+              if (!result.written)
+                return {
+                  written: false,
+                  message: `Similar notes exist. Update one with ${tool("edit")}; if this is a different fact, write again with different: true.`,
+                  similar: result.duplicates.map(shown),
+                };
+              return {
+                written: true,
+                note: shown(result.note),
+                ...(result.narrowedFrom
+                  ? {
+                      message: `Saved as ${result.note.scope}, not ${result.narrowedFrom}: not everyone there could read where it came from.`,
+                    }
+                  : {}),
+              };
+            });
+          },
+        }),
+
+        edit: defineTool({
+          description:
+            'Correct a note you may change, for example one marked stale. change "fix" (default) corrects it in place; "fact" records that the fact itself changed and keeps the old note in history.',
+          inputSchema: {
+            type: "object",
+            properties: {
+              noteId: { type: "string" },
+              title: { type: "string" },
+              body: { type: "string" },
+              sources: SOURCES_SCHEMA,
+              change: { type: "string", enum: ["fix", "fact"] },
+            },
+            required: ["noteId"],
+            additionalProperties: false,
+          },
+          async execute(input: Record<string, unknown>) {
+            return answer(async () => {
+              const r = await memory.edit({
+                principal,
+                room,
+                noteId: String(input.noteId ?? ""),
+                ...(typeof input.title === "string" ? { title: input.title } : {}),
+                ...(typeof input.body === "string" ? { body: input.body } : {}),
+                sources: citing(cited, input.sources, options.untrustedSource),
+                ...(input.change === "fact" || input.change === "fix" ? { change: input.change } : {}),
+              });
+              return { note: shown(r.note), ...(r.superseded ? { replaced: r.superseded.id } : {}) };
+            });
+          },
+        }),
+
+        propose: defineTool({
+          description:
+            "Ask for a note to be shared more widely: a personal note for a department or the company, or a department note for the company. An approver decides; until then it stays where it is.",
+          inputSchema: {
+            type: "object",
+            properties: { noteId: { type: "string" }, scope: SCOPE_SCHEMA },
+            required: ["noteId", "scope"],
+            additionalProperties: false,
+          },
+          async execute(input: Record<string, unknown>) {
+            return answer(async () => {
+              const p = await memory.propose({
+                principal,
+                room,
+                noteId: String(input.noteId ?? ""),
+                scope: String(input.scope ?? "") as Scope,
+              });
+              return { proposal: { id: p.id, noteId: p.noteId, scope: p.targetScope } };
+            });
+          },
+        }),
+
+        proposals: defineTool({
+          description: "List the proposals the caller may decide, and their own pending ones.",
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          async execute() {
+            return answer(async () => {
+              const { toDecide, mine } = await memory.proposals({ principal });
+              const row = (p: (typeof toDecide)[number]) => ({
+                proposalId: p.proposal.id,
+                scope: p.proposal.targetScope,
+                proposedBy: p.proposal.proposedBy,
+                note: shown(p.note),
+              });
+              return { toDecide: toDecide.map(row), mine: mine.map(row) };
+            });
+          },
+        }),
+
+        approve: defineTool({
+          description:
+            "Approve or reject a proposal, for someone who holds the grant to decide it. Approving makes the note readable by everyone in the proposed scope.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              proposalId: { type: "string" },
+              decision: { type: "string", enum: ["approve", "reject"] },
+              reason: { type: "string" },
+            },
+            required: ["proposalId", "decision"],
+            additionalProperties: false,
+          },
+          ...(options.confirmApprovals === false ? {} : { approval: always() }),
+          async execute(input: Record<string, unknown>) {
+            return answer(async () => {
+              const r = await memory.decide({
+                principal,
+                room,
+                proposalId: String(input.proposalId ?? ""),
+                decision: input.decision === "approve" ? "approve" : "reject",
+                ...(typeof input.reason === "string" ? { reason: input.reason } : {}),
+              });
+              return { decision: r.proposal.decision, note: r.note };
+            });
+          },
+        }),
+      };
+    },
+  });
+}

@@ -1,0 +1,31 @@
+{
+  "name": "@open-memory/eve",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "UNLICENSED",
+  "description": "open-memory as an eve memory slot: recall by room, notes tools, skill text and a lint schedule.",
+  "exports": {
+    ".": {
+      "@open-memory/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@open-memory/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "eve": "1.16.0"
+  },
+  "devDependencies": {
+    "@open-memory/bench": "workspace:*",
+    "ai": "7.1.4",
+    "eve": "1.16.0"
+  }
+}

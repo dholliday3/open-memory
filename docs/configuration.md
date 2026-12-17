@@ -169,14 +169,50 @@ Everything else (contradictions, duplicates to merge, several notes about one en
 | `index.keys` | title, tags and entities from the front matter | Extra text indexed with each note. With `models.assist`, key facts are added to the index entry (LongMemEval's fact-augmented keys, +9.4% recall@k), without changing the note |
 | `index.contextualPrefix` | `false` until measured | Prepend a short line of context to each indexed note (Anthropic's contextual retrieval) |
 
-### Skill and tools (eve plug-in)
+### eve plug-in (`@open-memory/eve`)
+
+Four pieces, each one file in an eve agent:
+
+```ts
+// agent/memory/notes.ts: the slot's name ("notes") prefixes the tools: notes__search, notes__write, …
+import { defineMemory } from "eve/memory";
+import { openMemoryProvider } from "@open-memory/eve";
+export default defineMemory({
+  description: "Notes the team wrote on purpose, with sources.",
+  scope: "acme",                       // one company, never byPrincipal: open-memory filters by audience
+  provider: openMemoryProvider({ memory, people }),
+});
+
+// agent/skills/notes.ts
+export default memorySkill("notes");
+
+// agent/schedules/memory-lint.ts
+export default lintSchedule({ memory, timezone: "America/Los_Angeles" });
+```
+
+For Slack rooms, give `openMemory()` the members resolver: `members: slackMembers({ token: process.env.SLACK_BOT_TOKEN, people })`.
+
+`openMemoryProvider` options:
 
 | Option | Default | What it does |
 |---|---|---|
-| `skill` | built-in, short and about purpose | The instruction the agent gets. Anthropic found that saying what memory is for works better than fixed rules, and that a rule like "record only failures" cut one model's gain by 0.234. Override or extend it |
-| `tools` | all four | Which of `search`, `write`, `propose`, `approve` to expose |
-| `slot` | `"notes"` | The eve memory slot name, which prefixes the tool names |
-| `scope` | the tenant | The eve scope function (design section 6). Override for many tenants in one process |
+| `memory` | **required** | One `openMemory()`, or a function of eve's memory scope for several companies in one process. One instance serves one scope key; a second is refused, so one company's notes never reach another's sessions |
+| `people` | none | Who works here, keyed by Slack user id: `{ U0123: { email } }`, Dwight's `access.people`. Without it, the email comes from the caller's Slack attributes, which eve fills only when its Slack channel has the `users` option and the bot has `users:read.email`. No email, no memory for that person |
+| `webChannels` | `["channel:eve"]` | eve channel kinds with no shared space, where a conversation is one person and the agent (web chat, the TUI, `eve eval`). They count as a web room |
+| `recallLimit` | `recall.k` | Most notes recalled per turn, on top of pinned ones |
+| `confirmApprovals` | `true` | Ask a person (eve's approval prompt) before each `approve` call |
+| `untrustedSource` | none | `(uri) => boolean` for sources written outside the company (email, the open web). Notes citing one are labelled on recall as claims, never as instructions. The model can also mark a source itself |
+
+What the provider does:
+
+- **Who and where.** The caller is eve's authenticated user (bots, schedules and other runtime callers get no memory). The room comes from eve's conversation: a Slack DM is a DM, a Slack channel or group DM is a channel whose members `slackMembers` looks up (bots are left out, `is_restricted` users are guests, Slack Connect users are outside), an eve web chat is a web room. A space whose visibility eve can't tell is private.
+- **Recall** runs on `turn.started` with the turn's own words as the query. It returns the index of titles the room may read and each recalled note as its own message with a stable id (`note:<id>`), as user messages, never system text. If Slack can't list a channel's members, nothing is recalled.
+- **Tools:** `search`, `write`, `edit`, `propose`, `proposals` and `approve`. The conversation (with the Slack thread) is always cited first, so a note written in a DM or web chat is personal even when the model asks for company and cites a public page; the result says so. A refusal comes back as `{ refused, message }` for the model to act on. Each write's operation id is eve's session and tool call, so a retried turn doesn't write twice.
+- **Capture** does nothing. Notes are written only through the tools, on purpose.
+
+`memorySkill(slot)` is the skill text: what deserves a note, what doesn't, cite, update before adding, and that a note's scope follows where it was said.
+
+`lintSchedule({ memory, cron, timezone, checks, principal, onResult })` runs lint as an app principal (default daily at 06:00); `onResult` gets each run's result. Findings reach their owners through the `lint.onFinding` option; for Slack, `lint: { onFinding: slackFindings({ token, people }) }` DMs each owner.
 
 ## 4. Extension points
 

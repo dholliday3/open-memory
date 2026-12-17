@@ -1,0 +1,27 @@
+{
+  "name": "@open-memory/example-small-team",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A small-team eve agent with open-memory notes, run by a scripted model so its evals cost nothing.",
+  "imports": {
+    "#*": "./agent/*"
+  },
+  "scripts": {
+    "dev": "eve dev",
+    "eval": "eve eval"
+  },
+  "dependencies": {
+    "@open-memory/core": "workspace:*",
+    "@open-memory/eve": "workspace:*",
+    "@open-memory/files": "workspace:*",
+    "ai": "7.1.4",
+    "eve": "1.16.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "just-bash": "^3.6.4"
+  }
+}
