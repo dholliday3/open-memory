@@ -79,7 +79,9 @@ describe("gate", () => {
   });
 
   it("gates a QA report on its baseline, per category too", () => {
-    const baselines = [{ name: "v0.1", report: qaReport(0.6, 0.02) }];
+    const baselines = [
+      { name: "v0.1", report: { ...qaReport(0.6, 0.02), startedAt: "2026-11-01T00:00:00Z" } },
+    ];
     expect(gate([{ name: "same", report: qaReport(0.59, 0.02) }], { baselines })[0]?.ok).toBe(true);
     const worse = gate([{ name: "worse", report: qaReport(0.5, 0.02) }], { baselines })[0];
     expect(worse?.ok).toBe(false);
@@ -92,6 +94,55 @@ describe("gate", () => {
     const none = qaReport(0.6, 0);
     none.qa!.overall = interval(Number.NaN, 0, 0);
     expect(gate([{ name: "none", report: none }])[0]?.ok).toBe(false);
+  });
+
+  it("fails when a baseline is given but nothing in it matches, or it can't be compared", () => {
+    const old = { ...qaReport(0.8, 0.02), startedAt: "2026-11-01T00:00:00Z" };
+    const renamed = { ...old, config: "renamed" };
+    const unmatched = gate([{ name: "r", report: qaReport(0.3, 0.02) }], {
+      baselines: [{ name: "b", report: renamed }],
+    });
+    expect(unmatched[0]?.ok).toBe(false);
+    expect(unmatched[0]?.why).toContain("no report in the baseline folder");
+    expect(gate([{ name: "r", report: qaReport(0.3, 0.02) }], { baselines: [] })[0]?.ok).toBe(false);
+    const otherJudge = { ...old, models: { judge: { id: "claude-sonnet-5-5" } } } as Report;
+    expect(
+      gate([{ name: "r", report: qaReport(0.8, 0.02) }], {
+        baselines: [{ name: "b", report: otherJudge }],
+      })[0]?.ok,
+    ).toBe(false);
+    const itself = qaReport(0.6, 0.02);
+    expect(
+      gate([{ name: "r", report: itself }], { baselines: [{ name: "r", report: itself }] })[0]?.why,
+    ).toContain("same run");
+    const empty = { ...old, qa: { ...old.qa!, overall: interval(Number.NaN, 0, 0) } };
+    expect(
+      gate([{ name: "r", report: qaReport(0.3, 0.02) }], { baselines: [{ name: "b", report: empty }] })[0]
+        ?.why,
+    ).toContain("no complete pass");
+    const twice = gate([{ name: "r", report: qaReport(0.8, 0.02) }], {
+      baselines: [
+        { name: "b1", report: old },
+        { name: "b2", report: old },
+      ],
+    });
+    expect(twice[0]?.why).toContain("2 baseline reports match");
+  });
+
+  it("fails partial QA runs, empty runs, empty reports and reports from outside git", () => {
+    const capped = qaReport(0.6, 0);
+    capped.qa!.stoppedAtCap = true;
+    expect(gate([{ name: "c", report: capped }])[0]?.why).toContain("dollar cap");
+    const errored = qaReport(0.6, 0);
+    errored.qa!.errors = { count: 4 };
+    expect(gate([{ name: "e", report: errored }])[0]?.why).toContain("4 calls failed");
+    const short = { ...qaReport(0.6, 0), seeds: [1, 2, 3, 4] };
+    expect(gate([{ name: "s", report: short }])[0]?.why).toContain("3 of 4 passes");
+    const zero = gate([{ name: "z", report: base({ scenarios: { memory: { ...suite(0), total: 0 } } }) }]);
+    expect(zero[0]?.why).toContain("no scenarios ran");
+    expect(gate([{ name: "n", report: base() }])[0]?.why).toContain("no scenario or QA results");
+    const outside = gate([{ name: "o", report: base({ commit: null, scenarios: { memory: suite(10) } }) }]);
+    expect(outside.find((c) => !c.ok)?.why).toContain("outside git");
   });
 });
 
@@ -113,5 +164,9 @@ describe("gate command", () => {
     expect(await main(["gate", "leak.json", "--require", "leak,orgbench"], world())).toBe(1);
     expect(lines.join("\n")).toContain("FAIL  orgbench: required suite has no report");
     expect(await main(["gate"], world())).toBe(2);
+    expect(await main(["gate", "missing.json"], world())).toBe(2);
+    expect(await main(["gate", "leak.json", "--baseline", "no-such-dir"], world())).toBe(2);
+    await writeFile(join(dir, "bad.json"), "{");
+    expect(await main(["gate", "bad.json"], world())).toBe(2);
   });
 });

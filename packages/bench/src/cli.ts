@@ -368,6 +368,7 @@ async function runCommand(argv: string[], world: RunEnvironment): Promise<number
   const limits: Record<string, number> = { sampleSeed };
   if (limitConversations !== undefined) limits.conversations = limitConversations;
   if (limitQuestions !== undefined) limits.questionsPerConversation = limitQuestions;
+  if (k !== undefined) limits.k = k;
   let result: Awaited<ReturnType<typeof runQa>>;
   try {
     let last = 0;
@@ -498,18 +499,31 @@ async function gateCommand(argv: string[], world: RunEnvironment): Promise<numbe
   }
   const files = parsed.positionals;
   if (files.length === 0) throw new UsageError("Give the reports to gate.");
-  const read = async (file: string) => ({
-    name: basename(file),
-    report: JSON.parse(await readFile(resolve(world.cwd, file), "utf8")) as Report,
-  });
+  const read = async (file: string) => {
+    let text: string;
+    try {
+      text = await readFile(resolve(world.cwd, file), "utf8");
+    } catch (error) {
+      throw new UsageError(`Can't read ${file}: ${(error as Error).message}`);
+    }
+    try {
+      return { name: basename(file), report: JSON.parse(text) as Report };
+    } catch {
+      throw new UsageError(`${file} isn't JSON.`);
+    }
+  };
   const reports = await Promise.all(files.map(read));
   const baselineDir = parsed.values.baseline as string | undefined;
-  const baselines = baselineDir
-    ? await Promise.all(
-        (await readdir(resolve(world.cwd, baselineDir)))
-          .filter((n) => n.endsWith(".json"))
-          .map((n) => read(join(baselineDir, n))),
-      )
+  let baselineFiles: string[] | undefined;
+  if (baselineDir) {
+    try {
+      baselineFiles = (await readdir(resolve(world.cwd, baselineDir))).filter((n) => n.endsWith(".json"));
+    } catch (error) {
+      throw new UsageError(`Can't read --baseline ${baselineDir}: ${(error as Error).message}`);
+    }
+  }
+  const baselines = baselineFiles
+    ? await Promise.all(baselineFiles.map((n) => read(join(baselineDir as string, n))))
     : undefined;
   const required = (parsed.values.require as string | undefined)?.split(",").filter(Boolean);
   const checks = gate(reports, {

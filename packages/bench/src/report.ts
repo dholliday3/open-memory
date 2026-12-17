@@ -55,7 +55,13 @@ export function gitCommit(cwd: string): Report["commit"] {
       stdio: ["ignore", "pipe", "ignore"] as Array<"ignore" | "pipe">,
     };
     const sha = execFileSync("git", ["rev-parse", "HEAD"], quiet).trim();
-    const dirty = execFileSync("git", ["status", "--porcelain"], quiet).trim() !== "";
+    // Reports written into bench/results (the default --out) don't make the code dirty.
+    const dirty =
+      execFileSync(
+        "git",
+        ["status", "--porcelain", "--", ":(top)", ":(top,exclude)bench/results"],
+        quiet,
+      ).trim() !== "";
     return { sha, dirty };
   } catch {
     return null;

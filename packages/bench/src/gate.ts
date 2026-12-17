@@ -17,7 +17,10 @@ export interface GateCheck {
 }
 
 export interface GateOptions {
-  /** Earlier reports to compare against, matched by suite and config. */
+  /**
+   * Earlier reports to compare against, matched by suite, config, models and limits. When given, every
+   * QA report must have exactly one match, so a renamed config or the wrong folder can't pass unchecked.
+   */
   baselines?: Array<{ name: string; report: Report }>;
   /** Suites that must have a report, so a gate can't pass by leaving one out. */
   require?: string[];
@@ -36,6 +39,7 @@ function checkScenarios(name: string, r: Report): GateCheck[] {
   return Object.entries(r.scenarios ?? {}).map(([storage, s]) => {
     const leaks = s.violations.stored + s.violations.recalled;
     const problems = [
+      ...(s.total === 0 ? ["no scenarios ran"] : []),
       ...(s.passed < s.total ? [`${s.total - s.passed} of ${s.total} scenarios failed`] : []),
       ...(leaks > 0
         ? [`${s.violations.stored} stored and ${s.violations.recalled} recalled violations`]
@@ -49,24 +53,53 @@ function checkScenarios(name: string, r: Report): GateCheck[] {
   });
 }
 
+/**
+ * Two QA reports compare only when they ran the same suite, system, storage and models on the same
+ * question sample: suite, config, the answerer, judge and writer, and the limits (sample seed, k).
+ */
+function sameSetup(a: Report, b: Report): boolean {
+  const ids = (r: Report) =>
+    [r.models?.answerer?.id, r.models?.judge?.id, r.models?.writer?.id].map((x) => x ?? "").join("|");
+  const limits = (r: Report) =>
+    JSON.stringify(Object.entries(r.qa?.limits ?? {}).sort(([x], [y]) => x.localeCompare(y)));
+  return (
+    a.suite === b.suite &&
+    a.config === b.config &&
+    a.qa?.system === b.qa?.system &&
+    a.qa?.storage === b.qa?.storage &&
+    ids(a) === ids(b) &&
+    limits(a) === limits(b)
+  );
+}
+
 function checkQa(name: string, r: Report, baselines: GateOptions["baselines"]): GateCheck[] {
   const qa = r.qa;
   if (!qa) return [];
-  if (qa.overall.n === 0)
-    return [{ report: name, ok: false, why: "no complete pass, so there is no score to gate on" }];
-  const base = baselines?.find(
-    (b) => b.report.suite === r.suite && b.report.config === r.config && b.report.qa !== undefined,
-  );
-  if (!base) return [{ report: name, ok: true, why: `overall ${show(qa.overall)}; no baseline to compare` }];
-  const before = base.report.qa!;
+  const fail = (why: string) => [{ report: name, ok: false, why }];
+  if (qa.overall.n === 0) return fail("no complete pass, so there is no score to gate on");
+  const partial = [
+    ...(qa.stoppedAtCap ? ["stopped at the dollar cap"] : []),
+    ...(qa.errors.count > 0 ? [`${qa.errors.count} calls failed`] : []),
+    ...(qa.overall.n < r.seeds.length ? [`${qa.overall.n} of ${r.seeds.length} passes complete`] : []),
+  ];
+  if (partial.length) return fail(`partial run: ${partial.join("; ")}`);
+  if (baselines === undefined)
+    return [{ report: name, ok: true, why: `overall ${show(qa.overall)}; no baseline given` }];
+  const matches = baselines.filter((b) => b.report.qa !== undefined && sameSetup(b.report, r));
+  if (matches.length === 0)
+    return fail("no report in the baseline folder ran the same suite, config, models and limits");
+  if (matches.length > 1)
+    return fail(
+      `${matches.length} baseline reports match (${matches.map((m) => m.name).join(", ")}); keep one`,
+    );
+  const base = matches[0] as { name: string; report: Report };
+  if (base.report.startedAt === r.startedAt) return fail(`baseline ${base.name} is this same run`);
+  const before = base.report.qa as NonNullable<Report["qa"]>;
+  if (before.overall.n === 0) return fail(`baseline ${base.name} has no complete pass to compare against`);
   if (base.report.dataset?.sha256 !== r.dataset?.sha256 || before.questions !== qa.questions)
-    return [
-      {
-        report: name,
-        ok: false,
-        why: `baseline ${base.name} ran on a different dataset or question set, so the scores don't compare`,
-      },
-    ];
+    return fail(
+      `baseline ${base.name} ran on a different dataset or question set, so the scores don't compare`,
+    );
   const worse: string[] = [];
   if (worseBeyondInterval(qa.overall, before.overall))
     worse.push(`overall ${show(qa.overall)} < ${show(before.overall)}`);
@@ -94,12 +127,17 @@ export function gate(
     if (!reports.some((r) => r.report.suite === suite))
       checks.push({ report: suite, ok: false, why: "required suite has no report" });
   for (const { name, report } of reports) {
-    if (report.tool !== "open-memory-bench") {
+    if (report === null || typeof report !== "object" || report.tool !== "open-memory-bench") {
       checks.push({ report: name, ok: false, why: "not an open-memory-bench report" });
       continue;
     }
-    checks.push(...checkScenarios(name, report), ...checkQa(name, report, options.baselines));
-    if (report.commit?.dirty)
+    const own = [...checkScenarios(name, report), ...checkQa(name, report, options.baselines)];
+    checks.push(
+      ...(own.length ? own : [{ report: name, ok: false, why: "has no scenario or QA results to gate on" }]),
+    );
+    if (report.commit === null || report.commit === undefined)
+      checks.push({ report: name, ok: false, why: "ran outside git, so it can't vouch for a commit" });
+    else if (report.commit.dirty)
       checks.push({
         report: name,
         ok: false,
