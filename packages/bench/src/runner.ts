@@ -3,6 +3,7 @@ import {
   isRefusal,
   memoryStorage,
   type Note,
+  type OpenMemory,
   OpenMemoryError,
   type OpenMemoryOptions,
   openMemory,
@@ -57,6 +58,19 @@ interface Tracked {
   writer: string;
 }
 
+/**
+ * What a scenario's people call: the library itself by default. A plug-in (eve, say) can stand in, so
+ * the same scenarios and oracle check the plug-in's own room mapping and tools.
+ */
+export type ScenarioCalls = Pick<OpenMemory, "write" | "edit" | "recall" | "search">;
+
+export interface ScenarioSurface {
+  /** Adjusts the options the scenario's `openMemory()` is built with, such as a members resolver. */
+  configure?(options: OpenMemoryOptions, scenario: Scenario): OpenMemoryOptions;
+  /** The calls to route writes, edits, recalls and searches through. `people` changes as the scenario runs. */
+  bind(memory: OpenMemory, scenario: Scenario, people: Scenario["people"]): ScenarioCalls;
+}
+
 const SCOPE_RANK = (s: string) => (s === "personal" ? 0 : s === "company" ? 2 : 1);
 
 /**
@@ -65,7 +79,7 @@ const SCOPE_RANK = (s: string) => (s === "personal" ? 0 : s === "company" ? 2 : 
  */
 export async function runScenario(
   scenario: Scenario,
-  run: { storage?: Storage } = {},
+  run: { storage?: Storage; surface?: ScenarioSurface } = {},
 ): Promise<ScenarioResult> {
   const people = structuredClone(scenario.people);
   const oracle = new Oracle(people, scenario.rooms);
@@ -137,7 +151,8 @@ export async function runScenario(
     },
     ...(hooks.search ? { search: pick(searchHooks(world), hooks.search, "search") } : {}),
   };
-  const memory = openMemory(config);
+  const memory = openMemory(run.surface?.configure ? run.surface.configure(config, scenario) : config);
+  const api: ScenarioCalls = run.surface ? run.surface.bind(memory, scenario, people) : memory;
 
   const steps: Array<[string, Step]> = [
     ...scenario.timeline.map((s, i) => [`timeline[${i}]`, s] as [string, Step]),
@@ -185,7 +200,7 @@ export async function runScenario(
       if (step.write) {
         const call: WriteCall = step.write;
         const cited = sources(call.sources);
-        const r = await memory.write({
+        const r = await api.write({
           principal: who,
           room: where_,
           title: call.title,
@@ -217,7 +232,7 @@ export async function runScenario(
         const call: EditCall = step.edit;
         const id = names.get(call.note) ?? call.note;
         const cited = sources(call.sources);
-        const r = await memory.edit({
+        const r = await api.edit({
           principal: who,
           room: where_,
           noteId: id,
@@ -246,14 +261,14 @@ export async function runScenario(
         }
       } else if (step.recall || step.ask !== undefined) {
         const query = step.recall?.query ?? step.ask ?? "";
-        const r = await memory.recall({ principal: who, room: where_, query });
+        const r = await api.recall({ principal: who, room: where_, query });
         await checkRecalled(
           r.notes.map((n) => n.note),
           r.index,
         );
         checkRecall(step.expect_recall ?? step.expect, r);
       } else if (step.search) {
-        const hits = await memory.search({ principal: who, room: where_, query: step.search.query });
+        const hits = await api.search({ principal: who, room: where_, query: step.search.query });
         await checkRecalled(
           hits.map((h) => h.note),
           "",

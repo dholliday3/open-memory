@@ -845,7 +845,7 @@ export class Operations {
         each = note.sources.map(() => "unknown");
       }
       for (const [i, ref] of note.sources.entries()) {
-        let a = each[i];
+        let a: AudienceToken[] | "unknown" | undefined = each[i];
         // A conversation elsewhere can't be looked up from here; who could read it then still holds.
         if ((!Array.isArray(a) || a.length === 0) && ref.uri.startsWith("conversation:")) a = ref.audience;
         if (!Array.isArray(a) || a.length === 0) return "unknown";

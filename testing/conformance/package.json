@@ -6,7 +6,7 @@
   "description": "Shared tests any Storage implementation can run.",
   "exports": {
     ".": {
-      "source": "./src/storage.ts",
+      "@open-memory/source": "./src/storage.ts",
       "default": "./src/storage.ts"
     }
   },

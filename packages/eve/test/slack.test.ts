@@ -1,0 +1,92 @@
+import type { Finding } from "@open-memory/core";
+import { describe, expect, it } from "vitest";
+import { slackChannelId, slackFindings, slackMembers } from "../src/index.js";
+import { fakeSlack, people, slackUsers } from "./fakes.js";
+
+const room = (id: string) => ({ kind: "channel" as const, id, visibility: "private" as const });
+
+describe("slackMembers", () => {
+  it("sorts a channel into staff, guests and people from other companies, and leaves the agent out", async () => {
+    const slack = fakeSlack({
+      channels: { C0MIX: ["U0DWIGHT", "U0ANA", "U0GUS", "U0EXT"] },
+      users: slackUsers,
+    });
+    const members = await slackMembers({ token: "x", fetch: slack.fetch, people })(
+      room("slack:T0ACME:C0MIX"),
+    );
+    expect(members?.map((m) => [m.principal.id, m.kind])).toEqual([
+      ["U0ANA", "member"],
+      ["U0GUS", "guest"],
+      ["U0EXT", "outside"],
+    ]);
+    expect(slack.calls.filter((c) => c.method === "auth.test")).toHaveLength(1);
+  });
+
+  it("pages through a big channel and caches profiles", async () => {
+    const ids = ["U0ANA", "U0BOB"];
+    const slack = fakeSlack({ channels: { C0BIG: ids }, users: slackUsers });
+    let page = 0;
+    const paging: typeof fetch = async (url, init) => {
+      const method = String(url).split("/").pop();
+      if (method === "conversations.members") {
+        page++;
+        const body =
+          page % 2 === 1
+            ? { ok: true, members: ["U0ANA"], response_metadata: { next_cursor: "next" } }
+            : { ok: true, members: ["U0BOB"], response_metadata: { next_cursor: "" } };
+        return new Response(JSON.stringify(body));
+      }
+      return slack.fetch(url, init);
+    };
+    const resolve = slackMembers({ token: "x", fetch: paging, botUserId: "U0DWIGHT" });
+    expect((await resolve(room("slack:T0ACME:C0BIG")))?.map((m) => m.principal.email)).toEqual([
+      "ana@acme.test",
+      "bob@acme.test",
+    ]);
+    await resolve(room("slack:T0ACME:C0BIG"));
+    expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(2);
+  });
+
+  it("throws when Slack is down, so open-memory treats the members as unknown", async () => {
+    const slack = fakeSlack({ channels: {}, users: slackUsers, down: true });
+    await expect(slackMembers({ token: "x", fetch: slack.fetch })(room("slack:T0ACME:C0X"))).rejects.toThrow(
+      /503/,
+    );
+  });
+
+  it("doesn't answer for a room that isn't a Slack channel", async () => {
+    const slack = fakeSlack({ channels: {}, users: slackUsers });
+    expect(await slackMembers({ token: "x", fetch: slack.fetch })(room("discord:123"))).toBeUndefined();
+    expect(slack.calls).toHaveLength(0);
+  });
+
+  it("reads the channel id from eve's space id", () => {
+    expect(slackChannelId("slack:T0ACME:C0STAFF")).toBe("C0STAFF");
+    expect(slackChannelId("slack:T0ACME:D0ANA")).toBe("D0ANA");
+    expect(slackChannelId("discord:1:2")).toBeUndefined();
+  });
+});
+
+describe("slackFindings", () => {
+  const finding = (owner: string): Finding => ({
+    check: "stale",
+    owner,
+    noteIds: ["n1"],
+    message: "A source changed since this was written.",
+  });
+
+  it("DMs the owner by their Slack id", async () => {
+    const slack = fakeSlack({ channels: {}, users: slackUsers });
+    await slackFindings({ token: "x", fetch: slack.fetch, people })(finding("user:ana@acme.test"));
+    const sent = slack.calls.find((c) => c.method === "chat.postMessage");
+    expect(sent?.params.channel).toBe("U0ANA");
+    expect(sent?.params.text).toContain("A source changed");
+  });
+
+  it("throws for an owner it can't reach, so lint reports the finding again", async () => {
+    const slack = fakeSlack({ channels: {}, users: slackUsers });
+    const send = slackFindings({ token: "x", fetch: slack.fetch, people });
+    await expect(send(finding("user:nobody@acme.test"))).rejects.toThrow();
+    await expect(send(finding("group:memory:ops"))).rejects.toThrow();
+  });
+});
