@@ -27,7 +27,7 @@ The shape is Karpathy's LLM wiki: sources come in, the agent compiles notes, an 
 - **Note:** one markdown page with front matter:
   - `id` and `title`;
   - `scope`: `personal`, `department:<name>` or `company`;
-  - `audience`: the tokens that may read it, for example `["user:alice"]`, `["group:dept:sales"]` or `["company"]`;
+  - `audience`: the tokens that may read it (section 4), for example `["user:alice@acme.com"]`, `["group:memory:dept-sales"]` or `["public"]`;
   - `owner`: the person or group who answers for it;
   - `sources`: what it came from, as URIs (a Slack thread, a document, a Linear issue), each with when it was cited;
   - `status`: `draft`, `proposed`, `approved`, `stale` or `archived`;
@@ -54,20 +54,46 @@ The tier is configuration (`tier: "small" | "team"`), not a different product. A
 
 ## 4. Permissions
 
-open-memory and open-connect read **one access config**: the same `groups(principal)` resolver and the same grants format. One file then says both what the agent may do and what it may read and write.
+open-memory and open-connect read **one access config**, in the shape Dwight already uses (ServicePro `apps/dwight/config/access.ts`): people with their groups, and grants from a capability to group names. One file then says both what the agent may do and what it may read and write.
 
 ```ts
-groups: (p) => lookUpGroups(p),                 // e.g. ["dept:sales", "team:cx", "role:lead"]
+people: {
+  U0BL3QV41C6: { name: "Daniel", email: "daniel@example.com", groups: ["admins", "dept-eng"] },
+},
 grants: {
   "notes.write:personal":     ["everyone"],
-  "notes.propose:dept":       ["everyone"],          // into your own department only
-  "notes.approve:dept:sales": ["group:sales-leads"],
-  "notes.edit:company":       ["group:ops"],
-  "linear.write":             ["group:engineering"], // open-connect, same file
+  "notes.propose:dept":       ["everyone"],      // into your own departments only
+  "notes.approve:dept:sales": ["sales-leads"],
+  "notes.edit:company":       ["ops"],
+  shell:                      ["admins"],        // Dwight's existing grants, same file
 }
 ```
 
-Groups come from config in a small company (like Dwight's `config/access.ts`), and from Slack user groups or the identity provider in a bigger one.
+- **Grants name groups bare,** as Dwight does. `everyone` is a reserved group that every signed-in member of the company holds. Guests and outside users don't hold it.
+- **A department is a group named `dept-<name>`.** "Your own department" means a `dept-` group you hold.
+- **`people` is the small tier's groups resolver.** A bigger company swaps in a resolver over Slack user groups or the identity provider, and the grants stay the same.
+- **Every person needs a stable email,** because Quarry names people by email. Dwight's `people` has no email field yet, so add one.
+
+### Two vocabularies
+
+Grants and audiences use different words on purpose:
+- **Grants** say who may *do* something, in group names (`sales-leads`).
+- **Audiences** say who may *read* a note, in Quarry's ACL tokens. A note pushed into Quarry is then filtered by the same rule as every other document.
+
+| Audience token | Held by |
+|---|---|
+| `user:<email>` | that person |
+| `group:memory:<group>` | members of an access-config group, for example `group:memory:dept-sales` |
+| `group:<source>:<id>` | members a Quarry source reports, for example a private Slack channel |
+| `public` | every member of the company (`everyone`). Never guests or outside users |
+
+A principal holds:
+- `user:<their email>`;
+- `group:memory:<g>` for each group they're in;
+- `public` if they hold `everyone`;
+- in the team tier, also the tokens Quarry expands them to.
+
+Quarry's push API lets a connector token manage only the members of `group:<its source's name>:…`. That's why access-config groups use the `memory` namespace: open-memory pushes notes as a Quarry source named `memory`.
 
 ### Reading
 
@@ -111,9 +137,29 @@ In the other direction, Quarry indexes notes as an ordinary source through its p
 
 ## 6. Plugging into eve
 
-- **Memory provider:** a slot recalls, at the start of each turn, the notes the room may read, most relevant first, within a size limit taken from the model's context. eve puts recalled content in as user messages labelled with the slot, never as system instructions, so a note can't take over the agent.
-- **Tools:** `notes__search`, `notes__write`, `notes__propose`, and `notes__approve` for people who hold the grant.
-- **Skill:** a short instruction on what's worth a note (decisions and why, preferences, corrections, procedures, ownership), what isn't (anything a system of record holds), and to cite the source.
+Read eve's own docs first: `node_modules/eve/docs/memory/index.mdx` and `custom-provider.md`. The facts below are from eve 1.16.0, the version Dwight pins.
+
+**What eve gives a memory provider:**
+- `recall["turn.started"]`, which returns messages eve puts in as user messages labelled with the slot, never as system instructions. eve recalls again when the session's caller changes.
+- `tools()`, which returns tools named `<slot>__<tool>`, bound to the scope eve resolved for that turn and caller.
+- `capture["turn.completed"]` and `capture["compaction.requested"]`.
+- A context with `memory.scope.key` (an opaque digest), `memory.scope.value`, `session` (including `session.auth.current`, the trusted caller), `operationId` (an idempotency key), and `abortSignal`. `tools()` also gets the channel.
+
+**How open-memory uses it:**
+- **Scope.** eve requires a provider to keep every read and write inside `memory.scope.key`. open-memory's scope is the company (one constant value per tenant), not `byPrincipal`, for two reasons:
+  - a company note must be readable across people;
+  - `byPrincipal` turns memory off for schedules.
+
+  Inside that partition, open-memory filters by audience, using the caller from `session.auth.current`. It never uses anything the model said.
+- **Room.** The caller comes from `session.auth.current`. The conversation and its members come from the channel. The members come from a `members(room)` resolver, which for Slack calls `conversations.members` with the bot's token.
+  - Guests and outside users (Slack Connect) in a room hold only their `user:` token, so company notes are never recalled where they can see them.
+  - If the recall context doesn't carry the channel, recall falls back to the caller's personal notes. Check eve's `SessionContext` type in `node_modules` before building.
+- **Recall:**
+  - Notes the room may read, most relevant first, within a budget taken from the model's context window.
+  - Each note goes in as one message with a stable `id` (the note id), so an updated note replaces its earlier copy instead of piling up. eve's default `supersede: "hide"` does this.
+- **Tools:** `notes__search`, `notes__write`, `notes__propose`, and `notes__approve` for people who hold the grant. Writes use `operationId` as an idempotency key, because eve may retry a step.
+- **Capture:** does nothing. open-memory never extracts memories from transcripts (section 10).
+- **Skill:** a short instruction on what's worth a note (decisions and why, preferences, corrections, procedures, ownership), what isn't (anything a system of record holds), and to always cite the source.
 - **Schedule:** the lint routine, run as the notes' owners, with findings sent to them in Slack.
 
 The core has no eve dependency, so other runtimes can use it through the same calls.
@@ -145,6 +191,7 @@ The core has no eve dependency, so other runtimes can use it through the same ca
 | A wrong fact spreading | Wider scopes need approval; lint flags notes whose sources changed; every note has an owner who gets the findings |
 | Someone keeping access after changing teams | Groups are resolved at read time |
 | Recall in a shared channel exposing one member's notes | Recall uses the whole room's audience |
+| Guests or outside users (Slack Connect) in a channel | They hold only their `user:` token, never `public`, so company and department notes aren't recalled there. Connie's `packages/identity/src/outsiders.ts` shows how to tell who is outside |
 | Untraceable changes | Every write, approval, edit and lint finding goes to the log, with who and why |
 
 ## 9. Data model (Postgres tier)
@@ -168,11 +215,17 @@ In the file tier, the same data is a git repository: one markdown file per note 
 
 ## 11. Prior art
 
-- **Connie (`eve-internal-agent`):**
-  - R1, the audience recorded per read;
-  - R4.4, the room's audience in shared channels;
-  - R12, memory tiers;
-  - T33, the dream routine that prunes and merges memory.
-- **Karpathy's LLM wiki:** raw sources, the compiled wiki, the index, the log, lint.
-- **eve's memory slots:** scope, recall, tools, capture.
-- **Letta's filesystem benchmark:** files plus search are a strong baseline.
+- **Connie** (`~/workspace/projects/eve-internal-agent`, paused 2026-12-15 and kept as a reference):
+  - **SPEC R1:** RBAC, with `checkAccess()` in `packages/policy` as the only place access is decided.
+  - **SPEC R4.4:** Slack visibility. A read is allowed only when the asker could read that conversation in Slack, and each read gets an audience.
+  - **SPEC R12:** memory as eve slots `user`, `team` and `org`, where writes need a role and each edit keeps the data class of what its session had read.
+  - **SPEC R16:** something is written to the shared repo only when everyone in the company can see every source of its evidence. That's the never-widen rule.
+  - **T33:** `packages/dream`, with observations, the memory tier with pruning, proposals and digests. It's the model for lint.
+  - **`packages/identity`:** Slack user to email (`slack.ts`), audiences (`audience.ts`), and who is outside the workspace (`outsiders.ts`).
+- **Karpathy's LLM wiki:** raw sources, the compiled wiki, the index, the log, and lint. <https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f>
+- **eve's memory slots:** scope, recall, tools and capture (section 6).
+- **Letta's filesystem benchmark:** files plus search are a strong baseline. <https://www.letta.com/blog/benchmarking-ai-agent-memory>
+- **Mem0's later LoCoMo claim and the critique of the comparison:** <https://pub.towardsai.net/mem0-vs-zep-vs-letta-a-folder-of-text-files-shouldnt-beat-the-61k-star-memory-layer-9d7e65c5799c>
+- **Governing shared memory:**
+  - the Collaborative Memory paper <https://arxiv.org/html/2505.18279v1>;
+  - Tencent Team Memory's correction gap <https://venturebeat.com/data/tencents-team-memory-shares-ai-agent-memory-across-a-team-with-no-governance-yet-for-when-its-wrong>.
