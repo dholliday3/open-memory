@@ -1,0 +1,36 @@
+# open-memory
+
+Memory for AI agents as notes people can read and fix: written on purpose, with sources, read only by the people and rooms allowed, reviewed before they spread, and checked against their sources over time.
+
+It's a TypeScript library. A small team runs it on a folder of markdown in git; a bigger company runs it on Postgres with Quarry. It plugs into eve as a memory provider, tools, a skill and a lint schedule, and shares its access config with [open-connect](https://github.com/dholliday3/open-connect).
+
+**Status:** planning. Nothing is built yet.
+
+- [docs/design.md](docs/design.md): what it is, how it works, and why.
+- [PLAN.md](PLAN.md): the public API, and milestones M0–M8, each with how it's proven.
+- [AGENTS.md](AGENTS.md): guiding principles and rules for anyone, person or agent, working on it.
+
+## The idea in one example
+
+```ts
+import { openMemory } from "open-memory";
+import { files } from "open-memory/files";
+
+export const memory = openMemory({
+  storage: files({ dir: "./memory", git: true }),
+  groups: (principal) => lookUpGroups(principal),   // the same resolver open-connect uses
+  grants: { "notes.write:personal": ["everyone"], "notes.write:company": ["everyone"] },
+});
+
+// A note written from a DM stays personal even if company scope is asked for:
+await memory.write({ principal, room: dm, title: "Summary first", body, sources, scope: "company" });
+// → { note: { scope: "personal", ... }, narrowedFrom: "company" }
+```
+
+## Where it fits
+
+| Project | Answers | Permission on |
+|---|---|---|
+| Quarry | What's true in our systems? | Reads |
+| open-connect | How does the agent reach a tool? | Actions |
+| open-memory | What has the agent learned working with us? | What's remembered, and who it's recalled for |

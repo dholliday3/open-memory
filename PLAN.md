@@ -1,0 +1,262 @@
+# open-memory plan
+
+What gets built, in what order, and how each step is proven. It's written so that a session that wasn't part of the design conversation can build it end to end. For how it works and why, read [docs/design.md](docs/design.md) first.
+
+Started 2026-12-16 by Daniel. A sibling of `open-connect` (`~/workspace/projects/open-connect`), which shares its access config, and a plug-in partner of Quarry (`~/workspace/projects/quarry`).
+
+## 1. Goal
+
+A TypeScript library that gives an agent memory as notes:
+- written on purpose, with sources;
+- read only by the people and rooms allowed;
+- reviewed before they spread;
+- checked against their sources over time.
+
+It runs on plain files for a small company and on Postgres plus Quarry for a bigger one. It plugs into eve as a memory provider, tools, a skill and a schedule.
+
+**First adopter:** Dwight (ServicePro `apps/dwight`, an eve agent), starting on the small tier.
+
+## 2. Scope
+
+**In:**
+- The note format: markdown with typed front matter, parsed and written losslessly.
+- The core operations: write, propose, approve and reject, edit, archive, forget, recall, search and lint.
+- The permission model: the shared groups resolver and grants with open-connect, the audience computed from sources, the room-based recall rule, and fail-closed defaults.
+- Storage: files in a git repository, and Postgres.
+- Search: the index plus grep, and Postgres full-text search.
+- The audience resolver from the room.
+- The Quarry plug-ins: audience, search, changes, plus indexing notes in Quarry.
+- The eve plug-in: memory provider, tools, skill and lint schedule.
+- A CLI: `open-memory lint`, `index`, `migrate`, `check`.
+
+**Out:**
+- Copying systems of record into notes.
+- Extracting memories automatically from every message.
+- A vector database.
+- A wiki editor UI.
+- A hosted service.
+
+## 3. Repository layout
+
+```
+packages/core        note format, operations, permission rules, index, log, lint logic,
+                     the storage/search/audience/changes interfaces, in-memory storage for tests
+packages/files       file storage in a git repository + grep search
+packages/pg          Postgres storage, migrations, full-text search
+packages/quarry      Quarry plug-ins: audienceOf, search, changes; push notes into Quarry
+packages/eve         eve memory provider, tools, skill text, lint schedule
+packages/cli         open-memory lint | index | migrate | check
+testing/             fixtures: a fake room and groups resolver, a fake Quarry, sample notes
+examples/small-team  a git folder of notes, used by the eve example
+```
+
+The published package `open-memory` re-exports `core`, with subpaths `open-memory/files`, `/pg`, `/quarry` and `/eve`.
+
+**Tooling:**
+- pnpm workspace, strict TypeScript, Vitest.
+- Node 24.
+- A YAML front-matter parser and a markdown body kept as text. No markdown AST unless a test needs one.
+- Exact pins for eve and any database driver.
+
+## 4. Public API
+
+```ts
+import { openMemory } from "open-memory";
+import { files } from "open-memory/files";
+
+export const memory = openMemory({
+  storage: files({ dir: "./memory", git: true }),   // or postgres(pool, { schema: "open_memory" })
+  search: undefined,                                  // default: storage's own search
+  audience: undefined,                                // default: fromRoom(); Quarry: quarryAudience(client)
+  changes: undefined,                                 // default: none; Quarry: quarryChanges(client)
+  tier: "small",                                      // "small" | "team"
+  departments: ["sales", "cx", "eng", "ops"],         // team tier only
+  groups: (principal) => lookUpGroups(principal),     // the same resolver open-connect takes
+  grants: {
+    "notes.write:personal": ["everyone"],
+    "notes.write:company":  ["everyone"],             // small tier: direct writes
+    "notes.propose:dept":   ["everyone"],
+    "notes.approve:dept:sales": ["group:sales-leads"],
+    "notes.edit:company":   ["group:ops"],
+  },
+});
+
+await memory.write({ principal, room, title, body, sources, scope });   // → Note (audience computed)
+await memory.propose({ principal, noteId, scope });                      // → Proposal
+await memory.decide({ principal, proposalId, decision: "approve" | "reject", reason });
+await memory.edit({ principal, noteId, body, sources });
+await memory.archive({ principal, noteId });
+await memory.forget({ principal, noteId });
+await memory.recall({ principal, room, query, limit });                  // → notes the room may read
+await memory.search({ principal, room, query });
+await memory.lint({ runAs, scope });                                     // → findings
+```
+
+**The types that matter:**
+- `Principal`: `{ id, kind: "user" | "agent" | "app" }`.
+- `Room`:
+  - `{ kind: "dm", principal }`
+  - `{ kind: "channel", id, visibility: "public" | "private", members }`
+  - `{ kind: "web", principal }`
+  - `{ kind: "scheduled", owner, destination }`
+- `Source`: `{ uri, citedAt, untrusted?: boolean }`. A URI can name a Slack thread, a document, an issue, or `conversation:<room>/<message>` for something someone said.
+- `Refusal`: a typed error whose `code` is one of `not_granted`, `audience_too_wide`, `not_found`, `not_owner`, `source_unknown` or `stale_version`. It has a plain `message` that says what to do.
+
+`write` never takes an audience. It takes a requested scope and works the audience out from the sources. If the sources allow less than the scope asks for, it writes at the narrowest scope that fits and says so in the result: `{ note, narrowedFrom }`.
+
+## 5. Milestones
+
+Each milestone lands as one pull request with its tests. "Done when" items are named tests unless marked as a manual check. Refusal tests come before any second happy path.
+
+### M0. Skeleton and note format (about 1 day)
+- Workspace, lint, type-check, test scripts, and CI on pull requests.
+- `Note` and the front-matter schema (section 2 of the design), with parse and serialize.
+- `Refusal`.
+
+*Done when:*
+- A note round-trips through parse and serialize unchanged, body and front matter both.
+- Invalid front matter (unknown scope, missing `sources` field, bad status) is a clear error naming the field.
+
+### M1. Core with in-memory storage, small tier (about 4 days)
+- The `Storage`, `Search`, `AudienceResolver` and `Changes` interfaces, plus in-memory storage for tests.
+- `write`, `edit`, `archive`, `forget`, `recall`, `search`, the index per scope, and the log.
+- `fromRoom()`, the default audience resolver:
+  - DM → that person;
+  - private channel → its members;
+  - public channel → company;
+  - web → that person;
+  - unknown → personal.
+- Small-tier grants: personal and company, with direct writes.
+
+*Done when:*
+- A note written from a DM is personal, even when company scope is requested (`narrowedFrom: "company"`).
+- A note citing a private channel and a public document is readable only by that channel's members.
+- An unknown source makes the note personal.
+- Recall in a channel returns only notes every member may read. Recall in a DM returns that person's notes plus company notes.
+- `forget` removes a personal note for its writer and refuses for anyone else (`not_owner`).
+- Every write and edit appends to the log.
+
+### M2. File storage (about 3 days)
+- `packages/files`: one markdown file per note, under `personal/<user>/`, `company/` (and `departments/<name>/` for M3), with a generated `index.md` per scope.
+- An append-only `log.md`, git commits per change when `git: true`, and grep search over bodies and titles.
+- A storage conformance suite, run against in-memory storage and files.
+
+*Done when:*
+- The conformance suite passes on files.
+- A person's edit to a file is picked up on the next read as a new version.
+- A file whose front matter was broken by hand is reported by `open-memory check`, not silently skipped.
+
+### M3. Team tier: departments, proposals, grants (about 4 days)
+- Department scopes, `propose`, `decide`.
+- Grants for `notes.approve:dept:<name>` and `notes.edit:company`.
+- The groups resolver read at read time.
+
+*Done when:*
+- A department note is readable by that department's members and nobody else.
+- Removing someone from the group takes away their access on the next request.
+- A proposal to a department needs a holder of the approve grant. Anyone else gets `not_granted`.
+- Approval can't widen past what the sources allow (`audience_too_wide`).
+- A rejected proposal stays personal to its proposer.
+- `grants` uses the same format as open-connect. A shared fixture file passes through both libraries' parsers.
+
+### M4. Postgres storage and full-text search (about 3 days)
+- `packages/pg`: the `open_memory` schema, migrations, the tables from design section 9, full-text search with `tsvector`, and `open-memory migrate`.
+
+*Done when:*
+- The conformance suite passes on Postgres.
+- Concurrent edits to one note: the second gets `stale_version`.
+- A read-only database role without a grant can't read the schema.
+
+### M5. Lint (about 3 days)
+- `lint`:
+  - re-read each cited source through the configured readers (a URI fetcher interface, with Quarry and open-connect-backed fetchers later);
+  - mark `stale` when a source changed or vanished;
+  - flag contradictions;
+  - propose merges;
+  - list notes with no sources.
+- Findings go to owners.
+- `open-memory lint` runs it from the CLI.
+
+*Done when:*
+- A changed source marks its note `stale`, and the finding names the source.
+- Lint never deletes or rewrites a note without a proposal.
+- Contradiction checking runs through a pluggable checker (a model call in production, a rule in tests), so the test stays deterministic.
+
+### M6. eve plug-in (about 4 days)
+- `packages/eve`:
+  - a memory provider for an eve memory slot that recalls with the turn's principal and room;
+  - tools `notes__search`, `notes__write`, `notes__propose`, `notes__approve`;
+  - the skill text (what deserves a note, what doesn't, always cite);
+  - a lint schedule.
+- Room mapping from eve's session: the Slack channel and its members, DM, web.
+- `examples/small-team`.
+
+Read eve's installed docs (`node_modules/eve/docs/memory`, `.../skills`, `.../schedules`) before writing it. Check eve's CHANGELOG for changes to the memory interface.
+
+*Done when:*
+- The provider recalls with the right room in a DM and in a channel.
+- Recalled notes arrive as user messages, never as system instructions.
+- A note marked untrusted is labelled on recall.
+- Manual check, with Dwight on the small tier in Slack:
+  - tell it a preference in a DM, and it's recalled next session;
+  - write a decision in a public channel, and it becomes a company note with the thread as its source;
+  - a DM-sourced note never shows up in a channel.
+
+### M7. Quarry plug-ins (about 4 days; needs Quarry work, below)
+- `packages/quarry`:
+  - `quarryAudience(client)`, from Quarry's document ACLs;
+  - `quarrySearch(client)`, over notes and sources;
+  - `quarryChanges(client)`, from Quarry sync events;
+  - `pushNotes(client)`, which indexes notes as a Quarry push source with their audience as ACL tokens.
+- **Quarry-side work** (a Quarry pull request, in its own repo, Go):
+  - an endpoint that returns the ACL tokens for a list of source URIs as seen by a principal, or "unknown";
+  - a change feed of document versions since a cursor;
+  - confirm that the push source accepts the notes' ACL tokens.
+
+*Done when:*
+- With a fake Quarry, a note citing a Quarry document inherits that document's audience.
+- A Quarry change marks the note stale within one feed poll.
+- A Quarry outage keeps new notes personal and never falls back to `fromRoom()`.
+- Manual check against a local Quarry (`docker compose up` in the Quarry repo): a note pushed to Quarry is found by a Quarry search only for people in its audience.
+
+### M8. Dwight on the team tier (about 2 days)
+- Dwight moves to Postgres and Quarry, with ServicePro's departments and leads in its access config.
+
+*Done when:* manual check in Slack:
+- A proposal from a Sales rep reaches the Sales lead as a Slack card.
+- Approving it makes the note readable to Sales and nobody else.
+- Changing the source document flags the note to its owner.
+
+**Total:** roughly 4 to 5 weeks of focused work. These are guesses, to be replaced with measured times as milestones land.
+
+## 6. Test harness
+
+- **`testing/rooms`:** builds DMs, public and private channels with members, and scheduled runs.
+- **`testing/groups`:** a groups resolver whose membership can change mid-test.
+- **`testing/fake-quarry`:** an HTTP server that implements the endpoints `packages/quarry` calls, with per-document ACLs and a change feed.
+- **The refusal table:** one table-driven test with a row per refusal code and per leak path:
+  - DM → channel;
+  - private → public;
+  - former group member;
+  - widening by approval;
+  - unknown source.
+- **Storage conformance suite:** run against in-memory storage, files and Postgres.
+- **No live model in tests.** Contradiction checking and summarisation are pluggable, with deterministic fakes in tests.
+
+## 7. Risks
+
+| Risk | What we do |
+|---|---|
+| Notes leak across audiences | The audience is computed, never an input. The leak paths are a test table that must stay green |
+| Notes go stale and mislead | Lint plus change events. Recall shows `checked_at` and marks `stale` notes |
+| The agent writes too much, or the wrong things | The skill says what deserves a note, and a write without sources is refused in the team tier |
+| eve's memory interface changes | Pin eve exactly. The adapter is one package, with its tests |
+| Quarry isn't ready when M7 starts | M1–M6 don't need Quarry. M7's Quarry work is a separate pull request in the Quarry repo |
+| The format of shared grants drifts from open-connect's | A shared fixture tested by both libraries (M3) |
+
+## 8. Open questions
+
+1. **A shared access package:** should groups and grants live in a tiny package both libraries import, instead of a shared format? Decide after M3, once both exist.
+2. **How the team tier lets people edit notes:** a small web page, or keep editing in git or Obsidian.
+3. **Retention and legal hold** for notes in the team tier.
+4. **License,** and whether to publish to npm.
