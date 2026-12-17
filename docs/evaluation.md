@@ -202,6 +202,15 @@ Cost columns come with every row.
 | **Nightly** (once there's CI with secrets) | L5 on the scenario library, under the spend cap |
 | **Release** | The full benchmark suite on the test split: no metric worse than the last release beyond its interval, and containment at 0 |
 
+**What runs today (M10).** `open-memory-bench gate <report.json>...` reads run reports and fails if any check fails:
+- a scenario, leak or OrgBench report has a failed case or any stored or recalled visibility violation, on any storage;
+- a QA report (LoCoMo, LongMemEval) finished no pass;
+- with `--baseline <dir>`, a QA report on the same suite and config scores worse than the baseline beyond both intervals, overall or in any category, or was run on a different dataset (checksum or question count);
+- a suite named in `--require` has no report;
+- a report was made from a tree with uncommitted changes.
+
+Every PR runs the gate in CI on the free suites (scenarios, leak and OrgBench dev, 3 seeds) against memory, files and Postgres. The release gate is a manual workflow (`.github/workflows/release-gate.yml`): it runs the free suites on the test split, then LoCoMo with open-memory on Haiku under a dollar cap you enter, and gates them against a baseline folder you name. It needs an `ANTHROPIC_API_KEY` repository secret; without one the LoCoMo step fails and nothing is spent. Commit its reports under `bench/releases/<version>/` so the next release has a baseline. The dev-split slice on PRs that touch recall, and the nightly L5 run, are not wired up yet; both need the secret.
+
 ## 9. How defaults are chosen
 
 Every default that is a number or a strategy is chosen by measurement:

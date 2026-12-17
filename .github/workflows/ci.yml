@@ -32,3 +32,11 @@ jobs:
       - run: pnpm build
       - name: example agent through eve (scripted model)
         run: pnpm --filter @open-memory/example-small-team exec tsc -p . && pnpm --filter @open-memory/example-small-team eval
+      - name: gate (every PR) - scenarios, leak and OrgBench dev on memory, files and Postgres
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: |
+          node packages/bench/dist/bin.js run scenarios --out /tmp/gate
+          node packages/bench/dist/bin.js run leak --seeds 3 --out /tmp/gate
+          node packages/bench/dist/bin.js run orgbench --split dev --seeds 3 --out /tmp/gate
+          node packages/bench/dist/bin.js gate /tmp/gate/*.json --require scenarios,leak,orgbench
