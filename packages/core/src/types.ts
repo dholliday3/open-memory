@@ -1,0 +1,77 @@
+/** Where a note lives and who governs it. Who reads it is its `audience`. */
+export type Scope = "personal" | "company" | `department:${string}`;
+
+export type NoteStatus = "draft" | "proposed" | "approved" | "stale" | "archived";
+
+/**
+ * A token that may read a note: `user:<email>`, `group:memory:<group>`, `group:<source>:<id>` or `public`.
+ * A reader holding any one of a note's tokens may read it.
+ */
+export type AudienceToken = string;
+
+/** One thing a note was based on. */
+export interface SourceRef {
+  /** A Slack thread, a document, an issue, or `conversation:<room>/<message>` for something said. */
+  uri: string;
+  /** ISO time the source was cited. */
+  citedAt: string;
+  /** A short quote of the evidence. */
+  excerpt?: string;
+  /** Came from an outside sender, another app or a web page; labelled on recall. */
+  untrusted?: boolean;
+  /** Who could read the source when it was cited; `"unknown"` when that couldn't be determined. */
+  audience?: AudienceToken[] | "unknown";
+  /** The source's version when last read (lint compares against it). */
+  seen?: string;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  scope: Scope;
+  audience: AudienceToken[];
+  /** Who answers for the note: `user:<email>` or `group:memory:<group>`. */
+  owner: string;
+  sources: SourceRef[];
+  entity?: string;
+  tags: string[];
+  validFrom: string;
+  invalidAt?: string;
+  supersededBy?: string;
+  status: NoteStatus;
+  pinned: boolean;
+  checkedAt?: string;
+  createdBy: string;
+  version: number;
+  body: string;
+}
+
+export interface Principal {
+  id: string;
+  /** Required: Quarry and audiences name people by email. */
+  email: string;
+  kind: "user" | "agent" | "app";
+}
+
+export type MemberKind = "member" | "guest" | "outside";
+
+export interface RoomMember {
+  principal: Principal;
+  /** Guests and outside (Slack Connect) users hold only their `user:` token. */
+  kind: MemberKind;
+}
+
+export type Room =
+  | { kind: "dm"; principal: Principal }
+  | { kind: "web"; principal: Principal }
+  | { kind: "channel"; id: string; visibility: "public" | "private"; members?: RoomMember[] }
+  | { kind: "scheduled"; owner: Principal; destination: Room };
+
+/** A source as given to a write: just its URI and evidence; the library stamps the time and audience. */
+export interface SourceInput {
+  uri: string;
+  /** Defaults to now. */
+  citedAt?: string;
+  excerpt?: string;
+  untrusted?: boolean;
+}
