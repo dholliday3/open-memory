@@ -62,7 +62,7 @@ Facts about the systems open-memory plugs into, and the decisions behind it, fro
   - GitHub Actions CI under `.github/`.
 
   Copy its setup rather than choosing new tools.
-- **Format conflict:** open-connect's design doc writes grants as `["group:engineering"]`, but Dwight and open-memory use bare group names (`["engineering"]`). Bring open-connect into line before its M2 lands, or record the decision here.
+- **Format conflict, left as is (Daniel, 2026-12-16):** open-connect's design writes grants as `["group:engineering"]`, while Dwight and open-memory use bare group names (`["engineering"]`). Don't change open-connect from here. The shared fixture with open-connect waits until someone reconciles the two.
 
 ## Connie, the reference
 

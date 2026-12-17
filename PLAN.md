@@ -189,7 +189,7 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 - A proposal to a department needs a holder of the approve grant. Anyone else gets `not_granted`.
 - Approval can't widen past what the sources allow (`audience_too_wide`).
 - A rejected proposal stays personal to its proposer.
-- `grants` uses the shape of Dwight's `config/access.ts` (bare group names). A shared fixture file passes through open-memory's parser, and through open-connect's once its M2 lands (see `docs/context.md` on the format conflict).
+- `grants` uses the shape of Dwight's `config/access.ts` (bare group names). A shared fixture file passes through open-memory's parser, and through open-connect's once the two formats are reconciled (`docs/context.md`; left as is on 2026-12-16).
 
 ### M4. Postgres storage and full-text search (about 3 days)
 - `packages/pg`: the `open_memory` schema, migrations, the tables from design section 9, full-text search with `tsvector`, and `open-memory migrate`.
