@@ -44,6 +44,12 @@ export interface Note {
   createdBy: string;
   version: number;
   body: string;
+  /**
+   * Who could read the conversation the note was written in, at the time. What was said there is one of
+   * the note's sources, so a promotion can't go past it. Missing on notes made by hand or before it existed;
+   * such notes can't be promoted.
+   */
+  origin?: AudienceToken[] | "unknown";
 }
 
 export interface Principal {

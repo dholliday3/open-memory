@@ -62,6 +62,7 @@ const KNOWN_KEYS = new Set([
   "checked_at",
   "created_by",
   "version",
+  "origin",
 ]);
 const SOURCE_KEYS = new Set(["uri", "cited_at", "excerpt", "untrusted", "audience", "seen"]);
 const isTokenList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isAudienceToken);
@@ -106,6 +107,11 @@ export function noteFromFrontMatter(fm: Record<string, unknown>, body: string, w
   opt("superseded_by", (v) => typeof v === "string" && v.length > 0, "must be a note id");
   opt("pinned", (v) => typeof v === "boolean", "must be true or false");
   opt("checked_at", isIso, "must be an ISO date");
+  opt(
+    "origin",
+    (v) => v === "unknown" || (isTokenList(v) && v.length > 0),
+    'must be a list of tokens or "unknown"',
+  );
 
   const sources: SourceRef[] = [];
   if (!Array.isArray(fm.sources)) {
@@ -164,6 +170,7 @@ export function noteFromFrontMatter(fm: Record<string, unknown>, body: string, w
   if (fm.invalid_at !== undefined) note.invalidAt = fm.invalid_at as string;
   if (fm.superseded_by !== undefined) note.supersededBy = fm.superseded_by as string;
   if (fm.checked_at !== undefined) note.checkedAt = fm.checked_at as string;
+  if (fm.origin !== undefined) note.origin = fm.origin as Note["origin"] & {};
   return note;
 }
 
@@ -194,6 +201,7 @@ export function frontMatterOf(note: Note): Record<string, unknown> {
   if (note.checkedAt !== undefined) fm.checked_at = note.checkedAt;
   fm.created_by = note.createdBy;
   fm.version = note.version;
+  if (note.origin !== undefined) fm.origin = note.origin;
   return fm;
 }
 

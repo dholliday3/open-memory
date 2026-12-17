@@ -20,6 +20,8 @@ export interface Proposal {
   targetScope: Scope;
   proposedBy: string;
   proposedAt: string;
+  /** The note's version when it was proposed. An edit after that makes the proposal stale. */
+  noteVersion?: number;
   decision?: "approve" | "reject";
   decidedBy?: string;
   decidedAt?: string;
