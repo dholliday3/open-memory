@@ -168,7 +168,7 @@ export function locomo(json: string): QaBenchmark {
     },
     notes: [
       "Prompts and scoring follow snap-research/locomo (gpt_utils.py, task_eval/evaluation.py) with one question per call.",
-      "The full-history prompt follows the official get_input_context layout (newest session first) but gives the whole history; the official script trims the oldest turns to fit a 16k-token window.",
+      "The full-history prompt follows the official get_input_context layout (newest session first) but gives the whole history; the official script fills a 16k-token window from the oldest session and drops the newer sessions that don't fit.",
       "Words are stemmed with the original Porter algorithm; NLTK's default adds a few extensions, so rare words can differ.",
     ],
   };

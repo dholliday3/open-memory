@@ -253,6 +253,7 @@ describe("model suites on a scripted model", () => {
         "--data=/tmp/x/lme.json",
         "--note",
         "https://user:pw@example.test/path",
+        "postgres://h/db?password=secret",
       ]),
     ).toEqual([
       "--database-url=<database-url>",
@@ -261,6 +262,7 @@ describe("model suites on a scripted model", () => {
       "--data=lme.json",
       "--note",
       "https://example.test/path",
+      "<database-url>",
     ]);
   });
 

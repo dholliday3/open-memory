@@ -286,7 +286,12 @@ async function runCommand(argv: string[], world: RunEnvironment): Promise<number
     const existing = made.get(id);
     if (existing) return existing;
     // The override prices the answering model only; a judge or writer on another model keeps list prices.
-    const prices = (id === modelId ? priceOverride : undefined) ?? pricesFor(id);
+    // An override keeps the list's dearer long-prompt tier, so the cap never underprices a long prompt.
+    const listed = pricesFor(id);
+    const prices =
+      id === modelId && priceOverride
+        ? { ...priceOverride, ...(listed?.above ? { above: listed.above } : {}) }
+        : listed;
     if (!prices)
       throw new UsageError(
         id === modelId
@@ -469,6 +474,7 @@ export function redactArgs(argv: string[]): string[] {
     if (a.startsWith("--database-url=")) return "--database-url=<database-url>";
     if (prev === "--data") return basename(a);
     if (a.startsWith("--data=")) return `--data=${basename(a.slice("--data=".length))}`;
+    if (/^postgres(ql)?:\/\//.test(a)) return "<database-url>";
     return a.replace(/:\/\/[^/@\s]*@/g, "://");
   });
 }
