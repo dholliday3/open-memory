@@ -37,3 +37,4 @@ await memory.write({ principal, room: dm, title: "Summary first", body, sources,
 | Quarry | What's true in our systems? | Reads |
 | open-connect | How does the agent reach a tool? | Actions |
 | open-memory | What has the agent learned working with us? | What's remembered, and who it's recalled for |
+| [open-inbox](https://github.com/dholliday3/open-inbox) | What happened that the agent should act on? | Which events reach a turn, and what goes out |
