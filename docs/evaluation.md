@@ -178,17 +178,20 @@ Cost columns come with every row.
 
 `packages/bench` is private and never published. It holds:
 - the scenario runner, the adapters, the baselines, OrgBench's generator, and the judges;
-- the command `open-memory-bench run <suite> --config <file> --model <id> --seeds 3 --budget-usd 20`.
+- the command `open-memory-bench run <suite> --model <id> --seeds 3 --budget-usd 20`.
 
 **Spend:**
 - Every run has a dollar cap and stops cleanly when it hits it.
-- Model calls go through the AI SDK and the AI Gateway, so any model works.
-- `anthropic/claude-haiku-5.5` is the default for live runs. A frontier model is a spot-check.
+- Model calls go through the Anthropic SDK by default, or the AI Gateway (`--provider gateway`) for other models.
+- Claude Haiku 5.5 is the default for live runs. A frontier model is a spot-check.
+- `--dry-run` prices a run's worst case before anything is spent.
 
 **Results:**
 - Each run writes `bench/results/<date>-<suite>-<config>.json` and a Markdown report.
 - The report names the model, judge, dataset versions, seeds, cost and git commit.
 - Results are committed, and datasets aren't.
+
+**What runs today (M9).** The free suites (`scenarios`, `leak`, `orgbench`) on memory, files and Postgres, with their reports in `bench/results/`. The LoCoMo and LongMemEval S adapters with the official prompts and scoring, against four systems: no memory, full replay, BM25 over turns, and open-memory on the small tier. These have been tested against scripted models only; no paid run has been made. Not built yet: MemoryAgentBench, BEAM, MERIT and PiSAs; the `fileMemory()`, vector RAG and Mem0 baselines; OrgBench's hand-curated core and four of its categories; and the human check of the judge. [packages/bench/README.md](../packages/bench/README.md) has the commands and what a run costs.
 
 ## 8. Gates
 
