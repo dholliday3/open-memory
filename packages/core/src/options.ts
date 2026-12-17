@@ -100,7 +100,7 @@ export interface OpenMemoryOptions {
   };
 }
 
-const LINT_CHECKS: readonly LintCheck[] = [
+export const LINT_CHECKS: readonly LintCheck[] = [
   "stale",
   "contradictions",
   "duplicates",
@@ -115,6 +115,10 @@ export interface ResolvedOptions {
   groupsOf: GroupsResolver;
   /** Looks a person up by email in `people`, when given. */
   personByEmail: (email: string) => Person | undefined;
+  /** The `people` key of the person with this email, when `people` is given. */
+  personIdByEmail: (email: string) => string | undefined;
+  /** Whether `people` was given (rather than a `groups` function). */
+  hasPeople: boolean;
   grants: Grants;
   tier: Tier;
   departments: string[];
@@ -462,8 +466,11 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
 
   // People are matched by email only: a principal's id comes from the chat platform and can't vouch for them.
   const byEmail = new Map<string, Readonly<Person>>();
-  for (const p of Object.values(o.people ?? {}))
+  const idByEmail = new Map<string, string>();
+  for (const [id, p] of Object.entries(o.people ?? {})) {
     byEmail.set(p.email.toLowerCase(), deepFreeze(structuredClone(p)));
+    idByEmail.set(p.email.toLowerCase(), id);
+  }
   const groupsFn = o.groups;
   const groupsOf: GroupsResolver = o.people
     ? (principal) => {
@@ -487,6 +494,8 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     storage: o.storage,
     groupsOf,
     personByEmail: (email) => byEmail.get(email.toLowerCase()),
+    personIdByEmail: (email) => idByEmail.get(email.toLowerCase()),
+    hasPeople: o.people !== undefined,
     // Explicit grants override the preset key by key; set a key to [] to take a preset grant away.
     grants: deepFreeze(structuredClone({ ...presetGrants(t), ...(o.grants ?? {}) })),
     tier: t,

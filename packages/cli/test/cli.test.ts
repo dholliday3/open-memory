@@ -64,3 +64,36 @@ describe("open-memory migrate", () => {
     await db.query(`drop schema "${schema}" cascade`);
   });
 });
+
+describe("open-memory lint", () => {
+  const config = join(import.meta.dirname, "fixtures/lint.config.ts");
+
+  it("runs lint with the config file's options, prints each finding and exits 1", async () => {
+    const c = capture();
+    expect(await main(["lint", "--config", config], c.io)).toBe(1);
+    const out = c.out.join("\n");
+    expect(out).toContain("user:ana@acme.test  stale  refunds");
+    expect(out).toContain("doc:refunds, which changed");
+    expect(out).toContain("user:ana@acme.test  orphans  loose");
+    expect(out).toContain("2 findings; 1 marked stale; 0 archived. Skipped: contradictions.");
+    const mod = await import(config);
+    expect(mod.closed).toBe(true);
+  });
+
+  it("runs only the checks asked for, and prints JSON", async () => {
+    const c = capture();
+    expect(await main(["lint", "--config", config, "--check", "orphans", "--json"], c.io)).toBe(1);
+    const result = JSON.parse(c.out.join("\n"));
+    expect(result.findings.map((f: { check: string }) => f.check)).toEqual(["orphans"]);
+    expect(result.markedStale).toEqual([]);
+  });
+
+  it("explains a missing config or a bad flag", async () => {
+    let c = capture();
+    expect(await main(["lint", "--config", "/nowhere/x.ts"], c.io)).toBe(2);
+    expect(c.err.join("\n")).toContain("Config file /nowhere/x.ts not found.");
+    c = capture();
+    expect(await main(["lint", "--check", "spelling"], c.io)).toBe(2);
+    expect(c.err.join("\n")).toContain("--check takes one of stale");
+  });
+});

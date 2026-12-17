@@ -1,4 +1,5 @@
 import type { LogEntry, Proposal } from "./interfaces.js";
+import type { LintInput, LintResult } from "./lint.js";
 import {
   type DecideInput,
   type DecideResult,
@@ -46,6 +47,8 @@ export interface OpenMemory {
   index(input: { principal: Principal; room: Room }): Promise<IndexResult>;
   /** The append-only log, oldest first. */
   log(): Promise<LogEntry[]>;
+  /** Re-checks notes against their sources and each other; findings go to owners. Run it on a schedule. */
+  lint(input: LintInput): Promise<LintResult>;
   /** Subscribes to telemetry events. Returns a function that unsubscribes. */
   on(event: MemoryEvent, handler: (payload: Record<string, unknown>) => void): () => void;
 }
@@ -77,6 +80,7 @@ export function openMemory(options: OpenMemoryOptions): OpenMemory {
     search: (input) => ops.search(input),
     index: (input) => ops.index(input),
     log: () => ops.readLog(),
+    lint: (input) => ops.lint(input),
     on(event, handler) {
       const set = handlers.get(event) ?? new Set();
       handlers.set(event, set);
