@@ -18,7 +18,11 @@ import {
 import { type OpenMemoryOptions, type ResolvedOptions, resolveOptions } from "./options.js";
 import type { Note, Principal, Room } from "./types.js";
 
-export type MemoryEvent = "write" | "recall" | "refusal" | "lint";
+/**
+ * `write`: a note was written or edited. `change`: a note was proposed, decided, archived, forgotten or marked
+ * stale, with `{ noteId, action }`. Plug-ins that mirror notes elsewhere (Quarry) listen to both.
+ */
+export type MemoryEvent = "write" | "change" | "recall" | "refusal" | "lint";
 
 export interface OpenMemory {
   /** The options after validation and the tier preset. Frozen; the objects you passed in are not. */
@@ -49,6 +53,8 @@ export interface OpenMemory {
   log(): Promise<LogEntry[]>;
   /** Re-checks notes against their sources and each other; findings go to owners. Run it on a schedule. */
   lint(input: LintInput): Promise<LintResult>;
+  /** Reads the `changes` feed since the last poll and marks notes stale; see the `changes` option. App only. */
+  pollChanges(input: { principal: Principal }): Promise<LintResult>;
   /** Subscribes to telemetry events. Returns a function that unsubscribes. */
   on(event: MemoryEvent, handler: (payload: Record<string, unknown>) => void): () => void;
 }
@@ -81,6 +87,7 @@ export function openMemory(options: OpenMemoryOptions): OpenMemory {
     index: (input) => ops.index(input),
     log: () => ops.readLog(),
     lint: (input) => ops.lint(input),
+    pollChanges: (input) => ops.pollChanges(input),
     on(event, handler) {
       const set = handlers.get(event) ?? new Set();
       handlers.set(event, set);

@@ -1,0 +1,20 @@
+{
+  "name": "@open-memory/quarry",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "UNLICENSED",
+  "description": "Quarry plug-ins for open-memory: audiences from document ACLs, search, a change feed and notes pushed into Quarry.",
+  "exports": {
+    ".": {
+      "@open-memory/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@open-memory/core": "workspace:*"
+  }
+}

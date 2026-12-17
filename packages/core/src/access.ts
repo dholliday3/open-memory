@@ -46,17 +46,42 @@ export class Access {
     return found;
   }
 
+  /**
+   * Tokens from the `tokens` option (a source system's ACL tokens). `public`, `group:memory:` and other
+   * people's `user:` tokens are dropped: only the access config grants those. A failure gives none.
+   */
+  private async extraTokensOf(p: Principal): Promise<AudienceToken[]> {
+    if (!this.config.tokens) return [];
+    try {
+      const tokens = await this.config.tokens(p);
+      if (!Array.isArray(tokens)) throw new Error("tokens(principal) must return a list of tokens");
+      const own = userToken(p.email);
+      return tokens.filter(
+        (t): t is AudienceToken =>
+          typeof t === "string" &&
+          t.length > 0 &&
+          t !== "public" &&
+          !t.startsWith("group:memory:") &&
+          (!t.startsWith("user:") || userToken(t.slice(5)) === own),
+      );
+    } catch (error) {
+      this.config.logger.warn?.("tokens lookup failed", { principal: actorOf(p), error: String(error) });
+      return [];
+    }
+  }
+
   tokensOf(p: Principal): Promise<Set<AudienceToken>> {
     if (this.guests.has(p.email.toLowerCase())) return Promise.resolve(new Set([userToken(p.email)]));
     const key = `${p.kind}:${p.id}:${p.email.toLowerCase()}`;
     let found = this.cache.get(key);
     if (!found) {
-      found = this.groupsOf(p).then((groups) => {
+      found = Promise.all([this.groupsOf(p), this.extraTokensOf(p)]).then(([groups, extra]) => {
         const tokens = new Set<AudienceToken>([userToken(p.email)]);
         if (groups.includes("everyone")) {
           tokens.add("public");
           for (const g of groups) tokens.add(`group:memory:${g}`);
         }
+        for (const t of extra) tokens.add(t);
         return tokens;
       });
       this.cache.set(key, found);
@@ -81,9 +106,11 @@ export class Access {
       return false;
     }
     if (t.startsWith("user:")) {
+      // One person: covered when they hold any of the audience's tokens.
       const held = await this.tokensOfEmail(t.slice(5));
-      for (const a of set) if (a.startsWith("group:memory:") && held.has(a)) return true;
+      for (const a of set) if (held.has(a)) return true;
     }
+    // Any other token is a group whose members open-memory can't list: covered only by itself (above).
     return false;
   }
 

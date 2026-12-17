@@ -1,0 +1,144 @@
+import type {
+  AudienceResolver,
+  AudienceToken,
+  ChangeFeed,
+  Search,
+  SourceReader,
+  TokensResolver,
+} from "@open-memory/core";
+import { roomKey } from "@open-memory/core";
+import type { QuarryClient, QuarryLookup } from "./client.js";
+
+/** Where `pushNotes` points each note in Quarry, and how `quarrySearch` reads the note id back. */
+export const NOTE_URL_PREFIX = "open-memory://notes/";
+
+export interface QuarryAudienceOptions {
+  /**
+   * Email domains whose `domain:<d>` token means "every company member" (Drive's "anyone at acme.com").
+   * Such a document can then back a company note. Leave it out if contractors or guests get company emails.
+   */
+  companyDomains?: string[];
+}
+
+/**
+ * Who may read each source, from Quarry's ACLs as the writer sees them. What was said in the current room
+ * gets the room's audience, as with `fromRoom()`. Any other source Quarry can't answer for (not indexed, not
+ * readable by the writer, or Quarry down) is unknown, and the note stays personal: this never falls back to
+ * guessing from the room.
+ */
+export function quarryAudience(client: QuarryClient, options: QuarryAudienceOptions = {}): AudienceResolver {
+  const domains = new Set((options.companyDomains ?? []).map((d) => d.toLowerCase()));
+  const toAudience = (l: QuarryLookup | undefined, writer: string): AudienceToken[] | "unknown" => {
+    if (!l?.found || l.acl.length === 0) return "unknown";
+    const tokens = l.acl.map((t) => {
+      const lower = t.toLowerCase();
+      if (lower.startsWith("domain:") && domains.has(lower.slice(7))) return "public";
+      return lower.startsWith("user:") ? lower : t;
+    });
+    // Quarry found it as the writer, so the writer reads it, even when `tokens` can't say how.
+    return [...new Set([...tokens, `user:${writer.toLowerCase()}`])];
+  };
+  return {
+    async audienceOf(sources, context) {
+      const here = `conversation:${roomKey(context.room)}`;
+      const inRoom = (uri: string) => uri === here || uri.startsWith(`${here}/`);
+      const ask = [
+        ...new Set(sources.map((s) => s.uri).filter((u) => !inRoom(u) && !u.startsWith("conversation:"))),
+      ];
+      const found = new Map<string, QuarryLookup>();
+      if (ask.length > 0)
+        try {
+          for (const l of await client.lookup(ask, context.principal.email)) found.set(l.uri, l);
+        } catch {
+          // Quarry is down or answered badly: every document is unknown, so the note stays personal.
+        }
+      return sources.map((s) =>
+        inRoom(s.uri) ? context.roomAudience : toAudience(found.get(s.uri), context.principal.email),
+      );
+    },
+  };
+}
+
+export interface QuarrySearchOptions {
+  /** The push source notes go to. Default `memory`. */
+  source?: string;
+  /** Used when Quarry fails, for example the storage itself (`pgStorage(...)`). Without it, recall finds nothing by search while Quarry is down. */
+  fallback?: Search;
+}
+
+/**
+ * Searches notes through Quarry (hybrid keyword and vector search) as the person asking. Quarry finds notes
+ * `pushNotes` indexed; open-memory checks every hit against the room again, as with any search.
+ */
+export function quarrySearch(client: QuarryClient, options: QuarrySearchOptions = {}): Search {
+  const source = options.source ?? "memory";
+  return {
+    async search(query) {
+      try {
+        if (!query.principal) throw new Error("quarrySearch needs the asking principal");
+        const results = await client.search(
+          { query: query.text, limit: Math.min(Math.max(1, query.limit), 50), sources: [source] },
+          query.principal.email,
+        );
+        const hits = [];
+        for (const r of results)
+          if (r.url?.startsWith(NOTE_URL_PREFIX))
+            hits.push({ id: decodeURIComponent(r.url.slice(NOTE_URL_PREFIX.length)), score: r.score });
+        return hits;
+      } catch (error) {
+        if (options.fallback) return options.fallback.search(query);
+        throw error;
+      }
+    },
+  };
+}
+
+/** Quarry's document changes as open-memory's `changes` feed: `memory.pollChanges()` marks citing notes stale. */
+export function quarryChanges(client: QuarryClient, options: { pageSize?: number } = {}): ChangeFeed {
+  return {
+    async changes(cursor) {
+      return client.changes(cursor, options.pageSize ?? 500);
+    },
+  };
+}
+
+/**
+ * Re-reads a cited document for lint, as the note's owner: its Quarry version, or missing when it's gone or
+ * the owner can no longer read it. Conversation sources aren't Quarry's, so they're left to others.
+ */
+export function quarrySources(client: QuarryClient): SourceReader {
+  return {
+    async read(uri, { runAs }) {
+      if (uri.startsWith("conversation:")) return undefined;
+      const [l] = await client.lookup([uri], runAs.email);
+      if (!l?.found) return { missing: true };
+      const version = l.version ?? l.updatedAt;
+      return version === undefined ? undefined : { version };
+    },
+  };
+}
+
+/**
+ * The ACL tokens each person holds in Quarry, for open-memory's `tokens` option, cached for `ttlMs`
+ * (default a minute) so a busy channel doesn't ask Quarry for every member on every turn.
+ */
+export function quarryTokens(
+  client: QuarryClient,
+  options: { ttlMs?: number; now?: () => number } = {},
+): TokensResolver {
+  const ttl = options.ttlMs ?? 60_000;
+  const now = options.now ?? Date.now;
+  const cache = new Map<string, { at: number; tokens: Promise<string[]> }>();
+  return (principal) => {
+    const key = principal.email.toLowerCase();
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < ttl) return hit.tokens;
+    const tokens = client.tokens(principal.email);
+    cache.set(key, { at: now(), tokens });
+    // A failure isn't kept: the next call asks again.
+    tokens.catch(() => {
+      if (cache.get(key)?.tokens === tokens) cache.delete(key);
+    });
+    return tokens;
+  };
+}

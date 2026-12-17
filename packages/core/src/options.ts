@@ -15,6 +15,7 @@ import type {
   Search,
   SourceReader,
   Storage,
+  TokensResolver,
   Tracer,
 } from "./interfaces.js";
 import type { Note, Principal, Room } from "./types.js";
@@ -52,6 +53,13 @@ export interface OpenMemoryOptions {
   storage: Storage;
   people?: Record<string, Person>;
   groups?: GroupsResolver;
+  /**
+   * Tokens a person holds in a system notes' sources come from, such as Quarry's ACL tokens
+   * (`group:slack:C0123`, `domain:acme.com`). They let a note whose audience came from a document's ACL be
+   * read by the people who can read that document. Never `public` or `group:memory:…`, which only the access
+   * config grants; those are dropped. A lookup that fails gives no extra tokens.
+   */
+  tokens?: TokensResolver;
   grants?: Grants;
   tier?: Tier;
   departments?: string[];
@@ -113,6 +121,7 @@ const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 export interface ResolvedOptions {
   storage: Storage;
   groupsOf: GroupsResolver;
+  tokens: TokensResolver | undefined;
   /** Looks a person up by email in `people`, when given. */
   personByEmail: (email: string) => Person | undefined;
   /** The `people` key of the person with this email, when `people` is given. */
@@ -176,6 +185,7 @@ const TOP_KEYS = [
   "storage",
   "people",
   "groups",
+  "tokens",
   "grants",
   "tier",
   "departments",
@@ -338,7 +348,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
       }
   }
 
-  for (const key of ["members", "ids", "clock"] as const)
+  for (const key of ["members", "ids", "clock", "tokens"] as const)
     if (o[key] !== undefined && !isFn(o[key])) fail(key, "must be a function");
   if (o.audience !== undefined && !(isObj(o.audience) && isFn(o.audience.audienceOf)))
     fail("audience", "must have an audienceOf(sources, context) method");
@@ -493,6 +503,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
   return Object.freeze<ResolvedOptions>({
     storage: o.storage,
     groupsOf,
+    tokens: o.tokens,
     personByEmail: (email) => byEmail.get(email.toLowerCase()),
     personIdByEmail: (email) => idByEmail.get(email.toLowerCase()),
     hasPeople: o.people !== undefined,
