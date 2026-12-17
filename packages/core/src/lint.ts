@@ -1,4 +1,4 @@
-import { Access, actorOf } from "./access.js";
+import { Access, actorOf, normalize } from "./access.js";
 import type {
   Assistant,
   Contradiction,
@@ -159,7 +159,7 @@ async function deliver(
     let ok = true;
     for (const id of f.noteIds) {
       const n = byId.get(id);
-      if (!n || !(await access.covers(n.audience, f.owner))) ok = false;
+      if (!n || !(await access.readsNow(n.audience, f.owner))) ok = false;
     }
     if (ok) deliverable.push(f);
     else result.undelivered.push({ check: f.check, noteIds: f.noteIds, owner: f.owner });
@@ -454,9 +454,7 @@ async function staleReminders(ctx: LintContext, notes: Note[], result: LintResul
 
 /** Audience as canRead compares it, so two notes with this key are read by exactly the same people. */
 function audienceKey(audience: readonly string[]): string {
-  const norm = audience.map((t) =>
-    t === "group:memory:everyone" ? "public" : t.startsWith("user:") ? t.toLowerCase() : t,
-  );
+  const norm = audience.map(normalize);
   return JSON.stringify([...new Set(norm)].sort());
 }
 

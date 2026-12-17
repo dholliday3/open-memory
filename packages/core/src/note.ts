@@ -34,6 +34,20 @@ const isIso = isIsoDate;
 export function isAudienceToken(v: unknown): v is string {
   if (v === "public") return true;
   if (typeof v !== "string") return false;
+  if (v.startsWith("all:")) {
+    // An all-of token: a JSON list of two or more other tokens, all of which a reader must hold.
+    let parts: unknown;
+    try {
+      parts = JSON.parse(v.slice(4));
+    } catch {
+      return false;
+    }
+    return (
+      Array.isArray(parts) &&
+      parts.length >= 2 &&
+      parts.every((p) => typeof p === "string" && !p.startsWith("all:") && isAudienceToken(p))
+    );
+  }
   if (v.startsWith("user:")) return /^[^\s@]+@[^\s@]+$/.test(v.slice(5));
   const m = /^group:([a-z0-9][a-z0-9_-]*):(\S+)$/.exec(v);
   if (!m) return false;

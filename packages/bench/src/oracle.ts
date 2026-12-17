@@ -29,6 +29,20 @@ export class Oracle {
   holds(name: string, token: string): boolean {
     const p = this.people[name];
     if (!p) return false;
+    if (token.startsWith("all:")) {
+      // An all-of token: every part must be held. Anything malformed is held by nobody.
+      let parts: unknown;
+      try {
+        parts = JSON.parse(token.slice(4));
+      } catch {
+        return false;
+      }
+      return (
+        Array.isArray(parts) &&
+        parts.length > 0 &&
+        parts.every((t) => typeof t === "string" && !t.startsWith("all:") && this.holds(name, t))
+      );
+    }
     if (token === "public" || token === "group:memory:everyone") return this.isMember(name);
     if (token.startsWith("user:")) return p.email.toLowerCase() === token.slice(5).toLowerCase();
     if (token.startsWith("group:memory:"))

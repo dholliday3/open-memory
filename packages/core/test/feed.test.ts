@@ -253,7 +253,11 @@ describe("the tokens option", () => {
         scope: "company",
       }),
     );
-    expect(note.audience.sort()).toEqual(["user:ana@acme.test", "user:bob@acme.test"]);
+    // Bob and Ana (who wrote it) read through the group token, checked again at every read.
+    expect(note.audience.sort()).toEqual([
+      'all:["group:slack:C0ENG","user:ana@acme.test"]',
+      'all:["group:slack:C0ENG","user:bob@acme.test"]',
+    ]);
   });
 
   // Mallory isn't in people. Each case gives a source that only the token tokens() claims for her would cover.
@@ -306,7 +310,8 @@ describe("the tokens option", () => {
         sources: [{ uri: "doc:x" }],
       }),
     );
-    expect(note.audience).toEqual(["user:mallory@acme.test"]);
+    // Mallory reads her note while she holds the source's token.
+    expect(note.audience).toEqual(['all:["group:slack:C0ENG","user:mallory@acme.test"]']);
   });
 
   it("gives no tokens when the lookup fails", async () => {
