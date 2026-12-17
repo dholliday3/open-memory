@@ -24,15 +24,15 @@ Facts about the systems open-memory plugs into, and the decisions behind it, fro
 
 ## Dwight, the first adopter
 
-- **Where:** ServicePro's Dwight isn't on ServicePro `main` yet. It lives on branches `feat/dwight`, `feat/dwight-access-config`, `feat/dwight-connections` and others. The latest worktree is `~/workspace/projects/servicepro/.claude/worktrees/dwight-4`. Check `git branch -a | grep dwight` for the current branch.
+- **Where:** ServicePro's Dwight isn't on ServicePro `main` yet. It lives on feature branches; check `git branch -a | grep dwight` for the current one.
 - **Access config:** `apps/dwight/config/access.ts` holds:
   - `people`, keyed by Slack user id with `groups` and `name`;
   - `tools`, mapping each tool to its capability;
   - `grants`, mapping each capability to bare group names.
 
   open-memory's grants follow this shape (design section 4).
-- **People:** two, Daniel (`U0BL3QV41C6`) and Tim (`U09NN3UBNDB`), both in `admins`. So Dwight starts on the small tier. The team tier's checks with departments (M8) need fake groups or more people; say so rather than skipping them.
-- **Where to test in Slack:** #dwight-lab (`C0CSZTVV91V`, ServicePro workspace) or a DM with Dwight. Nowhere else.
+- **People:** two, Daniel and Tim, both in `admins`. So Dwight starts on the small tier. The team tier's checks with departments (M8) need fake groups or more people; say so rather than skipping them.
+- **Where to test in Slack:** #dwight-lab (ServicePro workspace) or a DM with Dwight. Nowhere else.
 - **Its rules** (`apps/dwight/AGENTS.md`):
   - official SDKs and MCP servers over glue code;
   - access lives in config, never in a handler;

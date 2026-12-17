@@ -61,7 +61,7 @@ open-memory and open-connect read **one access config**, in the shape Dwight alr
 
 ```ts
 people: {
-  U0BL3QV41C6: { name: "Daniel", email: "daniel@example.com", groups: ["admins", "dept-eng"] },
+  U0DANIEL: { name: "Daniel", email: "daniel@example.com", groups: ["admins", "dept-eng"] },
 },
 grants: {
   "notes.write:personal":     ["everyone"],

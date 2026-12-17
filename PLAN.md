@@ -241,7 +241,7 @@ Pin eve to Dwight's version (`1.16.0` on 2026-12-16), and check its CHANGELOG fo
 - A note marked untrusted is labelled on recall.
 - Manual check, with Dwight on the small tier in Slack:
   - tell it a preference in a DM, and it's recalled next session;
-  - write a decision in #dwight-lab (`C0CSZTVV91V`, ServicePro workspace; the only channel allowed), and it becomes a company note with the thread as its source;
+  - write a decision in #dwight-lab (ServicePro workspace; the only channel allowed), and it becomes a company note with the thread as its source;
   - a DM-sourced note never shows up in a channel.
 
 ### M7. Quarry plug-ins (about 4 days; needs Quarry work, below)

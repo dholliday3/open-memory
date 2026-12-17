@@ -2,7 +2,7 @@
   "name": "@open-memory/eve",
   "version": "0.1.0",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "description": "open-memory as an eve memory slot: recall by room, notes tools, skill text and a lint schedule.",
   "exports": {
     ".": {
