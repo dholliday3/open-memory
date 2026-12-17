@@ -4,7 +4,7 @@ Memory for AI agents as notes people can read and fix: written on purpose, with 
 
 It's a TypeScript library. A small team runs it on a folder of markdown in git; a bigger company runs it on Postgres with Quarry. It plugs into eve as a memory provider, tools, a skill and a lint schedule, and shares its access config with [open-connect](https://github.com/dholliday3/open-connect).
 
-**Status:** being built, milestone by milestone (see PLAN.md). Done so far: the note format and options (M0), the core operations over in-memory storage (M1), and the scenario runner with its leak suite (M1e).
+**Status:** being built, milestone by milestone (see PLAN.md). Done so far: the note format and options (M0), the core operations over in-memory storage (M1), the scenario runner with its leak suite (M1e), and file storage with git history and `open-memory check` (M2).
 
 - [docs/design.md](docs/design.md): what it is, how it works, and why.
 - [PLAN.md](PLAN.md): the public API, and milestones M0–M10, each with how it's proven.
