@@ -35,3 +35,32 @@ describe("open-memory check", () => {
     expect(c.err.join("\n")).toContain('Unknown command "nope"');
   });
 });
+
+const databaseUrl = process.env.OPEN_MEMORY_TEST_DATABASE_URL;
+
+describe("open-memory migrate", () => {
+  it("needs DATABASE_URL and a well-formed schema flag", async () => {
+    let c = capture();
+    expect(await main(["migrate"], c.io, {})).toBe(2);
+    expect(c.err.join("\n")).toContain("DATABASE_URL");
+    c = capture();
+    expect(await main(["migrate", "--schema"], c.io, {})).toBe(2);
+  });
+
+  it.skipIf(!databaseUrl)("creates the tables once, then reports them up to date", async () => {
+    const schema = `om_cli_${Date.now().toString(36)}`;
+    const env = { DATABASE_URL: databaseUrl };
+    let c = capture();
+    expect(await main(["migrate", "--schema", schema], c.io, env)).toBe(0);
+    expect(c.out.join("\n")).toBe(`${schema}: applied migration 1.`);
+    c = capture();
+    expect(await main(["migrate", "--schema", schema], c.io, env)).toBe(0);
+    expect(c.out.join("\n")).toBe(`${schema} is up to date.`);
+    c = capture();
+    expect(await main(["migrate", "--schema", "Bad-Name"], c.io, env)).toBe(1);
+    expect(c.err.join("\n")).toContain("schema must be lowercase");
+    const { pool } = await import("../../pg/test/helpers.js");
+    const db = pool();
+    await db.query(`drop schema "${schema}" cascade`);
+  });
+});

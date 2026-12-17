@@ -252,5 +252,22 @@ export function storageConformance(
       ]);
       expect(await s.search({ text: "floor", readers: [ana], limit: 1 })).toHaveLength(1);
     });
+
+    it("matches audience tokens as canRead does", async () => {
+      const s = await make();
+      if (!s.search) return;
+      const note = (id: string, audience: string[]) =>
+        sampleNote({ id, scope: "company", audience, title: `Floor ${id}`, body: "Floor." });
+      await s.create(note("group", ["group:slack:C0Fin"]));
+      await s.create(note("everyone", ["group:memory:everyone"]));
+      await s.create(note("user", ["user:Ana@Acme.test"]));
+      const ids = async (readers: string[][]) =>
+        (await s.search?.({ text: "floor", readers, limit: 10 }))?.map((h) => h.id).sort();
+      // Group names are compared exactly; user emails ignore case; everyone is public.
+      expect(await ids([["group:slack:c0fin"]])).toEqual([]);
+      expect(await ids([["group:slack:C0Fin"]])).toEqual(["group"]);
+      expect(await ids([["public"]])).toEqual(["everyone"]);
+      expect(await ids([["user:ana@acme.test"]])).toEqual(["user"]);
+    });
   });
 }

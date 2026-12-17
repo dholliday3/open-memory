@@ -1,0 +1,224 @@
+import { randomBytes } from "node:crypto";
+import { fromRoom, isRefusal, openMemory, type Storage } from "@open-memory/core";
+import pg from "pg";
+import { describe, expect, it } from "vitest";
+import { checkSchemaName, migrate, postgres } from "../src/index.js";
+import { databaseUrl, freshSchema, pool } from "./helpers.js";
+
+const ana = { id: "U-ana", email: "ana@acme.test", kind: "user" as const };
+const people = { "U-ana": { name: "Ana", email: "ana@acme.test", groups: ["admins"] } };
+
+describe("schema names", () => {
+  it("accepts only plain lowercase names", () => {
+    expect(checkSchemaName("open_memory")).toBe("open_memory");
+    for (const bad of ['x"; drop table y; --', "Open", "1abc", "", "a".repeat(64)])
+      expect(() => checkSchemaName(bad)).toThrow();
+    expect(() => postgres({} as pg.Pool, { schema: 'a"b' })).toThrow();
+    for (const reserved of ["public", "information_schema", "pg_catalog", "pg_anything"])
+      expect(() => checkSchemaName(reserved)).toThrow(/pick a schema of its own/);
+  });
+});
+
+describe.skipIf(!databaseUrl)("postgres storage", () => {
+  const db = databaseUrl ? pool() : (undefined as unknown as pg.Pool);
+
+  it("migrates once, and two processes migrating at once apply each step once", async () => {
+    const schema = `om_test_${randomBytes(5).toString("hex")}`;
+    const [a, b] = await Promise.all([migrate(pool(), { schema }), migrate(pool(), { schema })]);
+    expect([...a, ...b].sort()).toEqual([1]);
+    expect(await migrate(db, { schema })).toEqual([]);
+    await db.query(`drop schema "${schema}" cascade`);
+  });
+
+  it("refuses a schema another app already keeps tables in", async () => {
+    const schema = `om_test_${randomBytes(5).toString("hex")}`;
+    await db.query(`create schema "${schema}"`);
+    await db.query(`create table "${schema}".orders (id int)`);
+    await db.query(`grant usage on schema "${schema}" to public`);
+    try {
+      await expect(migrate(db, { schema })).rejects.toThrow(/didn't make/);
+      const { rows } = await db.query("select has_schema_privilege('pg_monitor', $1, 'usage') as usage", [
+        schema,
+      ]);
+      expect(rows[0].usage).toBe(true);
+    } finally {
+      await db.query(`drop schema "${schema}" cascade`);
+    }
+  });
+
+  it("refuses a schema newer than it knows", async () => {
+    const schema = await freshSchema(db);
+    await db.query(`insert into "${schema}".schema_migrations (version, name) values (999, 'future')`);
+    await expect(migrate(db, { schema })).rejects.toThrow(/newer than this open-memory knows/);
+  });
+
+  it("gives the second of two concurrent edits stale_version", async () => {
+    const schema = await freshSchema(db);
+    const options = {
+      people,
+      audience: fromRoom({
+        known: (uri: string) => (uri.startsWith("doc:public/") ? ["public"] : undefined),
+      }),
+    };
+    // Both edits read version 1 before either writes: each instance's update waits for the other to arrive.
+    let arrived = 0;
+    let release: () => void = () => {};
+    const bothReady = new Promise<void>((r) => {
+      release = r;
+    });
+    let racing = false;
+    const gated = (storage: Storage): Storage => ({
+      ...storage,
+      async update(note, expected) {
+        if (racing) {
+          arrived += 1;
+          if (arrived === 2) release();
+          await bothReady;
+        }
+        return storage.update(note, expected);
+      },
+    });
+    const one = openMemory({ ...options, storage: gated(postgres(pool(), { schema })) });
+    const two = openMemory({ ...options, storage: gated(postgres(pool(), { schema })) });
+    const room = {
+      kind: "channel" as const,
+      id: "C-general",
+      visibility: "public" as const,
+      members: [{ principal: ana, kind: "member" as const }],
+    };
+    const r = await one.write({
+      principal: ana,
+      room,
+      title: "Refund window",
+      body: "30 days.",
+      scope: "company",
+      sources: [{ uri: "doc:public/refunds" }],
+    });
+    if (!r.written) throw new Error("not written");
+    racing = true;
+    const results = await Promise.allSettled([
+      one.edit({ principal: ana, room, noteId: r.note.id, body: "45 days." }),
+      two.edit({ principal: ana, room, noteId: r.note.id, body: "60 days." }),
+    ]);
+    const failed = results.filter((x) => x.status === "rejected") as PromiseRejectedResult[];
+    expect(failed).toHaveLength(1);
+    expect(isRefusal(failed[0]?.reason) && failed[0]?.reason.code).toBe("stale_version");
+    const stored = await postgres(db, { schema }).get(r.note.id);
+    expect(stored?.version).toBe(2);
+    expect((await postgres(db, { schema }).versions(r.note.id)).map((v) => v.body)).toEqual(["30 days."]);
+  });
+
+  it("keeps the schema from a role without a grant, and lets one in once granted", async () => {
+    const schema = await freshSchema(db);
+    await postgres(db, { schema }).appendLog({
+      at: "2026-12-17T00:00:00.000Z",
+      principal: "user:a",
+      action: "write",
+    });
+    const role = `om_ro_${randomBytes(4).toString("hex")}`;
+    const password = randomBytes(12).toString("hex");
+    await db.query(`create role ${role} login password '${password}'`);
+    const url = new URL(databaseUrl as string);
+    url.username = role;
+    url.password = password;
+    const ro = new pg.Pool({ connectionString: url.toString(), max: 1 });
+    try {
+      for (const table of ["notes", "note_versions", "note_sources", "proposals", "log", "operations"])
+        await expect(ro.query(`select * from "${schema}".${table}`)).rejects.toMatchObject({ code: "42501" });
+      await expect(postgres(ro, { schema }).readLog()).rejects.toMatchObject({ code: "42501" });
+      await db.query(`grant usage on schema "${schema}" to ${role}`);
+      await db.query(`grant select on all tables in schema "${schema}" to ${role}`);
+      expect(await postgres(ro, { schema }).readLog()).toHaveLength(1);
+    } finally {
+      await ro.end();
+      await db.query(`drop owned by ${role}`);
+      await db.query(`drop role ${role}`);
+    }
+  });
+
+  it("ranks title matches first and finds words by prefix", async () => {
+    const schema = await freshSchema(db);
+    const s = postgres(db, { schema });
+    const base = {
+      scope: "company" as const,
+      audience: ["public"],
+      owner: "user:ana@acme.test",
+      sources: [],
+      tags: [],
+      validFrom: "2026-12-17T00:00:00.000Z",
+      status: "approved" as const,
+      pinned: false,
+      createdBy: "user:ana@acme.test",
+      version: 1,
+    };
+    await s.create({ ...base, id: "a", title: "Office hours", body: "Mentions refunds once." });
+    await s.create({ ...base, id: "b", title: "Refunds policy", body: "Refunds within 30 days." });
+    const hits = await s.search?.({ text: "refund", readers: [["public"]], limit: 10 });
+    expect(hits?.map((h) => h.id)).toEqual(["b", "a"]);
+    expect(await s.search?.({ text: "!!! ''' &|", readers: [["public"]], limit: 10 })).toEqual([]);
+  });
+
+  const base = {
+    scope: "company" as const,
+    audience: ["public"],
+    owner: "user:ana@acme.test",
+    sources: [],
+    tags: [] as string[],
+    validFrom: "2026-12-17T00:00:00.000Z",
+    status: "approved" as const,
+    pinned: false,
+    createdBy: "user:ana@acme.test",
+    version: 1,
+  };
+
+  it("finds notes by tag, and doesn't match every note on short or common words", async () => {
+    const s = postgres(db, { schema: await freshSchema(db) });
+    await s.create({ ...base, id: "t", title: "Discounts", body: "Ask Sam.", tags: ["pricing"] });
+    await s.create({ ...base, id: "u", title: "A note", body: "It is what it is." });
+    expect(
+      (await s.search?.({ text: "pricing", readers: [["public"]], limit: 10 }))?.map((h) => h.id),
+    ).toEqual(["t"]);
+    expect(await s.search?.({ text: "what is a", readers: [["public"]], limit: 10 })).toEqual([]);
+    // A fractional limit is rounded down rather than sent to Postgres.
+    expect(await s.search?.({ text: "pricing", readers: [["public"]], limit: 1.5 })).toHaveLength(1);
+    expect(await s.search?.({ text: "pricing", readers: [["public"]], limit: Number.NaN })).toEqual([]);
+  });
+
+  it("doesn't let archived notes crowd live ones out of search", async () => {
+    const schema = await freshSchema(db);
+    const storage = postgres(db, { schema });
+    for (const id of ["old-1", "old-2", "old-3"])
+      await storage.create({ ...base, id, title: "Refund", body: "Old refund rule.", status: "archived" });
+    await storage.create({ ...base, id: "live", title: "Refund policy", body: "30 days." });
+    expect(
+      (await storage.search?.({ text: "refund", readers: [["public"]], limit: 2 }))?.map((h) => h.id),
+    ).toEqual(["live"]);
+    const om = openMemory({ people, storage });
+    const room = {
+      kind: "channel" as const,
+      id: "C-general",
+      visibility: "public" as const,
+      members: [{ principal: ana, kind: "member" as const }],
+    };
+    expect(
+      (await om.search({ principal: ana, room, query: "refund", limit: 1 })).map((r) => r.note.id),
+    ).toEqual(["live"]);
+    await expect(om.search({ principal: ana, room, query: "refund", limit: 2.5 })).rejects.toMatchObject({
+      code: "bad_request",
+    });
+  });
+
+  it("refuses NUL as bad input, and keeps every version's history", async () => {
+    const s = postgres(db, { schema: await freshSchema(db) });
+    await expect(s.create({ ...base, id: "n", title: "T", body: "a\u0000b" })).rejects.toMatchObject({
+      code: "bad_request",
+    });
+    await s.create({ ...base, id: "v", title: "T", body: "one" });
+    // Two updates that don't bump the version would both snapshot version 1: the second fails rather than
+    // overwriting the first one's history.
+    expect(await s.update({ ...base, id: "v", title: "T", body: "two" }, 1)).toBe(true);
+    await expect(s.update({ ...base, id: "v", title: "T", body: "three" }, 1)).rejects.toThrow();
+    expect((await s.versions("v")).map((n) => n.body)).toEqual(["one"]);
+    expect((await s.get("v"))?.body).toBe("two");
+  });
+});

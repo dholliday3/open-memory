@@ -227,6 +227,8 @@ export class Operations {
     if (body !== undefined && typeof body !== "string") bad.push("body");
     if (bad.length > 0)
       throw new OpenMemoryError("bad_request", `A note needs a non-empty title and a text body.`, bad);
+    if ([title, body].some((t) => typeof t === "string" && t.includes("\u0000")))
+      throw new OpenMemoryError("bad_request", "Text can't contain the NUL character.", ["body"]);
     if (body !== undefined && body.length > this.config.write.maxNoteChars)
       throw new OpenMemoryError(
         "bad_request",
@@ -239,6 +241,12 @@ export class Operations {
     if (sources === undefined) return [];
     if (!Array.isArray(sources) || sources.some((s) => typeof s?.uri !== "string" || s.uri.length === 0))
       throw new OpenMemoryError("bad_request", "Each source needs a uri.", ["sources"]);
+    if (
+      sources.some(
+        (s) => s.uri.includes("\u0000") || (typeof s.excerpt === "string" && s.excerpt.includes("\u0000")),
+      )
+    )
+      throw new OpenMemoryError("bad_request", "Text can't contain the NUL character.", ["sources"]);
     if (sources.some((s) => s.citedAt !== undefined && !isIsoDate(s.citedAt)))
       throw new OpenMemoryError("bad_request", "A source's citedAt must be an ISO date.", ["sources"]);
     return sources;
@@ -261,7 +269,10 @@ export class Operations {
   }
 
   private checkTags(tags: unknown): void {
-    if (tags !== undefined && (!Array.isArray(tags) || tags.some((t) => typeof t !== "string")))
+    if (
+      tags !== undefined &&
+      (!Array.isArray(tags) || tags.some((t) => typeof t !== "string" || t.includes("\u0000")))
+    )
       throw new OpenMemoryError("bad_request", "tags must be a list of strings.", ["tags"]);
   }
 
@@ -1181,7 +1192,13 @@ export class Operations {
     if (query.trim() === "") hits = visible.map((n) => ({ id: n.id, score: 0 }));
     else {
       const search = this.config.search?.search.bind(this.config.search) ?? this.config.storage.search;
-      const request = { text: query, readers: readers.map((r) => [...r]), limit };
+      // Ask for enough that notes the room can't use (archived, superseded, expired, unreadable) can't crowd
+      // out the ones it can: each of those can take at most one slot.
+      const request = {
+        text: query,
+        readers: readers.map((r) => [...r]),
+        limit: limit + (stored.length - visible.length),
+      };
       try {
         hits = search
           ? await search(request)
@@ -1236,6 +1253,7 @@ export class Operations {
     this.checkCall(input?.principal, input?.room);
     if (typeof input.query !== "string")
       throw new OpenMemoryError("bad_request", "query must be text.", ["query"]);
+    checkLimit(input.limit);
     return this.run("search", input.principal, async () => {
       const limit = input.limit ?? this.config.recall.k;
       const c = await this.candidates(input.principal, input.room, input.query, limit);
@@ -1248,6 +1266,7 @@ export class Operations {
     this.checkCall(input?.principal, input?.room);
     if (input.query !== undefined && typeof input.query !== "string")
       throw new OpenMemoryError("bad_request", "query must be text.", ["query"]);
+    checkLimit(input.limit);
     const { principal, room } = input;
     return this.run("recall", principal, async () => {
       const k = input.limit ?? this.config.recall.k;
@@ -1380,6 +1399,11 @@ function buildIndex(notes: Note[]): IndexResult["scopes"] {
       scope,
       entries: entries.sort((x, y) => Number(y.pinned) - Number(x.pinned) || x.title.localeCompare(y.title)),
     }));
+}
+
+function checkLimit(limit: unknown): void {
+  if (limit !== undefined && !(Number.isInteger(limit) && (limit as number) > 0))
+    throw new OpenMemoryError("bad_request", "limit must be a whole number above 0.", ["limit"]);
 }
 
 function renderIndex(scopes: IndexResult["scopes"], limit: { lines: number; bytes: number }): string {

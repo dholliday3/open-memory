@@ -1,0 +1,189 @@
+import pg, { type Pool, type PoolClient } from "pg";
+
+/** A schema name open-memory accepts: lowercase letters, digits and underscores. */
+const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+
+/** Schemas other software owns. open-memory revokes PUBLIC's access to its schema, so it must never use one. */
+const RESERVED = /^(public|information_schema|pg_.*)$/;
+
+export function checkSchemaName(schema: string): string {
+  if (typeof schema !== "string" || !SCHEMA_NAME.test(schema))
+    throw new Error(
+      `schema must be lowercase letters, digits and underscores (got ${JSON.stringify(schema)})`,
+    );
+  if (RESERVED.test(schema))
+    throw new Error(
+      `schema ${JSON.stringify(schema)} belongs to Postgres or other apps; pick a schema of its own`,
+    );
+  return schema;
+}
+
+/** Each migration runs once, in order, inside one transaction. `$s` is the quoted schema name. */
+export const migrations: ReadonlyArray<{ version: number; name: string; sql: string }> = [
+  {
+    version: 1,
+    name: "tables",
+    sql: `
+      -- array_to_string is only stable, and a generated column needs an immutable function.
+      create function $s.tags_text(tags text[]) returns text language sql immutable parallel safe
+        as $f$ select coalesce(array_to_string(tags, ' '), '') $f$;
+
+      create table $s.notes (
+        id text primary key,
+        scope text not null,
+        title text not null,
+        body text not null,
+        entity text,
+        tags text[] not null default '{}',
+        audience text[] not null,
+        owner text not null,
+        status text not null,
+        pinned boolean not null default false,
+        valid_from text not null,
+        invalid_at text,
+        superseded_by text,
+        checked_at text,
+        version integer not null,
+        created_by text not null,
+        origin jsonb,
+        search tsvector generated always as (
+          setweight(to_tsvector('simple', coalesce(title, '')), 'A') ||
+          setweight(to_tsvector('simple', coalesce(entity, '')), 'A') ||
+          setweight(to_tsvector('simple', $s.tags_text(tags)), 'A') ||
+          setweight(to_tsvector('simple', coalesce(body, '')), 'B')
+        ) stored
+      );
+      create index notes_search on $s.notes using gin (search);
+      create index notes_scope on $s.notes (scope);
+
+      create table $s.note_sources (
+        note_id text not null references $s.notes (id) on delete cascade,
+        position integer not null,
+        uri text not null,
+        cited_at text not null,
+        excerpt text,
+        untrusted boolean,
+        audience jsonb,
+        seen text,
+        primary key (note_id, position)
+      );
+      create index note_sources_uri on $s.note_sources (uri);
+
+      create table $s.note_versions (
+        note_id text not null references $s.notes (id) on delete cascade,
+        version integer not null,
+        note jsonb not null,
+        edited_at timestamptz not null default now(),
+        primary key (note_id, version)
+      );
+
+      create table $s.proposals (
+        seq bigserial,
+        id text primary key,
+        note_id text not null,
+        target_scope text not null,
+        proposed_by text not null,
+        proposed_at text not null,
+        note_version integer,
+        decision text,
+        decided_by text,
+        decided_at text,
+        reason text
+      );
+      create index proposals_note on $s.proposals (note_id);
+
+      create table $s.log (
+        seq bigserial primary key,
+        at text not null,
+        principal text not null,
+        action text not null,
+        note_id text,
+        detail jsonb
+      );
+
+      create table $s.operations (
+        key text primary key,
+        result text not null,
+        at timestamptz not null default now()
+      );
+
+      -- Nobody reads memory unless granted: not even roles that can connect to the database.
+      revoke all on schema $s from public;
+    `,
+  },
+];
+
+const quote = (schema: string) => `"${checkSchemaName(schema)}"`;
+
+/**
+ * Creates the schema if it's missing and applies the migrations it hasn't had, in order. Safe to run from
+ * several processes at once: they queue on an advisory lock. Returns the versions it applied.
+ */
+export async function migrate(pool: Pool, options: { schema?: string } = {}): Promise<number[]> {
+  const schema = checkSchemaName(options.schema ?? "open_memory");
+  const s = quote(schema);
+  const client: PoolClient = await pool.connect();
+  const applied: number[] = [];
+  try {
+    await client.query("begin");
+    // One key per schema, so migrating two schemas in one database doesn't serialise them.
+    await client.query("select pg_advisory_xact_lock(hashtext($1))", [`open-memory:${schema}`]);
+    // Refuse a schema some other app already uses: migrate revokes PUBLIC's access to it below.
+    const existing = await client.query<{ tables: string }>(
+      `select (select count(*) from pg_tables where schemaname = $1) as tables,
+              (select count(*) from pg_tables where schemaname = $1 and tablename = 'schema_migrations') as ours`,
+      [schema],
+    );
+    const row = existing.rows[0] as unknown as { tables: string; ours: string };
+    if (Number(row.tables) > 0 && Number(row.ours) === 0)
+      throw new Error(
+        `schema ${schema} already has tables that open-memory didn't make; pick a schema of its own`,
+      );
+    await client.query(`create schema if not exists ${s}`);
+    await client.query(`revoke all on schema ${s} from public`);
+    await client.query(
+      `create table if not exists ${s}.schema_migrations (version integer primary key, name text not null, applied_at timestamptz not null default now())`,
+    );
+    const done = new Set(
+      (await client.query<{ version: number }>(`select version from ${s}.schema_migrations`)).rows.map(
+        (r) => r.version,
+      ),
+    );
+    const newest = Math.max(0, ...done);
+    const known = Math.max(...migrations.map((m) => m.version));
+    if (newest > known)
+      throw new Error(
+        `schema ${schema} is at version ${newest}, newer than this open-memory knows (${known}); upgrade open-memory`,
+      );
+    for (const m of migrations) {
+      if (done.has(m.version)) continue;
+      await client.query(m.sql.replaceAll("$s", s));
+      await client.query(`insert into ${s}.schema_migrations (version, name) values ($1, $2)`, [
+        m.version,
+        m.name,
+      ]);
+      applied.push(m.version);
+    }
+    await client.query("commit");
+    return applied;
+  } catch (error) {
+    await client.query("rollback").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** `migrate` over a connection string, with its own short-lived pool. What `open-memory migrate` runs. */
+export async function migrateDatabase(
+  connectionString: string,
+  options: { schema?: string } = {},
+): Promise<number[]> {
+  checkSchemaName(options.schema ?? "open_memory");
+  const pool = new pg.Pool({ connectionString, max: 1 });
+  try {
+    return await migrate(pool, options);
+  } finally {
+    await pool.end();
+  }
+}

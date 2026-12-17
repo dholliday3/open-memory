@@ -17,6 +17,7 @@
     "dist"
   ],
   "dependencies": {
-    "@open-memory/files": "workspace:*"
+    "@open-memory/files": "workspace:*",
+    "@open-memory/pg": "workspace:*"
   }
 }

@@ -81,6 +81,25 @@ A file the library can't read is left out of every read, kept untouched, and rep
 
 **Two things to know.** Anyone who can write to the memory folder can change who may read a note, because the audience is in the file; treat write access to the folder as admin access. And with `git: true`, forgetting a note removes its file and versions from the folder, but git history still has them; rewrite history if a note must be gone for good.
 
+### Postgres storage (`@open-memory/pg`)
+
+`postgres(pool, { schema? })` keeps notes in Postgres. `pool` is a `pg` `Pool`. Create or upgrade the tables first, once per deploy:
+
+```sh
+DATABASE_URL=postgres://... npx open-memory migrate            # schema open_memory
+DATABASE_URL=postgres://... npx open-memory migrate --schema team_memory
+```
+
+or from code, `await migrate(pool, { schema })`. Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows.
+
+| Option | Default | What it does |
+|---|---|---|
+| `schema` | `open_memory` | The schema holding `notes`, `note_sources`, `note_versions`, `proposals`, `log` and `operations`. Lowercase letters, digits and underscores. It must be a schema of its own: `public`, `information_schema` and `pg_*` are refused, and so is an existing schema holding tables open-memory didn't make |
+
+- **Search** is Postgres full-text search (`simple` configuration; title, entity and tags weighted above the body; common words like "the" and "what" dropped; words of three or more letters also matched by prefix), filtered in the query to live notes every reader may read, comparing audiences exactly as the library does. The library checks every hit again either way. It doesn't use `index.keys`; those only feed the built-in keyword search.
+- **Concurrent edits:** an update locks the note's row and checks its version, so of two edits from the same version one wins and the other gets `stale_version`.
+- **Who can read it:** migrating revokes the schema from `PUBLIC`, so a role that can connect to the database still can't read memory. Give your app's role what it needs: `grant usage on schema open_memory to app; grant select, insert, update, delete on all tables in schema open_memory to app; grant usage on all sequences in schema open_memory to app;`. Anyone with direct access to these tables can read every note, whatever its audience; the audience is enforced by the library, not by the database.
+
 ### Writing
 
 | Option | Default | What it does |
