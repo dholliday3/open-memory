@@ -39,6 +39,11 @@ export interface OpenMemory {
   proposals(input: {
     principal: Principal;
   }): Promise<{ toDecide: PendingProposal[]; mine: PendingProposal[] }>;
+  /** Who in `people` may decide a pending proposal (the proposer left out), for a notifier. App only. */
+  deciders(input: {
+    principal: Principal;
+    proposalId: string;
+  }): Promise<(PendingProposal & { deciders: Principal[] }) | undefined>;
   /** Stops recalling a note; it stays in history. */
   archive(input: { principal: Principal; room: Room; noteId: string }): Promise<Note>;
   /** Deletes a note and its history. */
@@ -88,6 +93,7 @@ export function openMemory(options: OpenMemoryOptions): OpenMemory {
     log: () => ops.readLog(),
     lint: (input) => ops.lint(input),
     pollChanges: (input) => ops.pollChanges(input),
+    deciders: (input) => ops.deciders(input),
     on(event, handler) {
       const set = handlers.get(event) ?? new Set();
       handlers.set(event, set);

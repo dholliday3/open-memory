@@ -78,6 +78,11 @@ export interface DecideInput {
   proposalId: string;
   decision: "approve" | "reject";
   reason?: string;
+  /**
+   * The note version the decider was shown. An approval is refused with `stale_version` when the note is at
+   * another version, so a card or screen showing older text can't approve newer text.
+   */
+  noteVersion?: number;
 }
 
 export interface DecideResult {
@@ -785,7 +790,7 @@ export class Operations {
   /** Closes the pending proposals of a note that was replaced, archived or forgotten. */
   private async closeProposals(noteId: string, principal: Principal, reason: string): Promise<void> {
     for (const p of await this.config.storage.listProposals())
-      if (p.noteId === noteId && p.decision === undefined)
+      if (p.noteId === noteId && p.decision === undefined) {
         await this.config.storage.updateProposal({
           ...p,
           decision: "reject",
@@ -793,6 +798,8 @@ export class Operations {
           decidedAt: this.now(),
           reason,
         });
+        this.emit("change", { noteId, action: "close", proposalId: p.id });
+      }
   }
 
   /** Whether the principal may propose notes for a scope. */
@@ -985,7 +992,7 @@ export class Operations {
         noteId: note.id,
         detail: { proposal: proposal.id, scope: target },
       });
-      this.emit("change", { noteId: note.id, action: "propose" });
+      this.emit("change", { noteId: note.id, action: "propose", proposalId: proposal.id });
       return proposal;
     });
   }
@@ -1022,14 +1029,27 @@ export class Operations {
       if (proposal.decision !== undefined) {
         if (proposal.decision === input.decision && proposal.decidedBy === actorOf(principal) && note)
           return { proposal, note: { id: note.id, scope: note.scope, version: note.version } };
-        throw new OpenMemoryError("bad_request", `This proposal was already ${proposal.decision}d.`, [
-          "proposalId",
-        ]);
+        throw new OpenMemoryError(
+          "bad_request",
+          `This proposal was already ${proposal.decision === "approve" ? "approved" : "rejected"}.`,
+          ["proposalId"],
+        );
       }
       if (!note || note.status === "archived" || note.supersededBy)
         throw new Refusal(
           "not_found",
           "The proposed note is gone or replaced; the proposal can't be decided.",
+        );
+      if (input.noteVersion !== undefined && !Number.isInteger(input.noteVersion))
+        throw new OpenMemoryError("bad_request", "noteVersion must be a whole number.", ["noteVersion"]);
+      if (
+        input.decision === "approve" &&
+        input.noteVersion !== undefined &&
+        note.version !== input.noteVersion
+      )
+        throw new Refusal(
+          "stale_version",
+          "The note changed since you saw it. Read the proposal again and decide again.",
         );
       if (
         input.decision === "approve" &&
@@ -1090,7 +1110,12 @@ export class Operations {
         noteId: note.id,
         detail: { proposal: proposal.id, decision: input.decision, scope: next.scope },
       });
-      this.emit("change", { noteId: next.id, action: "decide" });
+      this.emit("change", {
+        noteId: next.id,
+        action: "decide",
+        proposalId: proposal.id,
+        decision: input.decision,
+      });
       return { proposal: decided, note: { id: next.id, scope: next.scope, version: next.version } };
     });
   }
@@ -1159,6 +1184,45 @@ export class Operations {
         input,
       ),
     );
+  }
+
+  /**
+   * Who in `people` may decide a pending proposal, as `proposals()` would list it for them: they hold the grant
+   * for its scope and can read what the note is based on. The proposer is left out. For a notifier that runs as
+   * the app (a Slack card to each decider); with a `groups` function nobody can be listed, so it's empty.
+   * Returns undefined when the proposal is decided, gone, or its note is no longer waiting.
+   */
+  async deciders(input: {
+    principal: Principal;
+    proposalId: string;
+  }): Promise<(PendingProposal & { deciders: Principal[] }) | undefined> {
+    this.checkCall(input?.principal);
+    const { principal } = input;
+    if (principal.kind !== "app")
+      throw new Refusal(
+        "not_granted",
+        "Listing who may decide a proposal is for an app principal (a notifier).",
+      );
+    if (typeof input.proposalId !== "string" || input.proposalId === "")
+      throw new OpenMemoryError("bad_request", "proposalId must be a proposal id.", ["proposalId"]);
+    return this.run("proposals", principal, async () => {
+      const proposal = await this.config.storage.getProposal(input.proposalId);
+      if (!proposal || proposal.decision !== undefined) return undefined;
+      const note = await this.config.storage.get(proposal.noteId);
+      if (note?.status !== "proposed" || note.supersededBy || !live(note, this.config.clock()))
+        return undefined;
+      const access = new Access(this.config);
+      const deciders: Principal[] = [];
+      for (const [id, person] of this.config.peopleList) {
+        const who: Principal = { id, email: person.email, kind: "user" };
+        if (actorOf(who) === proposal.proposedBy) continue;
+        if (!(await this.mayDecide(who, access, proposal.targetScope))) continue;
+        const ceiling = await this.ceiling(access, who, { kind: "dm", principal: who }, note);
+        if (ceiling !== "unknown" && (await this.within(access, ceiling, [userToken(who.email)])))
+          deciders.push(who);
+      }
+      return { proposal, note, deciders };
+    });
   }
 
   /**

@@ -128,6 +128,8 @@ export interface ResolvedOptions {
   personIdByEmail: (email: string) => string | undefined;
   /** Whether `people` was given (rather than a `groups` function). */
   hasPeople: boolean;
+  /** Everyone in `people`, as `[key, person]`; empty with a `groups` function. */
+  peopleList: ReadonlyArray<readonly [string, Readonly<Person>]>;
   grants: Grants;
   tier: Tier;
   departments: string[];
@@ -507,6 +509,9 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     personByEmail: (email) => byEmail.get(email.toLowerCase()),
     personIdByEmail: (email) => idByEmail.get(email.toLowerCase()),
     hasPeople: o.people !== undefined,
+    peopleList: Object.freeze(
+      [...idByEmail].map(([email, id]) => [id, byEmail.get(email) as Readonly<Person>] as const),
+    ),
     // Explicit grants override the preset key by key; set a key to [] to take a preset grant away.
     grants: deepFreeze(structuredClone({ ...presetGrants(t), ...(o.grants ?? {}) })),
     tier: t,

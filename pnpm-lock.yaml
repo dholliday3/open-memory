@@ -79,6 +79,12 @@ importers:
       '@open-memory/bench':
         specifier: workspace:*
         version: link:../bench
+      '@open-memory/pg':
+        specifier: workspace:*
+        version: link:../pg
+      '@open-memory/quarry':
+        specifier: workspace:*
+        version: link:../quarry
       ai:
         specifier: 7.1.4
         version: 7.1.4(zod@4.6.7)

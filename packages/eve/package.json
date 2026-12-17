@@ -25,6 +25,8 @@
   },
   "devDependencies": {
     "@open-memory/bench": "workspace:*",
+    "@open-memory/pg": "workspace:*",
+    "@open-memory/quarry": "workspace:*",
     "ai": "7.1.4",
     "eve": "1.16.0"
   }

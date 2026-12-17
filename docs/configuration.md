@@ -112,7 +112,7 @@ or from code, `await migrate(pool, { schema })`. Migrating is safe to run from s
 | `write.directScopes` | preset | Scopes written without a proposal: personal and company in small, personal only in team |
 | `write.beforeWrite` | none | `(note, ctx) → note or Refusal`. Redact, classify, or refuse. It may narrow scope and may not widen it |
 
-**Proposals (team tier).** `propose({ principal, noteId, scope })` asks for a note to be read by a department or the company; `decide({ principal, proposalId, decision, reason })` approves or rejects it; `proposals({ principal })` lists those the principal may decide and their own. Who may do what:
+**Proposals (team tier).** `propose({ principal, noteId, scope })` asks for a note to be read by a department or the company; `decide({ principal, proposalId, decision, reason, noteVersion })` approves or rejects it (with `noteVersion`, the version the decider was shown, an approval of any other version is refused with `stale_version`); `proposals({ principal })` lists those the principal may decide and their own. Who may do what:
 
 | Grant | Lets someone |
 |---|---|
@@ -220,6 +220,12 @@ What the provider does:
 
 `lintSchedule({ memory, cron, timezone, checks, principal, onResult })` runs lint as an app principal (default daily at 06:00); `onResult` gets each run's result. Findings reach their owners through the `lint.onFinding` option; for Slack, `lint: { onFinding: slackFindings({ token, people }) }` DMs each owner.
 
+**Proposals as Slack cards (team tier).** `slackProposals({ memory, token, people, teamId })` sends each new proposal to everyone in `people` who may decide it (`memory.deciders()`: they hold the grant and can read what the note is based on; the proposer is left out) as a Slack DM with Approve and Reject buttons. Approve asks Slack to confirm first. A press decides the proposal as the person who pressed it, so the grant is checked again. Each button carries the note version its card shows, and an approval of any other version is refused, so a card showing older text can't approve newer text. When the note is edited and proposed again, every card is updated to the new text. A refused press is answered in a reply under the card, which keeps its buttons. Once the proposal is decided, or closed because the note was archived, forgotten, replaced or rewritten, every card shows the outcome, with the note's text and the buttons gone. The note's text is plain text on the card, and the notification line is escaped, so nothing in a note is read as Slack markup; long titles and bodies are cut to fit Slack's limit. A card that fails to send for one person still goes to the others. Cards already sent are kept in storage, so a repeat sends no second card. It needs the bot scope `chat:write`.
+
+Cards follow proposals and decisions made in the same process. Where several processes propose or decide (more than one Dwight instance, or a serverless host), run `cards.sync()` on a schedule, every few minutes: it sends missing cards, refreshes their text and shows outcomes decided elsewhere. Two processes sending at the same moment can each send someone a card; both are kept, and both show the outcome. A card Slack won't update is tried five times, then left as it is. An edited note's cards keep what was proposed until its owner proposes it again.
+
+In an eve agent, pass `onInteraction: cards.onInteraction` to eve's `slackChannel()`: eve checks Slack's signature on its own route and hands the press over. Elsewhere, `slackInteractions({ signingSecret, onPayload })` is a fetch-style handler for the Slack app's interactivity request URL: it checks Slack's signature and timestamp (five minutes either way), answers 401 to anything else, and passes the payload on; give it `onPayload: (p) => cards.handle(p)`. With `teamId` set, a press from another workspace is refused. See [docs/dwight.md](dwight.md) for wiring it into Dwight.
+
 ## 4. Extension points
 
 Each is a small TypeScript interface in `core`, with a conformance test any implementation can run:
@@ -234,7 +240,7 @@ Each is a small TypeScript interface in `core`, with a conformance test any impl
 | `SourceReader` | open-connect-backed readers (later), Quarry | lint must re-read a source we don't support |
 | `Ranker`, `Formatter`, `ContradictionChecker`, `Embedder` | built-in | you want different behaviour and will measure it |
 
-**Events:** `memory.on("write" | "change" | "recall" | "refusal" | "lint", handler)` for telemetry. `change` fires when a note is forgotten, archived, proposed, decided or marked stale (`{ noteId, action }`); `pushNotes` listens to it. OpenTelemetry spans are emitted when the app passes a tracer.
+**Events:** `memory.on("write" | "change" | "recall" | "refusal" | "lint", handler)` for telemetry. `change` fires when a note is forgotten, archived, proposed, decided or marked stale, and when a proposal is closed without a decision (`{ noteId, action }`, with `proposalId` for `propose`, `decide` and `close`); `pushNotes` listens to it. OpenTelemetry spans are emitted when the app passes a tracer.
 
 ## 5. Optional plug-ins
 

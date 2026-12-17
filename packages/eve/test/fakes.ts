@@ -93,6 +93,7 @@ interface FakeUser {
 /** A Slack Web API that answers from tables, and records every call. */
 export function fakeSlack(tables: { channels: Record<string, string[]>; users: FakeUser[]; down?: boolean }) {
   const calls: Array<{ method: string; params: Record<string, string> }> = [];
+  let ts = 0;
   const fetch = async (url: string | URL | Request, init?: RequestInit) => {
     const method = String(url).split("/").pop() ?? "";
     const params = Object.fromEntries(new URLSearchParams(String(init?.body ?? "")));
@@ -112,7 +113,9 @@ export function fakeSlack(tables: { channels: Record<string, string[]>; users: F
         return user ? json({ ok: true, user }) : json({ ok: false, error: "user_not_found" });
       }
       case "chat.postMessage":
-        return json({ ok: true, ts: "1.0" });
+        return json({ ok: true, channel: `D${(params.channel ?? "").slice(1)}`, ts: `${++ts}.0` });
+      case "chat.update":
+        return json({ ok: true, channel: params.channel, ts: params.ts });
       default:
         return json({ ok: false, error: "unknown_method" });
     }
