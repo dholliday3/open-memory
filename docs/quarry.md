@@ -10,10 +10,12 @@ With Quarry, the team tier gets three things it can't work out alone:
 
 | Plug-in | Quarry routes | Status |
 |---|---|---|
-| `pushNotes`, `quarrySearch` | `POST /v1/sources/{id}/documents`, `POST /v1/search` | Work with Quarry as it is. Checked against a local Quarry on SQLite (`packages/quarry/test/live-quarry.test.ts`) |
-| `quarryAudience`, `quarrySources` | `POST /v1/lookup` (proposed) | Wait on Quarry. Until the route exists every lookup fails, so every cited document is unknown and notes citing one stay personal |
-| `quarryChanges` | `GET /v1/changes` (proposed) | Waits on Quarry. Until then `pollChanges` reports the error in `feed.error` and marks nothing |
-| `quarryTokens` | `GET /v1/me/acl` (proposed) | Waits on Quarry. Until then people hold no Quarry tokens, which narrows notes based on group-shared documents to the writer |
+| `pushNotes`, `quarrySearch` | `POST /v1/sources/{id}/documents`, `POST /v1/search` | Work with Quarry as it is |
+| `quarryAudience`, `quarrySources` | `POST /v1/lookup` | Work with Quarry from the release after v0.1.0 (Quarry PR #32). Against an older Quarry every lookup fails, so every cited document is unknown and notes citing one stay personal |
+| `quarryChanges` | `GET /v1/changes` | Works with Quarry from the release after v0.1.0. Against an older Quarry `pollChanges` reports the error in `feed.error` and marks nothing |
+| `quarryTokens` | `GET /v1/me/acl` | Works with Quarry from the release after v0.1.0. Against an older Quarry people hold no Quarry tokens, which narrows notes based on group-shared documents to the writer |
+
+All of them are checked against a local Quarry on SQLite (`packages/quarry/test/live-quarry.test.ts`).
 
 Everything here fails closed: a Quarry outage, a missing route or a malformed answer makes notes narrower, never wider.
 
@@ -22,6 +24,7 @@ Everything here fails closed: a Quarry outage, a missing route or a malformed an
 ```ts
 import { openMemory } from "@open-memory/core";
 import { postgres } from "@open-memory/pg";
+import pg from "pg";
 import {
   pushNotes, quarryAudience, quarryChanges, quarryClient, quarrySearch, quarrySources, quarryTokens,
 } from "@open-memory/quarry";
@@ -31,7 +34,7 @@ const client = quarryClient({
   token: process.env.QUARRY_SERVICE_TOKEN!,        // a service token
   connectorToken: process.env.QUARRY_MEMORY_TOKEN, // a connector token for the `memory` push source
 });
-const storage = postgres({ url: process.env.DATABASE_URL! });
+const storage = postgres(new pg.Pool({ connectionString: process.env.DATABASE_URL }));
 
 const memory = openMemory({
   tier: "team",
@@ -40,7 +43,8 @@ const memory = openMemory({
   departments: ["sales", "support"],
   audience: quarryAudience(client, { companyDomains: ["example.com"], people: access.people }),
   tokens: quarryTokens(client),
-  search: quarrySearch(client, { fallback: storage }),
+  // Postgres storage has its own keyword search, used while Quarry is down.
+  search: quarrySearch(client, storage.search ? { fallback: { search: storage.search.bind(storage) } } : {}),
   changes: quarryChanges(client),
   sources: quarrySources(client),
 });
@@ -86,54 +90,14 @@ The push source must be named `memory`: a connector token may only report member
 - A note that expires (`invalidAt`) sends no event, so it leaves Quarry at the next `sync()`.
 - Notes citing untrusted sources lose that label in Quarry's own search results. Through open-memory's recall the label stays.
 
-## The Quarry routes open-memory needs (proposed)
+## The Quarry routes open-memory uses
 
-Three routes Quarry doesn't have yet. They belong in a Quarry pull request, in the Quarry repo. The fake Quarry in `packages/quarry/test/fake-quarry.ts` implements them as described here.
+Quarry's [API reference](https://github.com/dholliday3/quarry/blob/main/docs/api.md) is the contract. What open-memory relies on:
 
-### `POST /v1/lookup`
-
-Each URI's ACL and version, as one person sees them. Service token with `X-Quarry-Principal: <email>`.
-
-```json
-{ "uris": ["https://docs.google.com/document/d/abc", "slack://C0123/p1765000000"] }
-```
-
-```json
-{ "documents": [
-  { "uri": "https://docs.google.com/document/d/abc", "found": true,
-    "acl": ["user:ana@acme.com", "group:drive:eng"], "version": "5f3c…", "updated_at": 1765000000 },
-  { "uri": "slack://C0123/p1765000000", "found": false }
-] }
-```
-
-- `documents` answers every URI, in the order asked. Up to 100 URIs.
-- A URI matches a document's `url` (and, if that's simpler in Quarry, its id).
-- `found: false` when the document isn't indexed **or the person may not read it**. The two must look the same, so the route reveals nothing.
-- `acl` is the stored, normalized ACL. `version` is anything that changes when the content or ACL changes (the content hash is fine).
-
-### `GET /v1/changes?cursor=&limit=`
-
-Document changes since a cursor, oldest first. Admin or service token; no principal (it only names URIs and versions, but it names all of them, so it may deserve its own scope).
-
-```json
-{ "changes": [
-    { "uri": "https://docs.google.com/document/d/abc", "version": "6a1d…", "updated_at": 1765003600 },
-    { "uri": "https://wiki.example/17", "removed": true, "updated_at": 1765003700 }
-  ],
-  "cursor": "c_000123", "more": false }
-```
-
-- No cursor: from the beginning (or from whatever Quarry still keeps; open-memory only needs changes after a note cited the document).
-- `limit` up to 500. `more: true` when another page is waiting.
-- An ACL change counts as a change. A deletion or prune is `removed: true`.
-
-### `GET /v1/me/acl`
-
-The tokens a person holds. Service token with `X-Quarry-Principal: <email>`.
-
-```json
-{ "tokens": ["public", "user:ana@acme.com", "domain:acme.com", "group:drive:eng", "group:slack:C0123"] }
-```
+- **`POST /v1/lookup`** (service token, `X-Quarry-Principal`): each URI's ACL and version as one person sees it, `found: false` alike for a missing document and one they may not read. `quarryAudience` calls it as a note cites a document and records the version as the note's `seen`; `quarrySources` calls it in lint.
+- **`GET /v1/changes?cursor=&limit=`** (service token): URIs that changed since a cursor, oldest first, each answered with its state **now** (current version, or `removed`), however old the entry. open-memory compares that version with the `seen` a note recorded, and uses `updated_at` only when no version was recorded: Quarry dates an entry when it wrote it, rounded up to a second, so a time can't say reliably whether a change came before or after a note.
+- **An expired cursor** (`410`, code `cursor_expired`): the log no longer holds everything after it, because entries past `changes.keep_days` were deleted or the database was restored. open-memory drops the cursor, reads again from the start of what Quarry keeps, and, with `sources` set, re-reads every cited source through `/v1/lookup`, since changes in the gap are gone. `feed.restarted` in the poll's result says it happened. Poll more often than `changes.keep_days` (30 days by default) and this only follows a restore.
+- **`GET /v1/me/acl`** (service token, `X-Quarry-Principal`): the tokens a person holds.
 
 ### Already in Quarry
 
@@ -153,4 +117,4 @@ OPEN_MEMORY_QUARRY_ADMIN_TOKEN=local_admin_token_for_open_memory_check \
 pnpm vitest run packages/quarry/test/live-quarry.test.ts
 ```
 
-It makes the `memory` push source and tokens, writes a personal note and a company note, and checks that Quarry finds the personal note only for its writer, the company note for every person in `people` and neither for anyone else, that recall through `quarrySearch` agrees, and that a forgotten note leaves Quarry.
+It makes the `memory` push source and tokens, writes a personal note and a company note, and checks that Quarry finds the personal note only for its writer, the company note for every person in `people` and neither for anyone else, that recall through `quarrySearch` agrees, and that a forgotten note leaves Quarry. A second test pushes a document to a `wiki` push source, checks `/v1/lookup` and `/v1/me/acl` answer as the client expects, cites the document in a note (which records its version), changes it and sees the note marked stale, then hands the feed a cursor Quarry answers `410 cursor_expired` and checks that the poll starts again rather than failing.

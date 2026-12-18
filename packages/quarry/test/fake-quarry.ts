@@ -35,7 +35,8 @@ export function fakeQuarry(options: FakeQuarryOptions = {}) {
   let seq = 0;
   let clock = 1_800_000_000;
   const now = options.now ?? (() => ++clock);
-  const state = { down: false, badLookup: false, aclDown: false };
+  /** `expiredBefore`: cursors below it answer 410 cursor_expired, as Quarry does once its log is trimmed. */
+  const state = { down: false, badLookup: false, aclDown: false, expiredBefore: 0 };
 
   const tokensOf = (email: string) => {
     const e = email.toLowerCase();
@@ -149,12 +150,25 @@ export function fakeQuarry(options: FakeQuarryOptions = {}) {
       });
     }
     if (path === "/v1/changes" && method === "GET") {
-      const after = Number(url.searchParams.get("cursor") ?? "0");
+      const given = url.searchParams.get("cursor");
+      if (given !== null && Number(given) < state.expiredBefore)
+        return fail(
+          410,
+          "cursor_expired",
+          "the change log no longer holds everything after this cursor; start again without a cursor, and check what you hold against POST /v1/lookup",
+        );
+      const after = Number(given ?? Math.max(0, state.expiredBefore - 1));
       const limit = Number(url.searchParams.get("limit") ?? "500");
       const page = log.filter((c) => c.seq > after).slice(0, limit);
       const last = page.at(-1)?.seq ?? after;
+      // Like Quarry, each entry tells the uri's state now: its current version, or removed.
       return json(200, {
-        changes: page.map(({ seq: _s, ...c }) => c),
+        changes: page.map(({ seq: _s, ...c }) => {
+          const d = docs.get(c.uri);
+          return d
+            ? { uri: c.uri, version: d.version, updated_at: c.updated_at }
+            : { uri: c.uri, removed: true, updated_at: c.updated_at };
+        }),
         cursor: String(last),
         more: log.some((c) => c.seq > last),
       });

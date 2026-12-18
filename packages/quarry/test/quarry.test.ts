@@ -349,6 +349,44 @@ describe("quarryChanges: a Quarry change marks citing notes stale", () => {
     expect(asked()).toEqual(["/v1/changes?limit=500", "/v1/changes?limit=500&cursor=1"]);
   });
 
+  it("records the version Quarry held as the note cited the document", async () => {
+    const { note } = await cited();
+    expect(note.sources.find((s) => s.uri === PLAN)?.seen).toBe("v1");
+  });
+
+  it("marks a note stale for a new version Quarry dated no later than the citation", async () => {
+    const { q, memory, note } = await cited();
+    // Quarry's clock runs behind (or its whole seconds round down): the change carries an older time.
+    q.put(PLAN, ["user:ana@acme.test", "user:bob@acme.test"], { updatedAt: 1 });
+    expect((await memory.pollChanges({ principal: app })).markedStale).toEqual([note.id]);
+  });
+
+  it("starts again without a cursor when Quarry says the cursor expired", async () => {
+    const { q, memory, note, advance } = await cited();
+    await memory.pollChanges({ principal: app });
+    advance(60_000);
+    q.put("drive://other", ["public"]);
+    q.put(PLAN, ["user:ana@acme.test"], { text: "We launch in April." });
+    q.state.expiredBefore = 3;
+    const result = await memory.pollChanges({ principal: app });
+    expect(result.feed?.restarted).toBe(true);
+    expect(result.feed?.error).toBeUndefined();
+    expect(result.markedStale).toEqual([note.id]);
+    const asked = q.requests.filter((r) => r.path.startsWith("/v1/changes")).map((r) => r.path);
+    expect(asked.slice(-2)).toEqual(["/v1/changes?limit=500&cursor=1", "/v1/changes?limit=500"]);
+    // The next poll goes on from the new place.
+    await memory.pollChanges({ principal: app });
+    expect(q.requests.filter((r) => r.path.startsWith("/v1/changes")).at(-1)?.path).toBe(
+      "/v1/changes?limit=500&cursor=3",
+    );
+  });
+
+  it("gives the 410's code on the client's error", async () => {
+    const { q, client } = setup();
+    q.state.expiredBefore = 5;
+    await expect(client.changes("2")).rejects.toMatchObject({ status: 410, code: "cursor_expired" });
+  });
+
   it("reports a feed failure without throwing, and catches up afterwards", async () => {
     const { q, memory, note, advance } = await cited();
     await memory.pollChanges({ principal: app });

@@ -98,9 +98,13 @@ export function quarryAudience(client: QuarryClient, options: QuarryAudienceOpti
             held = undefined;
           }
       }
-      return sources.map((s) =>
-        inRoom(s.uri) ? context.roomAudience : toAudience(found.get(s.uri), context.principal.email, held),
-      );
+      return sources.map((s) => {
+        if (inRoom(s.uri)) return context.roomAudience;
+        const l = found.get(s.uri);
+        const audience = toAudience(l, context.principal.email, held);
+        // The version Quarry holds as the note cites the document: what the change feed and lint compare with.
+        return l?.found && l.version !== undefined ? { audience, version: l.version } : audience;
+      });
     },
   };
 }

@@ -21,7 +21,7 @@ Make the `memory` push source and two tokens once, as in [quarry.md](quarry.md#s
 | `QUARRY_MEMORY_TOKEN` | a connector token for the `memory` source, for pushing notes |
 | `QUARRY_MEMORY_SOURCE_ID` | the `memory` source's id |
 
-Three Quarry routes open-memory uses (`/v1/lookup`, `/v1/changes`, `/v1/me/acl`) aren't in Quarry yet. Until they are, a note can cite only the conversation it came from, and changed documents aren't flagged. See [quarry.md](quarry.md#what-works-with-quarry-today-and-what-waits-on-quarry).
+Three Quarry routes open-memory uses (`/v1/lookup`, `/v1/changes`, `/v1/me/acl`) come with the Quarry release after v0.1.0. Against an older Quarry, a note can cite only the conversation it came from, and changed documents aren't flagged. See [quarry.md](quarry.md#what-works-with-quarry-today-and-what-waits-on-quarry).
 
 ## 3. The access config
 
@@ -31,6 +31,7 @@ Every person who may use memory needs an entry keyed by their real Slack user id
 // agent/lib/memory.ts
 import { openMemory } from "@open-memory/core";
 import { postgres } from "@open-memory/pg";
+import pg from "pg";
 import {
   pushNotes, quarryAudience, quarryChanges, quarryClient, quarrySearch, quarrySources, quarryTokens,
 } from "@open-memory/quarry";
@@ -47,7 +48,7 @@ const client = quarryClient({
   token: process.env.QUARRY_SERVICE_TOKEN!,
   connectorToken: process.env.QUARRY_MEMORY_TOKEN,
 });
-const storage = postgres({ url: process.env.DATABASE_URL! });
+const storage = postgres(new pg.Pool({ connectionString: process.env.DATABASE_URL }));
 
 export const memory = openMemory({
   tier: "team",
@@ -62,7 +63,7 @@ export const memory = openMemory({
   members: slackMembers({ token, people }),
   audience: quarryAudience(client, { companyDomains: ["example.com"], people }),
   tokens: quarryTokens(client),
-  search: quarrySearch(client, { fallback: storage }),
+  search: quarrySearch(client, storage.search ? { fallback: { search: storage.search.bind(storage) } } : {}),
   changes: quarryChanges(client),
   sources: quarrySources(client),
   lint: { onFinding: slackFindings({ token, people }) },
