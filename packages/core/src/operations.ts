@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Access, actorOf, canRead, roomKey, simplify, userToken } from "./access.js";
 import { fromRoom } from "./audience.js";
 import { OpenMemoryError, Refusal } from "./errors.js";
-import type { LogEntry, Proposal, RankCandidate, SearchHit } from "./interfaces.js";
+import type { AudienceAnswer, LogEntry, Proposal, RankCandidate, SearchHit } from "./interfaces.js";
 import { type LintInput, type LintResult, runFeed, runLint } from "./lint.js";
 import { departmentOf, isIsoDate, isScope } from "./note.js";
 import { DEFAULTS, LINT_CHECKS, type ResolvedOptions } from "./options.js";
@@ -295,6 +295,24 @@ export class Operations {
       );
   }
 
+  /** The resolver's answer for each source. A resolver that can't answer makes every source unknown, never wider. */
+  private async answers(
+    principal: Principal,
+    room: Room,
+    roomAudience: AudienceToken[] | "unknown",
+    sources: SourceInput[],
+  ): Promise<AudienceAnswer[]> {
+    if (sources.length === 0) return [];
+    const resolver = this.config.audience ?? fromRoom();
+    try {
+      const got = await resolver.audienceOf(sources, { principal, room, roomAudience });
+      return sources.map((_, i) => answerOf(got[i]));
+    } catch (error) {
+      this.config.logger.warn?.("audience resolver failed", { error: String(error) });
+      return sources.map(() => ({ audience: "unknown" }));
+    }
+  }
+
   /**
    * Who may read a note built from these sources and what was said in the room.
    * Unknown anywhere means unknown: the caller then keeps the note personal.
@@ -312,23 +330,18 @@ export class Operations {
     roomAudience: AudienceToken[] | "unknown";
   }> {
     const roomAudience = await access.roomAudience(room);
-    const resolver = this.config.audience ?? fromRoom();
-    let each: Array<AudienceToken[] | "unknown">;
-    try {
-      each =
-        sources.length === 0 ? [] : await resolver.audienceOf(sources, { principal, room, roomAudience });
-    } catch (error) {
-      // A resolver that can't answer makes every source unknown, never wider.
-      this.config.logger.warn?.("audience resolver failed", { error: String(error) });
-      each = sources.map(() => "unknown");
-    }
+    const each = await this.answers(principal, room, roomAudience, sources);
     const now = this.now();
     const refs: SourceRef[] = sources.map((s, i) => {
-      const a = each[i];
+      const a = each[i]?.audience;
       const ref: SourceRef = { uri: s.uri, citedAt: s.citedAt ?? now };
       if (s.excerpt !== undefined) ref.excerpt = s.excerpt;
       if (s.untrusted !== undefined) ref.untrusted = s.untrusted;
       ref.audience = Array.isArray(a) && a.length > 0 ? [...a] : "unknown";
+      // The version the note is based on: the caller's, else the one read as it was cited. The feed and lint
+      // compare later versions against it, which a change's time can't do reliably.
+      const seen = s.version ?? each[i]?.version;
+      if (typeof seen === "string" && seen.length > 0 && !s.uri.startsWith("conversation:")) ref.seen = seen;
       return ref;
     });
     let known: AudienceToken[] | undefined = roomAudience === "unknown" ? undefined : roomAudience;
@@ -785,7 +798,18 @@ export class Operations {
         // The owner checked the note against its sources: it's current again, and lint takes the sources'
         // present versions as the new baseline.
         next.status = "approved";
-        next.sources = next.sources.map(({ seen: _seen, ...rest }) => rest);
+        const current = await this.answers(
+          principal,
+          room,
+          roomAudience,
+          next.sources.map((s) => ({ uri: s.uri, citedAt: s.citedAt })),
+        );
+        next.sources = next.sources.map(({ seen: _seen, ...rest }, i) => {
+          const v = current[i]?.version;
+          return typeof v === "string" && v.length > 0 && !rest.uri.startsWith("conversation:")
+            ? { ...rest, seen: v }
+            : rest;
+        });
       }
       if (origin === undefined) delete next.origin;
       else next.origin = origin;
@@ -882,19 +906,14 @@ export class Operations {
     let ceiling: AudienceToken[] | null = ownWords ? null : [...origin];
     if (note.sources.length > 0) {
       const roomAudience = await access.roomAudience(room);
-      const resolver = this.config.audience ?? fromRoom();
-      let each: Array<AudienceToken[] | "unknown">;
-      try {
-        each = await resolver.audienceOf(
-          note.sources.map((s) => ({ uri: s.uri, citedAt: s.citedAt })),
-          { principal, room, roomAudience },
-        );
-      } catch (error) {
-        this.config.logger.warn?.("audience resolver failed", { error: String(error) });
-        each = note.sources.map(() => "unknown");
-      }
+      const each = await this.answers(
+        principal,
+        room,
+        roomAudience,
+        note.sources.map((s) => ({ uri: s.uri, citedAt: s.citedAt })),
+      );
       for (const [i, ref] of note.sources.entries()) {
-        let a: AudienceToken[] | "unknown" | undefined = each[i];
+        let a: AudienceToken[] | "unknown" | undefined = each[i]?.audience;
         // A conversation elsewhere can't be looked up from here; who could read it then still holds.
         if ((!Array.isArray(a) || a.length === 0) && ref.uri.startsWith("conversation:")) a = ref.audience;
         if (!Array.isArray(a) || a.length === 0) return "unknown";
@@ -1661,4 +1680,14 @@ function writeFingerprint(i: WriteInput): unknown {
 
 function editFingerprint(i: EditInput): unknown {
   return [i.noteId, i.title, i.body, i.sources ?? [], i.entity, i.tags, i.pinned, i.change ?? "fix"];
+}
+
+/** One resolver answer, in either form, as who may read the source and its version. */
+function answerOf(a: AudienceToken[] | "unknown" | AudienceAnswer | undefined): AudienceAnswer {
+  if (Array.isArray(a) || a === "unknown") return { audience: a };
+  if (a && typeof a === "object") {
+    const audience = Array.isArray(a.audience) || a.audience === "unknown" ? a.audience : "unknown";
+    return typeof a.version === "string" ? { audience, version: a.version } : { audience };
+  }
+  return { audience: "unknown" };
 }

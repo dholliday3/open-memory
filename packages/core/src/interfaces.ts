@@ -81,14 +81,31 @@ export interface AudienceContext {
   roomAudience: AudienceToken[] | "unknown";
 }
 
+/**
+ * A resolver's answer for one source: who may read it, and its version as the resolver read it. The version
+ * becomes the note's `seen` for that source, so the `changes` feed and lint can tell later versions apart
+ * by comparing versions rather than times.
+ */
+export interface AudienceAnswer {
+  audience: AudienceToken[] | "unknown";
+  version?: string;
+}
+
 /** Who may read each source. `"unknown"` makes the note personal. */
 export interface AudienceResolver {
-  audienceOf(sources: SourceInput[], context: AudienceContext): Promise<Array<AudienceToken[] | "unknown">>;
+  audienceOf(
+    sources: SourceInput[],
+    context: AudienceContext,
+  ): Promise<Array<AudienceToken[] | "unknown" | AudienceAnswer>>;
 }
 
 export interface SourceChange {
   uri: string;
-  /** The source's version after the change. */
+  /**
+   * The source's version as the feed reads it now (Quarry reports each uri's current state, however old the
+   * change). open-memory compares it with the version a note was based on, so a replayed change to the
+   * version the note already holds is no change.
+   */
   version?: string;
   /** ISO time of the change. Lets a note cited before any version was recorded tell an older change apart. */
   at?: string;
@@ -98,6 +115,10 @@ export interface SourceChange {
 /**
  * Changed sources since a cursor, oldest first. `pollChanges` (and lint's `stale` check) mark notes citing
  * them stale. Return the same cursor when nothing changed; `more` asks to be called again at once.
+ *
+ * When the feed can no longer read everything after a cursor (its log was trimmed or restored), throw an
+ * error whose `code` is `"cursor_expired"`. open-memory then starts again without a cursor and, when a
+ * `sources` reader is configured, re-reads every cited source, since changes in the gap are lost.
  */
 export interface ChangeFeed {
   changes(cursor: string | undefined): Promise<{ changes: SourceChange[]; cursor: string; more?: boolean }>;

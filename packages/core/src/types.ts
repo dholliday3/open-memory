@@ -80,4 +80,7 @@ export interface SourceInput {
   citedAt?: string;
   excerpt?: string;
   untrusted?: boolean;
+  /** The version of the source the note was based on, when the caller knows it. Otherwise the audience
+   * resolver's version, read when the note cites it, is used. */
+  version?: string;
 }

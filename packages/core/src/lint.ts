@@ -34,7 +34,12 @@ export interface LintResult {
    */
   undelivered: Array<{ check: LintCheck; noteIds: string[]; owner: string }>;
   /** What the `changes` feed gave this run, when one is configured. */
-  feed?: { changes: number; error?: string };
+  feed?: {
+    changes: number;
+    error?: string;
+    /** The feed's cursor had expired, so it was read again from the start of what it still holds. */
+    restarted?: boolean;
+  };
 }
 
 export interface LintContext {
@@ -140,9 +145,15 @@ export async function runFeed(ctx: LintContext, input: LintInput): Promise<LintR
     skipped: [],
     undelivered: [],
   };
+  const access = new Access(ctx.config);
   if (!ctx.config.changes) result.skipped.push("stale");
-  else await feedCheck(ctx, result);
-  return deliver(ctx, input, new Access(ctx.config), result);
+  else {
+    await feedCheck(ctx, result);
+    // Changes in the gap an expired cursor left are lost: read every cited source again instead.
+    if (result.feed?.restarted && ctx.config.sources)
+      await staleCheck(ctx, access, (await ctx.config.storage.list()).filter(ctx.live), result);
+  }
+  return deliver(ctx, input, access, result);
 }
 
 async function deliver(
@@ -339,12 +350,27 @@ async function feedCheck(ctx: LintContext, result: LintResult): Promise<void> {
   const { config } = ctx;
   const feed = config.changes;
   if (!feed) return;
-  const summary: { changes: number; error?: string } = { changes: 0 };
+  const summary: NonNullable<LintResult["feed"]> = { changes: 0 };
   result.feed = summary;
   let cursor = await config.storage.getOperation(FEED_CURSOR_KEY);
   try {
     for (let page = 0; page < FEED_PAGES; page++) {
-      const got = await feed.changes(cursor);
+      let got: Awaited<ReturnType<typeof feed.changes>>;
+      try {
+        got = await feed.changes(cursor);
+      } catch (error) {
+        // The feed can't read on from this cursor any more: start again from what it still holds, once.
+        // Retrying the same cursor would stall the feed for good. The saved cursor moves only once the
+        // first page is applied, so a failure here tries the restart again next time.
+        if (!isCursorExpired(error) || cursor === undefined || summary.restarted) throw error;
+        summary.restarted = true;
+        config.logger.warn?.("changes feed cursor expired; starting again without a cursor", {
+          error: String(error),
+          ...(config.sources ? {} : { missed: "changes in the gap; configure sources to re-read them" }),
+        });
+        cursor = undefined;
+        got = await feed.changes(cursor);
+      }
       if (!got || !Array.isArray(got.changes) || typeof got.cursor !== "string")
         throw new Error("changes(cursor) must return { changes: [...], cursor: string }");
       if (got.cursor.length === 0) throw new Error("changes(cursor) returned an empty cursor");
@@ -372,6 +398,12 @@ async function feedCheck(ctx: LintContext, result: LintResult): Promise<void> {
   }
 }
 
+function isCursorExpired(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "cursor_expired"
+  );
+}
+
 async function applyChanges(ctx: LintContext, changes: SourceChange[], result: LintResult): Promise<void> {
   const { config } = ctx;
   // The newest change for each source decides.
@@ -388,9 +420,17 @@ async function applyChanges(ctx: LintContext, changes: SourceChange[], result: L
         const c = latest.get(src.uri);
         if (!c || src.uri.startsWith("conversation:")) return src;
         const version = typeof c.version === "string" ? c.version : undefined;
-        // A change from before the note cited the source never counts, whatever order the feed replays it in:
-        // at most it gives the version the note was based on, if none is recorded yet. A removal in the same
-        // instant as the citation still counts, since the note can't have been based on a document that is gone.
+        // With the version the note was based on and the source's version now, they alone decide, whatever
+        // the change's time: a change recorded just before the note was written may still be one the note
+        // never saw, and a replayed change to the same version is no change.
+        if (c.removed !== true && src.seen !== undefined && version !== undefined) {
+          if (src.seen !== version) changed.push({ uri: src.uri, gone: false });
+          return src;
+        }
+        // Otherwise the time decides. A change from before the note cited the source doesn't count, whatever
+        // order the feed replays it in: at most it gives the version the note was based on, if none is recorded
+        // yet. A removal in the same instant as the citation still counts, since the note can't have been based
+        // on a document that is gone.
         const at = typeof c.at === "string" ? Date.parse(c.at) : undefined;
         const cited = Date.parse(src.citedAt);
         if (at !== undefined && (c.removed === true ? at < cited : at <= cited)) {
@@ -402,10 +442,6 @@ async function applyChanges(ctx: LintContext, changes: SourceChange[], result: L
         }
         if (c.removed === true) {
           changed.push({ uri: src.uri, gone: true });
-          return src;
-        }
-        if (src.seen !== undefined && version !== undefined) {
-          if (src.seen !== version) changed.push({ uri: src.uri, gone: false });
           return src;
         }
         // Dated after the citation, or undated with no version to compare: the source changed.

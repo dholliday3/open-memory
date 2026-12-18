@@ -8,6 +8,7 @@ import {
   type SourceChange,
   type WriteResult,
 } from "../src/index.js";
+import { FEED_CURSOR_KEY } from "../src/lint.js";
 import type { Principal } from "../src/types.js";
 import { ana, bob, carol, channel, dm, fakeClock, ids, member, people } from "./fixtures.js";
 
@@ -174,10 +175,11 @@ describe("pollChanges and the time a note cited its source", () => {
   it("ignores every change from before the citation, even replayed one per page", async () => {
     const { memory, log } = setup();
     const note = await cite(memory, "doc:plan");
-    // Both changed before the note (cited at 08:00); the feed serves the backlog over several pages.
+    // All changed before the note (cited at 08:00); the feed serves the backlog over several pages, each
+    // with the document's version now, as Quarry does.
     log.push(
-      { uri: "doc:plan", version: "v1", at: "2026-12-17T06:00:00.000Z" },
-      { uri: "doc:plan", version: "v2", at: "2026-12-17T07:00:00.000Z" },
+      { uri: "doc:plan", version: "v3", at: "2026-12-17T06:00:00.000Z" },
+      { uri: "doc:plan", version: "v3", at: "2026-12-17T07:00:00.000Z" },
       { uri: "doc:plan", version: "v3", at: "2026-12-17T07:30:00.000Z" },
     );
     expect((await memory.pollChanges({ principal: app })).markedStale).toEqual([]);
@@ -210,6 +212,177 @@ describe("pollChanges and the time a note cited its source", () => {
     expect(first.feed?.error).toBeDefined();
     await memory.pollChanges({ principal: app });
     expect(asked).toEqual([undefined, undefined]);
+  });
+});
+
+describe("pollChanges with the version a note was based on", () => {
+  /** A resolver that knows each doc's version as the note cites it, as Quarry's lookup does. */
+  const versions = new Map<string, string>();
+  const resolver = {
+    async audienceOf(sources: Array<{ uri: string }>) {
+      return sources.map((s) =>
+        s.uri.startsWith("doc:")
+          ? { audience: ["public"], ...(versions.has(s.uri) ? { version: versions.get(s.uri) } : {}) }
+          : ("unknown" as const),
+      );
+    },
+  };
+  const cite = async (memory: ReturnType<typeof setup>["memory"], uri: string) =>
+    written(
+      await memory.write({ principal: ana, room: dm(ana), title: uri, body: "P.", sources: [{ uri }] }),
+    );
+
+  it("records the version read as the note cites a source", async () => {
+    versions.set("doc:plan", "v1");
+    const { memory } = setup({ audience: resolver });
+    const note = await cite(memory, "doc:plan");
+    expect(note.sources.find((s) => s.uri === "doc:plan")?.seen).toBe("v1");
+  });
+
+  it("takes a version the caller gives over the one read at citation", async () => {
+    versions.set("doc:plan", "v2");
+    const { memory } = setup({ audience: resolver });
+    const note = written(
+      await memory.write({
+        principal: ana,
+        room: dm(ana),
+        title: "Plan",
+        body: "P.",
+        sources: [{ uri: "doc:plan", version: "v1" }],
+      }),
+    );
+    expect(note.sources.find((s) => s.uri === "doc:plan")?.seen).toBe("v1");
+  });
+
+  it("marks a note stale for a new version recorded just before the note was written", async () => {
+    versions.set("doc:plan", "v1");
+    const { memory, log } = setup({ audience: resolver });
+    const note = await cite(memory, "doc:plan");
+    // The feed dates the change a moment before the citation (its clock, or whole seconds), but its version
+    // isn't the one the note was based on.
+    log.push({ uri: "doc:plan", version: "v2", at: "2026-12-17T07:59:59.000Z" });
+    expect((await memory.pollChanges({ principal: app })).markedStale).toEqual([note.id]);
+  });
+
+  it("ignores a change dated after the citation that holds the version the note was based on", async () => {
+    versions.set("doc:plan", "v1");
+    const { memory, log, time } = setup({ audience: resolver });
+    const note = await cite(memory, "doc:plan");
+    time.advance(60_000);
+    log.push({ uri: "doc:plan", version: "v1", at: "2026-12-17T09:00:00.000Z" });
+    expect((await memory.pollChanges({ principal: app })).markedStale).toEqual([]);
+    expect((await memory.config.storage.get(note.id))?.status).toBe("approved");
+  });
+});
+
+describe("pollChanges when the feed's cursor expires", () => {
+  /** A feed whose log was trimmed: any cursor before `oldest` is expired. */
+  function trimmedFeed() {
+    const log: SourceChange[] = [];
+    const asked: Array<string | undefined> = [];
+    let oldest = 0;
+    const feed: ChangeFeed = {
+      async changes(cursor) {
+        asked.push(cursor);
+        const from = Number(cursor ?? oldest);
+        if (from < oldest) throw Object.assign(new Error("cursor expired"), { code: "cursor_expired" });
+        const page = log.slice(from, from + 10);
+        return { changes: page, cursor: String(from + page.length), more: from + page.length < log.length };
+      },
+    };
+    return {
+      feed,
+      log,
+      asked,
+      trim: (n: number) => {
+        oldest = n;
+      },
+    };
+  }
+
+  it("starts again without a cursor rather than retrying the expired one", async () => {
+    const f = trimmedFeed();
+    const { memory } = setup({ changes: f.feed });
+    const note = written(
+      await memory.write({
+        principal: ana,
+        room: dm(ana),
+        title: "Plan",
+        body: "P.",
+        sources: [{ uri: "doc:plan" }],
+      }),
+    );
+    f.log.push({ uri: "doc:other", version: "a1" });
+    await memory.pollChanges({ principal: app });
+    expect(f.asked).toEqual([undefined]);
+    // The log loses everything up to entry 3 while open-memory still holds cursor "1".
+    f.log.push(
+      { uri: "doc:other", version: "a2" },
+      { uri: "doc:other", version: "a3" },
+      {
+        uri: "doc:plan",
+        version: "p2",
+        at: "2026-12-17T09:00:00.000Z",
+      },
+    );
+    f.trim(3);
+    const result = await memory.pollChanges({ principal: app });
+    expect(result.feed).toMatchObject({ restarted: true, changes: 1 });
+    expect(result.feed?.error).toBeUndefined();
+    expect(f.asked).toEqual([undefined, "1", undefined]);
+    expect(result.markedStale).toEqual([note.id]);
+    // The new place is saved: the next poll goes on from it.
+    await memory.pollChanges({ principal: app });
+    expect(f.asked.at(-1)).toBe("4");
+  });
+
+  it("re-reads every cited source after a restart, since changes in the gap are lost", async () => {
+    const f = trimmedFeed();
+    const read: string[] = [];
+    const { memory } = setup({
+      changes: f.feed,
+      sources: {
+        async read(uri) {
+          read.push(uri);
+          return { missing: true as const };
+        },
+      },
+    });
+    const note = written(
+      await memory.write({
+        principal: ana,
+        room: dm(ana),
+        title: "Plan",
+        body: "P.",
+        sources: [{ uri: "doc:gone" }],
+      }),
+    );
+    f.log.push({ uri: "doc:x", version: "1" });
+    await memory.pollChanges({ principal: app });
+    expect(read).toEqual([]);
+    f.log.push({ uri: "doc:x", version: "2" }, { uri: "doc:x", version: "3" });
+    f.trim(2);
+    const result = await memory.pollChanges({ principal: app });
+    expect(result.feed?.restarted).toBe(true);
+    expect(read).toEqual(["doc:gone"]);
+    expect(result.markedStale).toEqual([note.id]);
+  });
+
+  it("reports an error when even a fresh start is refused, and keeps its place", async () => {
+    let calls = 0;
+    const { memory } = setup({
+      changes: {
+        async changes() {
+          calls++;
+          throw Object.assign(new Error("cursor expired"), { code: "cursor_expired" });
+        },
+      },
+    });
+    await memory.config.storage.putOperation(FEED_CURSOR_KEY, "old");
+    const result = await memory.pollChanges({ principal: app });
+    expect(result.feed?.error).toContain("cursor expired");
+    expect(calls).toBe(2);
+    expect(await memory.config.storage.getOperation(FEED_CURSOR_KEY)).toBe("old");
   });
 });
 
