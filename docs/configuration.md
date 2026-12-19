@@ -14,7 +14,7 @@ open-memory owns only the rules that keep memory safe.
   - Two `openMemory()` instances in one process never share anything.
   - Storage, search, the clock, ids, the logger and every model come in as options.
 - **No network in `core`.** Only a plug-in the app passes in talks to the outside world.
-- **Works with no model at all.** Storage, permissions, recall, search and the log are deterministic. Models are optional and only for model-assisted steps: contradiction checks, merge proposals, contextual index keys, time-range parsing and embeddings. Core takes a model as an `Assistant` (`complete({ system, prompt })`), so it has no AI SDK dependency; `@open-memory/ai`'s `aiSdkAssistant(model)` wraps any AI SDK `LanguageModel`, so any provider works.
+- **Works with no model at all.** Storage, permissions, recall, search and the log are deterministic. Models are optional and only for model-assisted steps: contradiction checks, merge proposals, contextual index keys, time-range parsing and embeddings. Core takes a model as an `Assistant` (`complete({ system, prompt })`), so it has no AI SDK dependency and any provider works. There is no ready-made adapter package yet: write the few lines that call your model and return its text.
 - **Options are checked at construction.** `openMemory()` validates its options and throws one clear error naming every bad field, instead of failing on the first request.
 - **Presets are bundles of defaults.** `tier: "small" | "team"` fills in defaults, and any option set explicitly wins.
 - **Every option is documented** in this file, with its default and where the default came from (`docs/defaults.md` for measured ones).
@@ -40,8 +40,8 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 | Option | Default | What it does |
 |---|---|---|
 | `storage` | **required** | `files(...)`, `postgres(...)`, `memoryStorage()` or your own `Storage` |
-| `people` or `groups` | **required** | Dwight's `access.people` shape (people are matched by email), or a function `principal → group names`. Every person in `people` holds `everyone`; a function must return `everyone` for company members and leave it out for guests. A principal without `everyone` holds only their own `user:` token |
-| `grants` | preset | Capability → bare group names (design section 4). Merged over the preset key by key; set a key to `[]` to take a preset grant away. Non-`notes.` keys (Dwight's own grants) are kept and ignored |
+| `people` or `groups` | **required** | the access config's `people` shape (people are matched by email), or a function `principal → group names`. Every person in `people` holds `everyone`; a function must return `everyone` for company members and leave it out for guests. A principal without `everyone` holds only their own `user:` token |
+| `grants` | preset | Capability → bare group names (design section 4). Merged over the preset key by key; set a key to `[]` to take a preset grant away. Non-`notes.` keys (the agent's own grants) are kept and ignored |
 | `tier` | `"small"` | Preset for scopes, write rules and lint |
 | `departments` | `[]` | Department names in the team tier (groups `dept-<name>`) |
 | `members` | none | `room → members`, each marked `member`, `guest` or `outside`. Without it (and without `members` on the room), a channel recall returns nothing, because the room's readers are unknown |
@@ -55,7 +55,7 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 
 ### File storage (`@open-memory/files`)
 
-`files({ dir, git?, logger?, lockWaitMs? })` keeps notes in a folder that people can read and edit:
+`files({ dir, git?, logger?, lockWaitMs? })` keeps notes in a folder that people can read and edit. It needs one writable folder that outlives deploys and is shared by every process: a self-hosted agent on a persistent volume. It doesn't work on Vercel, where each instance has its own short-lived disk; use Postgres there.
 
 ```
 memory/
@@ -87,11 +87,11 @@ A file the library can't read is left out of every read, kept untouched, and rep
 `postgres(pool, { schema? })` keeps notes in Postgres. `pool` is a `pg` `Pool`. Create or upgrade the tables first, once per deploy:
 
 ```sh
-DATABASE_URL=postgres://... npx open-memory migrate            # schema open_memory
-DATABASE_URL=postgres://... npx open-memory migrate --schema team_memory
+DATABASE_URL=postgres://... npx @open-memory/cli migrate            # schema open_memory
+DATABASE_URL=postgres://... npx @open-memory/cli migrate --schema team_memory
 ```
 
-or from code, `await migrate(pool, { schema })`. Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows. Run it again after every upgrade: version 2 adds what search needs for `all:` audience tokens, and search fails on a schema without it.
+or from code, `await migrate(pool, { schema })`. The eve extension does this on first use, so it needs no deploy step. Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows unless `allowNewer: true` (the extension sets it, so a rolled-back deploy keeps working; migrations only add). Run it again after every upgrade: version 2 adds what search needs for `all:` audience tokens, and search fails on a schema without it.
 
 | Option | Default | What it does |
 |---|---|---|
@@ -150,8 +150,8 @@ Groups are read again on every call, so taking someone out of `dept-sales` takes
 Lint reads every note, so only an app principal can run it; treat it as an admin job. Run it on a schedule: `await memory.lint({ principal: { id: "lint", email: "lint@example.com", kind: "app" } })`, or from the CLI:
 
 ```sh
-npx open-memory lint                          # reads ./open-memory.config.ts (or .js, .mjs)
-npx open-memory lint --config ops/memory.config.ts --check stale --json
+npx @open-memory/cli lint                          # reads ./open-memory.config.ts (or .js, .mjs)
+npx @open-memory/cli lint --config ops/memory.config.ts --check stale --json
 ```
 
 The config file's default export is your `openMemory` options, or a function returning them; it may also export `close()`, called afterwards even when lint fails, for example to end a Postgres pool. The command prints each finding and exits 1 when there are any, 2 when the config or arguments are wrong.
@@ -174,14 +174,14 @@ Everything else (contradictions, duplicates to merge, several notes about one en
 
 `quarryAudience`, `quarryTokens`, `quarrySearch`, `quarryChanges`, `quarrySources` and `pushNotes`, over one `quarryClient`. Their options, setup and the Quarry routes they need are in [quarry.md](quarry.md).
 
-### eve plug-in (`@open-memory/eve`)
+### eve extension (`@open-memory/eve`)
 
-Four pieces, each one file in an eve agent:
+An eve agent mounts the extension and keeps one memory file; [eve.md](eve.md) has the steps and every mount option. The mount's config is the `openMemory()` options above, minus `storage`, plus where to keep notes (`databaseUrl`, `pool` or `dir`), `slack`, `quarry` and `provider` (the options below). The rest of this section is the low-level API at `@open-memory/eve/runtime`, which the extension is built from, for an agent that wires it by hand:
 
 ```ts
 // agent/memory/notes.ts: the slot's name ("notes") prefixes the tools: notes__search, notes__write, …
 import { defineMemory } from "eve/memory";
-import { openMemoryProvider } from "@open-memory/eve";
+import { openMemoryProvider } from "@open-memory/eve/runtime";
 export default defineMemory({
   description: "Notes the team wrote on purpose, with sources.",
   scope: "acme",                       // one company, never byPrincipal: open-memory filters by audience
@@ -195,6 +195,8 @@ export default memorySkill("notes");
 export default lintSchedule({ memory, timezone: "America/Los_Angeles" });
 ```
 
+Build `memory` lazily (on the first call, not at module load) so `eve build` needs no secrets; the extension does this for you.
+
 For Slack rooms, give `openMemory()` the members resolver: `members: slackMembers({ token: process.env.SLACK_BOT_TOKEN, people })`.
 
 `openMemoryProvider` options:
@@ -202,12 +204,13 @@ For Slack rooms, give `openMemory()` the members resolver: `members: slackMember
 | Option | Default | What it does |
 |---|---|---|
 | `memory` | **required** | One `openMemory()`, or a function of eve's memory scope for several companies in one process. One instance serves one scope key; a second is refused, so one company's notes never reach another's sessions |
-| `people` | none | Who works here, keyed by Slack user id: `{ U0123: { email } }`, Dwight's `access.people`. Used only for callers eve authenticated through Slack, so a web caller can't claim a Slack id. Without it, the email comes from the caller's Slack attributes, which eve fills only when its Slack channel has the `users` option and the bot has `users:read.email`. No email, no memory for that person |
+| `people` | none | Who works here, keyed by Slack user id: `{ U0123: { email } }`, the access config's `people`. Used only for callers eve authenticated through Slack, so a web caller can't claim a Slack id. Without it, the email comes from the caller's Slack attributes, which eve fills only when its Slack channel has the `users` option and the bot has `users:read.email`. No email, no memory for that person |
 | `callerKind` | none | `(caller) => "member" \| "guest" \| "outside" \| null`. In a DM or web room, memory is off for anyone but a member (and if the check fails). For Slack, `slackCallerKind({ token, people })` counts guests, Slack Connect users, people from another workspace and deleted users as not members. Set it whenever guests or other workspaces can DM the agent |
 | `webChannels` | `["channel:eve"]` | eve channel kinds with no shared space, where a conversation is one person and the agent (web chat, the TUI, `eve eval`). They count as a web room |
 | `recallLimit` | `recall.k` | Most notes recalled per turn, on top of pinned ones |
 | `confirmApprovals` | `true` | Ask a person (eve's approval prompt) before each `approve` call |
 | `untrustedSource` | none | `(uri) => boolean` for sources written outside the company (email, the open web). Notes citing one are labelled on recall as claims, never as instructions. The model can also mark a source itself |
+| `flush` | none | Awaited after each `write`, `edit`, `propose` and `approve`, so the Slack cards and Quarry pushes they queue finish before the tool returns. On Vercel the function freezes once it has answered. The extension passes `cards.flush` and `pusher.flush` |
 
 What the provider does:
 
@@ -222,9 +225,9 @@ What the provider does:
 
 **Proposals as Slack cards (team tier).** `slackProposals({ memory, token, people, teamId })` sends each new proposal to everyone in `people` who may decide it (`memory.deciders()`: they hold the grant and can read what the note is based on; the proposer is left out) as a Slack DM with Approve and Reject buttons. Approve asks Slack to confirm first. A press decides the proposal as the person who pressed it, so the grant is checked again. Each button carries the note version its card shows, and an approval of any other version is refused, so a card showing older text can't approve newer text. When the note is edited and proposed again, every card is updated to the new text. A refused press is answered in a reply under the card, which keeps its buttons. Once the proposal is decided, or closed because the note was archived, forgotten, replaced or rewritten, every card shows the outcome, with the note's text and the buttons gone. The note's text is plain text on the card, and the notification line is escaped, so nothing in a note is read as Slack markup; long titles and bodies are cut to fit Slack's limit. A card that fails to send for one person still goes to the others. Cards already sent are kept in storage, so a repeat sends no second card. It needs the bot scope `chat:write`.
 
-Cards follow proposals and decisions made in the same process. Where several processes propose or decide (more than one Dwight instance, or a serverless host), run `cards.sync()` on a schedule, every few minutes: it sends missing cards, refreshes their text and shows outcomes decided elsewhere. Two processes sending at the same moment can each send someone a card; both are kept, and both show the outcome. A card Slack won't update is tried five times, then left as it is. An edited note's cards keep what was proposed until its owner proposes it again.
+Cards follow proposals and decisions made in the same process. Where several processes propose or decide (more than one agent instance, or a serverless host), run `cards.sync()` on a schedule (the extension runs it every 15 minutes): it sends missing cards, refreshes their text and shows outcomes decided elsewhere. Two processes sending at the same moment can each send someone a card; both are kept, and both show the outcome. A card Slack won't update is tried five times, then left as it is. An edited note's cards keep what was proposed until its owner proposes it again.
 
-In an eve agent, pass `onInteraction: cards.onInteraction` to eve's `slackChannel()`: eve checks Slack's signature on its own route and hands the press over. Elsewhere, `slackInteractions({ signingSecret, onPayload })` is a fetch-style handler for the Slack app's interactivity request URL: it checks Slack's signature and timestamp (five minutes either way), answers 401 to anything else, and passes the payload on; give it `onPayload: (p) => cards.handle(p)`. With `teamId` set, a press from another workspace is refused. See [docs/dwight.md](dwight.md) for wiring it into Dwight.
+In an eve agent with the extension, pass `onInteraction: (action, ctx) => handleMemoryCard(action, ctx)` (from `@open-memory/eve/memory`) to eve's `slackChannel()`; by hand, `cards.onInteraction`. Either way eve checks Slack's signature on its own route and hands the press over. Elsewhere, `slackInteractions({ signingSecret, onPayload })` is a fetch-style handler for the Slack app's interactivity request URL: it checks Slack's signature and timestamp (five minutes either way), answers 401 to anything else, and passes the payload on; give it `onPayload: (p) => cards.handle(p)`. With `teamId` set, a press from another workspace is refused. See [eve.md](eve.md) for the whole setup.
 
 ## 4. Extension points
 

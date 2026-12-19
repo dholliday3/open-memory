@@ -1,0 +1,159 @@
+# open-memory in an eve agent
+
+An eve agent gets team notes from two files: a mount file for the extension and a memory file for the slot. The extension brings the notes tools, the skill, the schedules, Slack proposal cards and Quarry, and creates its tables on first use. It runs on self-hosted eve (Dokku, a VM, a container) and on eve on Vercel.
+
+The examples call the agent triage-bot and the company Acme. `examples/eve-minimal` is the smallest working agent; its `check.mjs` runs the built server against Postgres with a fake Slack and a fake Quarry, in CI.
+
+## 1. Install
+
+```sh
+pnpm add @open-memory/eve pg
+```
+
+eve and `pg` are peers, so the agent has one copy of each.
+
+## 2. The mount file
+
+```ts
+// agent/extensions/memory.ts
+import memory from "@open-memory/eve";
+import { access } from "../config/access";
+
+export default memory({
+  tier: "team",
+  databaseUrl: process.env.DATABASE_URL,
+  people: access.people, // keyed by Slack user id, each with an email
+  departments: ["sales", "support"],
+  grants: {
+    "notes.approve:dept:sales": ["sales-leads"],
+    "notes.approve:dept:support": ["support-leads"],
+    "notes.edit:company": ["admins"],
+  },
+  slack: { token: process.env.SLACK_BOT_TOKEN, teamId: process.env.SLACK_TEAM_ID },
+  quarry: {
+    url: process.env.QUARRY_URL,
+    token: process.env.QUARRY_SERVICE_TOKEN,
+    memoryToken: process.env.QUARRY_MEMORY_TOKEN,
+    memorySourceId: process.env.QUARRY_MEMORY_SOURCE_ID,
+    companyDomains: ["acme.example"],
+  },
+});
+```
+
+The file name is the mount name: `memory.ts` gives `memory__notes` (the skill) and `memory__lint` (a schedule). eve evaluates this file only at runtime, and the extension builds nothing until first use, so `eve build` runs with none of these env vars set.
+
+Every `openMemory()` option (configuration.md section 3) goes in this object too, except `storage`. Wiring you set yourself, such as `audience` or `lint.onFinding`, wins over what the extension wires. The extension's own options:
+
+| Option | Default | What it does |
+|---|---|---|
+| `databaseUrl` | none | Postgres. A transaction-mode pooler URL (Neon's `-pooler`, Supabase on 6543, PgBouncer) works: open-memory holds no session-level lock or setting |
+| `pool` | none | A `pg` `Pool` you already have, instead of `databaseUrl` |
+| `poolMax` | 3 | Connections in the pool made from `databaseUrl`, per process |
+| `schema` | `open_memory` | The Postgres schema |
+| `migrate` | `true` | Create or upgrade the tables on first use. Set `false` when the database role can't create schemas, and run `npx @open-memory/cli migrate` as a deploy step instead |
+| `dir` | none | The small tier's folder of Markdown notes, instead of Postgres. Self-hosted only, on a persistent volume (see below) |
+| `storage` | none | Any other `Storage`, for tests |
+| `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). Left out while the token is unset |
+| `quarry` | none | `{ url, token, memoryToken, memorySourceId, companyDomains, timeoutMs }`. With url and token: audiences from document ACLs, Quarry search, the change feed and lint's source checks. With `memoryToken` and `memorySourceId` too: notes pushed into Quarry. Setting only one of url and token is a mistake and is refused |
+| `provider` | none | The memory slot's options: `recallLimit`, `confirmApprovals`, `untrustedSource`, `webChannels`, `principal`, `callerKind` (configuration.md, eve extension) |
+| `onReady` | none | `(built) => void`, called once open-memory is built, with `{ memory, cards, pusher, flush }` |
+
+A config mistake, such as no `databaseUrl`, `dir` or `pool`, is found on first use and logged. Memory is then off for the turn (recall says notes are unavailable, and there are no notes tools), never a failed turn, and the schedules skip with a warning.
+
+## 3. The memory file
+
+eve doesn't let an extension add a memory slot, because the agent decides who shares memory. So the agent keeps this file:
+
+```ts
+// agent/memory/notes.ts
+import { notesMemory } from "@open-memory/eve/memory";
+
+export default notesMemory();
+```
+
+It reads the config the mount bound, on the first turn. The slot's name (`notes`, from the file name) prefixes the tools: `notes__search`, `notes__write`, `notes__edit`, `notes__propose`, `notes__proposals` and `notes__approve`. The skill names those tools, so keep the slot called `notes`, or override the skill (section 6). `notesMemory({ scope, description })` takes eve's scope (default `"company"`; one company per slot, never `byPrincipal`) and the slot's description. `notesProvider()` is the provider alone, for your own `defineMemory`.
+
+## 4. Slack
+
+**Proposal cards.** On the team tier, a proposal goes to the people who may decide it as a Slack DM with Approve and Reject. The buttons come back through eve's own Slack route, which checks Slack's signature, so pass them on from the agent's Slack channel:
+
+```ts
+// agent/channels/slack.ts
+import { handleMemoryCard } from "@open-memory/eve/memory";
+import { slackChannel } from "eve/channels/slack";
+
+export default slackChannel({
+  // ...your options
+  onInteraction: (action, ctx) => handleMemoryCard(action, ctx),
+});
+```
+
+`handleMemoryCard` returns `false` for any other button, so it can sit beside your own: `if (await handleMemoryCard(action, ctx)) return;`.
+
+**The Slack app.**
+
+- Bot scopes: `chat:write`, `users:read`, `users:read.email`, `channels:read`, `groups:read` (and `im:read`, `mpim:read` if the agent is in group DMs).
+- **Interactivity & Shortcuts** on, with the request URL set to eve's route, `https://<agent>/eve/v1/slack`. eve's generated manifest already does this.
+
+## 5. Quarry
+
+Make the `memory` push source and two tokens once, as in [quarry.md](quarry.md#setup):
+
+| Env var | What it is |
+|---|---|
+| `QUARRY_URL` | Quarry's base URL |
+| `QUARRY_SERVICE_TOKEN` | a service token, for search and access checks |
+| `QUARRY_MEMORY_TOKEN` | a connector token for the `memory` source, for pushing notes |
+| `QUARRY_MEMORY_SOURCE_ID` | the `memory` source's id |
+
+Three Quarry routes open-memory uses (`/v1/lookup`, `/v1/changes`, `/v1/me/acl`) are newer than Quarry v0.1.0. Against an older Quarry, a note can cite only the conversation it came from, and changed documents aren't flagged. See [quarry.md](quarry.md#what-works-with-quarry-today-and-what-waits-on-quarry).
+
+## 6. Schedules and the skill
+
+| Name | Cron (UTC) | What it does |
+|---|---|---|
+| `memory__lint` | `0 6 * * *` | Re-checks notes against their sources; findings go to owners (by Slack DM with Slack set up) |
+| `memory__changes` | `*/15 * * * *` | Reads Quarry's change feed and marks notes stale. Nothing without Quarry |
+| `memory__cards` | `*/15 * * * *` | Sends cards another instance missed and shows outcomes decided elsewhere. Nothing without Slack cards |
+| `memory__push` | `0 * * * *` | Sends Quarry the full state of the notes. Nothing without Quarry's memory source |
+
+Cards and Quarry pushes normally happen before the tool that caused them returns; `memory__cards` and `memory__push` are the backstop. On Vercel each schedule is its own Vercel Schedule. Vercel Hobby runs a schedule at most every 15 minutes, which all four meet.
+
+eve reads crons at build, so they're constants. To change one, switch to a directory mount (`agent/extensions/memory/extension.ts` holding the same `export default memory({...})`) and add the schedule beside it:
+
+```ts
+// agent/extensions/memory/schedules/lint.ts
+import { memorySchedules } from "@open-memory/eve/memory";
+import { defineSchedule } from "eve/schedules";
+
+export default defineSchedule({ ...memorySchedules.lint, cron: "0 14 * * *" });
+```
+
+The skill works the same way: `agent/extensions/memory/skills/notes.ts` with `export default memorySkill("<slot>")` from `@open-memory/eve/runtime`.
+
+## 7. Self-hosted or Vercel
+
+| | Self-hosted eve | eve on Vercel |
+|---|---|---|
+| Postgres URL | direct or pooled | pooled is fine (Neon `-pooler`, Supabase 6543): no session locks or settings |
+| Connections | `poolMax` (3) per process | `poolMax` (3) per warm instance; lower it to 1–2 if many instances run at once |
+| Tables | created on first use | created on first use |
+| Folder of notes (`dir`) | works, on a persistent volume (a Dokku storage mount, a VM disk); without one, notes are lost on each deploy | doesn't work: each instance has its own short-lived disk. Use Postgres |
+| Schedules | run while `eve start` runs (a host that only serves HTTP never fires them) | Vercel Schedules |
+| Cards and pushes | sent before the tool returns | sent before the tool returns, so a frozen function loses nothing |
+
+## 8. Manual check in Slack
+
+In a test workspace, with temporary groups if the team has no departments yet: Ana is a sales rep (`dept-sales`), Ben is the sales lead (`dept-sales`, `sales-leads`). Keep the check to a DM with the agent or a test channel.
+
+1. **A proposal reaches the lead.** Ana, in a DM with the agent: "Note that annual plans get 15% off when a customer asks about price, and share it with Sales." The agent writes a personal note and proposes it to `department:sales`. Ben gets a DM card: "Ana asks to share a note with sales", the note, its source, and Approve / Reject. Ana gets no card.
+2. **Approving shares it with Sales and nobody else.** Ben presses Approve and confirms. The card changes to "Shared with sales, decided by Ben." Ask the agent about annual discounts in a DM from each of them: both see it. Then take `dept-sales` off Ana, redeploy, and ask again: Ana no longer sees it. Put the group back afterwards.
+3. **A changed source flags the note.** Needs Quarry's `/v1/changes` route. Write a note citing a Google Doc Quarry indexes, edit the doc, wait for `memory__changes`. The note's owner gets a DM saying the note may be out of date, and recall shows it as stale.
+4. **An edit reaches the card.** Ana proposes another note, then asks the agent to correct it and propose it again. Ben's card changes to the corrected text, with no second card.
+5. **A press that isn't allowed.** Take `sales-leads` off Ben, redeploy, and have him press Approve on a waiting card. A reply under the card says he needs the grant, and the note stays Ana's. Put the group back afterwards.
+
+## What isn't covered
+
+- A note citing a document shared only with a Drive group (not the company domain or named people) can't be shared with a department: open-memory can't tell whether the department can read that group, so `propose` refuses it as too wide. It stays personal.
+- When a source's sharing shrinks, notes that cite it are marked stale, but their audience isn't narrowed until someone edits or re-approves them.
+- Not on npm yet: until it is, install from a packed tarball (`pnpm pack` in each package) or a workspace.
