@@ -15,7 +15,7 @@
     "@open-memory/core": "workspace:*",
     "@open-memory/eve": "workspace:*",
     "ai": "7.1.4",
-    "eve": "1.16.0"
+    "eve": "1.0.0"
   },
   "engines": {
     "node": ">=24"

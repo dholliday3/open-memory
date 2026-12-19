@@ -229,7 +229,7 @@ Read eve's installed docs (`node_modules/eve/docs/memory`, `.../skills`, `.../sc
 - make capture a no-op;
 - use `operationId` for idempotent writes.
 
-Pin eve exactly (`1.16.0` on 2026-12-16), and check its CHANGELOG for changes to the memory interface.
+Pin eve exactly in development at the oldest release we support (`1.0.0`), test on 1.20.0 and the newest too, and check eve's CHANGELOG for changes to the memory interface.
 
 - The end-to-end suite through eve (evaluation L4): the scenario library run through `eve eval` against the example agent, with a scripted model, in CI. Then the same suite with a live model (L5), on demand, under a spend cap.
 
