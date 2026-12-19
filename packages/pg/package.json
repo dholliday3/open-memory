@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dholliday3/open-memory.git",
+    "directory": "packages/pg"
+  },
+  "homepage": "https://github.com/dholliday3/open-memory#readme",
+  "bugs": "https://github.com/dholliday3/open-memory/issues",
   "exports": {
     ".": {
       "@open-memory/source": "./src/index.ts",
@@ -14,10 +21,19 @@
     "dist"
   ],
   "dependencies": {
-    "@open-memory/core": "workspace:*",
-    "pg": "8.23.1"
+    "@open-memory/core": "workspace:*"
   },
   "devDependencies": {
-    "@types/pg": "8.23.1"
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1"
+  },
+  "peerDependencies": {
+    "pg": "^8.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepublishOnly": "pnpm -w run build"
   }
 }

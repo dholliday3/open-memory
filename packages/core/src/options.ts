@@ -365,7 +365,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     else if (o.models.assist !== undefined && !(isObj(o.models.assist) && isFn(o.models.assist.complete)))
       fail(
         "models.assist",
-        "must have a complete(request) method; wrap an AI SDK model with aiSdkAssistant(model)",
+        "must have a complete({ system, prompt }) method that calls your model and returns its text",
       );
   }
   if (o.logger !== undefined) {
