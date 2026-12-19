@@ -9,9 +9,9 @@ const written = (r: WriteResult): Note => {
   return r.note;
 };
 const app: Principal = { id: "notifier", email: "n@open-memory.invalid", kind: "app" };
-const sam = user("sam", "servicepro.test"); // sales lead
-const riley = user("riley", "servicepro.test"); // sales rep
-const ola = user("ola", "servicepro.test"); // company approver
+const sam = user("sam", "example.com"); // sales lead
+const riley = user("riley", "example.com"); // sales rep
+const ola = user("ola", "example.com"); // company approver
 
 function setup(groupsFn = false) {
   const options = {

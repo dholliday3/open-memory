@@ -57,25 +57,25 @@ The tier is configuration (`tier: "small" | "team"`), not a different product. A
 
 ## 4. Permissions
 
-open-memory and open-connect read **one access config**, in the shape Dwight already uses (ServicePro `apps/dwight/config/access.ts`): people with their groups, and grants from a capability to group names. One file then says both what the agent may do and what it may read and write.
+open-memory and open-connect read **one access config**, in the shape an eve agent's `config/access.ts` already uses: people with their groups, and grants from a capability to group names. One file then says both what the agent may do and what it may read and write.
 
 ```ts
 people: {
-  U0DANIEL: { name: "Daniel", email: "daniel@example.com", groups: ["admins", "dept-eng"] },
+  U0ANA: { name: "Ana", email: "ana@example.com", groups: ["admins", "dept-eng"] },
 },
 grants: {
   "notes.write:personal":     ["everyone"],
   "notes.propose:dept":       ["everyone"],      // into your own departments only
   "notes.approve:dept:sales": ["sales-leads"],
   "notes.edit:company":       ["ops"],
-  shell:                      ["admins"],        // Dwight's existing grants, same file
+  shell:                      ["admins"],        // the agent's own grants, same file
 }
 ```
 
-- **Grants name groups bare,** as Dwight does. `everyone` is a reserved group that every signed-in member of the company holds. Guests and outside users don't hold it.
+- **Grants name groups bare,** as the access config does. `everyone` is a reserved group that every signed-in member of the company holds. Guests and outside users don't hold it.
 - **A department is a group named `dept-<name>`.** "Your own department" means a `dept-` group you hold.
 - **`people` is the small tier's groups resolver.** A bigger company swaps in a resolver over Slack user groups or the identity provider, and the grants stay the same.
-- **Every person needs a stable email,** because Quarry names people by email. Dwight's `people` has no email field yet, so add one.
+- **Every person needs a stable email,** because Quarry names people by email. An access config's `people` may have no email field yet, so add one.
 
 ### Two vocabularies
 
@@ -151,7 +151,7 @@ In the other direction, Quarry indexes notes as an ordinary source through its p
 
 ## 6. Plugging into eve
 
-Read eve's own docs first: `node_modules/eve/docs/memory/index.mdx` and `custom-provider.md`. The facts below are from eve 1.16.0, the version Dwight pins.
+Read eve's own docs first: `node_modules/eve/docs/memory/index.mdx` and `custom-provider.md`. The facts below are from eve 1.16.0, the version pinned here.
 
 **What eve gives a memory provider:**
 - `recall["turn.started"]`, which returns messages eve puts in as user messages labelled with the slot, never as system instructions. eve recalls again when the session's caller changes.
@@ -249,7 +249,7 @@ Each choice below comes from a measured result elsewhere. [docs/evaluation.md](e
 
 ## 12. Prior art
 
-- **Connie** (`~/workspace/projects/eve-internal-agent`, paused 2026-12-15 and kept as a reference):
+- **An earlier internal eve agent** (paused 2026-12-15, not public):
   - **SPEC R1:** RBAC, with `checkAccess()` in `packages/policy` as the only place access is decided.
   - **SPEC R4.4:** Slack visibility. A read is allowed only when the asker could read that conversation in Slack, and each read gets an audience.
   - **SPEC R12:** memory as eve slots `user`, `team` and `org`, where writes need a role and each edit keeps the data class of what its session had read.

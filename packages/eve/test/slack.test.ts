@@ -8,7 +8,7 @@ const room = (id: string) => ({ kind: "channel" as const, id, visibility: "priva
 describe("slackMembers", () => {
   it("sorts a channel into staff, guests and people from other companies, and leaves the agent out", async () => {
     const slack = fakeSlack({
-      channels: { C0MIX: ["U0DWIGHT", "U0ANA", "U0GUS", "U0EXT"] },
+      channels: { C0MIX: ["U0AGENT", "U0ANA", "U0GUS", "U0EXT"] },
       users: slackUsers,
     });
     const members = await slackMembers({ token: "x", fetch: slack.fetch, people })(
@@ -38,7 +38,7 @@ describe("slackMembers", () => {
       }
       return slack.fetch(url, init);
     };
-    const resolve = slackMembers({ token: "x", fetch: paging, botUserId: "U0DWIGHT" });
+    const resolve = slackMembers({ token: "x", fetch: paging, botUserId: "U0AGENT" });
     expect((await resolve(room("slack:T0ACME:C0BIG")))?.map((m) => m.principal.email)).toEqual([
       "ana@acme.test",
       "bob@acme.test",

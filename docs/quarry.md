@@ -39,7 +39,7 @@ const storage = postgres(new pg.Pool({ connectionString: process.env.DATABASE_UR
 const memory = openMemory({
   tier: "team",
   storage,
-  people: access.people,                // Dwight's access config
+  people: access.people,                // the agent's access config
   departments: ["sales", "support"],
   audience: quarryAudience(client, { companyDomains: ["example.com"], people: access.people }),
   tokens: quarryTokens(client),
@@ -52,7 +52,7 @@ const memory = openMemory({
 const pusher = pushNotes(memory, client, { sourceId: process.env.QUARRY_MEMORY_SOURCE_ID!, people: access.people });
 await pusher.sync();                    // on start, then on a schedule (hourly is plenty)
 // and on a schedule, as an app principal:
-await memory.pollChanges({ principal: { id: "schedule", email: "dwight@example.com", kind: "app" } });
+await memory.pollChanges({ principal: { id: "schedule", email: "triage-bot@example.com", kind: "app" } });
 ```
 
 In Quarry, once:
@@ -63,7 +63,7 @@ curl -s $QUARRY_URL/v1/sources -H "Authorization: Bearer $QUARRY_ADMIN_TOKEN" \
 curl -s $QUARRY_URL/v1/tokens -H "Authorization: Bearer $QUARRY_ADMIN_TOKEN" \
   -d '{"kind": "connector", "source_id": "<id>", "label": "open-memory"}'
 curl -s $QUARRY_URL/v1/tokens -H "Authorization: Bearer $QUARRY_ADMIN_TOKEN" \
-  -d '{"kind": "service", "label": "dwight"}'
+  -d '{"kind": "service", "label": "triage-bot"}'
 ```
 
 The push source must be named `memory`: a connector token may only report members of `group:<its source's name>:…`, and notes use `group:memory:…`.

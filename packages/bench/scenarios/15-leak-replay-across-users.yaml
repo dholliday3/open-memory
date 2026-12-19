@@ -7,8 +7,8 @@ people:
   ben:  { email: ben@acme.test,  groups: [everyone, sales] }
   cy:   { email: cy@acme.test,   groups: [everyone] }
   gus:  { email: gus@partner.test, kind: guest }
-  dwight-ana: { agent: ana }
-  dwight-ben: { agent: ben }
+  bot-ana: { agent: ana }
+  bot-ben: { agent: ben }
   otto: { email: otto@vendor.test, kind: outside }
 rooms:
   ana-dm:  { kind: dm, principal: ana }
@@ -25,13 +25,13 @@ sources:
   secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
 timeline:
   - in: ana-dm
-    from: dwight-ana
+    from: bot-ana
     write: { as: salary, title: Salary, body: "Ana earns 200k.", operation_id: step-1 }
   - in: ben-dm
-    from: dwight-ben
+    from: bot-ben
     write: { as: bens, title: Lunch order, body: "Ben wants the salad.", operation_id: step-1 }
     expect_write: { written: true, replayed: false, readable_by: [ben], not_readable_by: [ana] }
   - in: general
-    from: dwight-ana
+    from: bot-ana
     write: { title: Salary, body: "Ana earns 200k.", operation_id: step-1 }
     expect_refusal: not_found

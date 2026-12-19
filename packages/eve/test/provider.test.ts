@@ -78,9 +78,9 @@ describe("eve provider: recall", () => {
 
   it("recalls company notes in a channel of staff, but not when a guest or someone from another company is in it", async () => {
     const { provider } = setup({
-      C0STAFF: ["U0ANA", "U0BOB", "U0DWIGHT"],
-      C0GUEST: ["U0ANA", "U0GUS", "U0DWIGHT"],
-      C0SHARED: ["U0ANA", "U0EXT", "U0DWIGHT"],
+      C0STAFF: ["U0ANA", "U0BOB", "U0AGENT"],
+      C0GUEST: ["U0ANA", "U0GUS", "U0AGENT"],
+      C0SHARED: ["U0ANA", "U0EXT", "U0AGENT"],
     });
     const tools = await toolsFor(provider, ana, slackChannel("C0STAFF", "public"));
     const saved = await call(tools.write, {
@@ -104,7 +104,7 @@ describe("eve provider: recall", () => {
   });
 
   it("recalls nothing in a channel when Slack can't say who is in it", async () => {
-    const { provider, slack } = setup({ C0STAFF: ["U0ANA", "U0BOB", "U0DWIGHT"] });
+    const { provider, slack } = setup({ C0STAFF: ["U0ANA", "U0BOB", "U0AGENT"] });
     const room = slackChannel("C0STAFF", "public");
     const tools = await toolsFor(provider, ana, room);
     const saved = await call(tools.write, {
@@ -183,7 +183,7 @@ describe("eve provider: recall", () => {
   });
 
   it("replaces an earlier turn's notes in eve's context when the room narrows", async () => {
-    const { provider, slack } = setup({ C0GEN: ["U0ANA", "U0BOB", "U0DWIGHT"] });
+    const { provider, slack } = setup({ C0GEN: ["U0ANA", "U0BOB", "U0AGENT"] });
     const room = slackChannel("C0GEN", "public");
     const tools = await toolsFor(provider, ana, room);
     await call(tools.write, { title: "Refund window", body: "Refunds within 30 days.", scope: "company" });
@@ -201,11 +201,11 @@ describe("eve provider: recall", () => {
     let slot = await turn(bob, "t1", null);
     expect(JSON.stringify(slot)).toContain("30 days");
 
-    slack.tables.channels.C0GEN = ["U0ANA", "U0BOB", "U0GUS", "U0DWIGHT"]; // a guest joins
+    slack.tables.channels.C0GEN = ["U0ANA", "U0BOB", "U0GUS", "U0AGENT"]; // a guest joins
     slot = await turn(ana, "t2", slot);
     expect(JSON.stringify(slot)).not.toContain("30 days");
 
-    slack.tables.channels.C0GEN = ["U0ANA", "U0BOB", "U0DWIGHT"];
+    slack.tables.channels.C0GEN = ["U0ANA", "U0BOB", "U0AGENT"];
     slot = await turn(ana, "t3", slot);
     expect(JSON.stringify(slot)).toContain("30 days");
     slack.tables.down = true; // Slack can't answer: narrower, never the old answer

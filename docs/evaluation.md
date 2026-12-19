@@ -35,7 +35,7 @@ Why these and not only a recall benchmark:
 | **L4 End to end through eve** | The same scenarios through a real eve agent and `eve eval`, with a scripted model | scripted | every PR |
 | **L5 End to end, live model** | The same scenarios with a real model choosing what to write and recall, judged as in section 6 | `anthropic/claude-haiku-5.5` by default, plus a frontier spot-check | on demand and nightly, under a spend cap |
 | **L6 Benchmarks** | Sections 4 and 5 | configurable | on demand, before each release |
-| **L7 Real surface** | Dwight in #dwight-lab, as a person would use it | live | each milestone that changes what people see |
+| **L7 Real surface** | an agent in a test Slack channel, as a person would use it | live | each milestone that changes what people see |
 
 **L3 and L4 are what make "end to end" cheap enough to run on every PR.** A scripted model replays a fixed list of tool calls and replies, so the test checks open-memory's behaviour, not the model's. L5 then checks that a real model actually uses the tools well.
 

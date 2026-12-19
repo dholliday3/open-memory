@@ -9,7 +9,7 @@ export interface PushNotesOptions {
   /** The push source's id in Quarry. Its name must be `memory`, so its connector token may report `group:memory:…` members. */
   sourceId: string;
   /**
-   * Who is in each access-config group: Dwight's `access.people`, the same map given to `openMemory()`.
+   * Who is in each access-config group: the access config's `people`, the same map given to `openMemory()`.
    * Every person is in `everyone`. Without it, Quarry can't tell who holds a `group:memory:` token, and
    * department and company notes are found by nobody there.
    */
