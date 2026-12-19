@@ -5,6 +5,7 @@ import { databaseUrl } from "../../pg/test/helpers.js";
 import { fakeQuarry } from "../../quarry/test/fake-quarry.js";
 import type { MemoryExtensionConfig } from "../extension/lib/config.js";
 import { configSchema } from "../extension/lib/config.js";
+import { APPROVE_ACTION, FLUSH_MS } from "../extension/lib/runtime.js";
 import { fakeSlack, scope } from "./fakes.js";
 
 const DOC = "https://docs.acme.test/refunds";
@@ -21,6 +22,7 @@ async function mount(config: MemoryExtensionConfig) {
   return {
     ...(await import("../extension/lib/memory.js")),
     lint: (await import("../extension/schedules/lint.js")).default,
+    changes: (await import("../extension/schedules/changes.js")).default,
   };
 }
 
@@ -64,7 +66,7 @@ describe("@open-memory/eve as an extension", () => {
       storage: memoryStorage(),
       people,
       grants: { "notes.edit:company": ["admins"] },
-      slack: { token: "xoxb-test", fetch: slow(slack.fetch, 30, done) },
+      slack: { token: "xoxb-test", teamId: "T0ACME", fetch: slow(slack.fetch, 30, done) },
       quarry: {
         url: "https://quarry.test",
         token: q.serviceToken,
@@ -91,6 +93,104 @@ describe("@open-memory/eve as an extension", () => {
     const cards = slack.calls.filter((c) => c.method === "chat.postMessage");
     expect(cards.map((c) => c.params.channel)).toEqual(["U0BEN"]);
     expect(done.some((u) => u.endsWith("/chat.postMessage"))).toBe(true);
+  });
+
+  /** A team agent with Quarry's memory source, Slack cards and a company-readable document to cite. */
+  async function team(slackFetch: (f: typeof globalThis.fetch) => typeof globalThis.fetch = (f) => f) {
+    const q = fakeQuarry();
+    q.put(DOC, ["domain:acme.test"], { text: "Refunds within 30 days." });
+    const slack = fakeSlack({ channels: {}, users: [] });
+    const done: string[] = [];
+    const mounted = await mount({
+      tier: "team",
+      storage: memoryStorage(),
+      people,
+      grants: { "notes.edit:company": ["admins"] },
+      slack: { token: "xoxb-test", teamId: "T0ACME", fetch: slackFetch(slack.fetch) },
+      quarry: {
+        url: "https://quarry.test",
+        token: q.serviceToken,
+        memoryToken: q.connectorToken,
+        memorySourceId: q.memorySourceId,
+        companyDomains: ["acme.test"],
+        fetch: slow(q.fetch, 30, done),
+      },
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: a test double for eve's context
+    const tools = await mounted.notesProvider().tools?.(webContext("ana@acme.test") as any);
+    if (!tools) throw new Error("no tools");
+    const pushes = () => done.filter((u) => u.endsWith(`/v1/sources/${q.memorySourceId}/documents`)).length;
+    return { ...mounted, q, slack, tools, pushes };
+  }
+
+  it("answers a tool after FLUSH_MS when Slack never does, and leaves the card to the cards schedule", async () => {
+    // Without a limit the model would retry with a new call id and write the note twice.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { tools } = await team(() => () => new Promise<Response>(() => undefined));
+      let saved: { note: { id: string } } | undefined;
+      void call(tools.write, { title: "Refund window", body: "30 days.", sources: [{ uri: DOC }] }).then(
+        (r: typeof saved) => {
+          saved = r;
+        },
+      );
+      for (let i = 0; i < 100 && !saved; i++) await vi.advanceTimersByTimeAsync(30);
+      if (!saved) throw new Error("the write didn't answer");
+      let answer: unknown;
+      void call(tools.propose, { noteId: saved.note.id, scope: "company" }).then((r: unknown) => {
+        answer = r;
+      });
+      await vi.advanceTimersByTimeAsync(FLUSH_MS - 200);
+      expect(answer).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(answer).toMatchObject({ proposal: { scope: "company" } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pushes an approved note to Quarry before a card press returns", async () => {
+    const { tools, slack, q, handleMemoryCard } = await team();
+    const saved = await call(tools.write, {
+      title: "Refund window",
+      body: "30 days.",
+      sources: [{ uri: DOC }],
+    });
+    await call(tools.propose, { noteId: saved.note.id, scope: "company" });
+    const card = slack.calls.find((c) => c.method === "chat.postMessage" && c.params.channel === "U0BEN");
+    const value = String(card?.params.blocks?.match(/"value":"([^"]+)"/)?.[1]);
+    const acl = () => [...q.docs.values()].find((d) => d.externalId === saved.note.id)?.acl;
+    expect(acl()).not.toContain("group:memory:everyone");
+    const pressed = await handleMemoryCard(
+      { actionId: APPROVE_ACTION, value, messageTs: "1.0", user: { id: "U0BEN" } },
+      { slack: { channelId: "D0BEN", teamId: "T0ACME" } },
+    );
+    expect(pressed).toBe(true);
+    expect(acl()).toContain("group:memory:everyone");
+  });
+
+  it("finishes the Quarry push a schedule's change caused before the schedule returns", async () => {
+    const { tools, q, changes, pushes } = await team();
+    await call(tools.write, { title: "Refund window", body: "30 days.", sources: [{ uri: DOC }] });
+    q.put(DOC, ["domain:acme.test"], { text: "Refunds within 14 days." });
+    const before = pushes();
+    // biome-ignore lint/suspicious/noExplicitAny: the run handler ignores its arguments
+    await (changes.run as any)({});
+    expect(pushes()).toBeGreaterThan(before);
+  });
+
+  it("refuses to build proposal cards without the Slack workspace id", async () => {
+    const error = vi.fn();
+    const { notesProvider } = await mount({
+      tier: "team",
+      storage: memoryStorage(),
+      people,
+      slack: { token: "xoxb-test", fetch: fakeSlack({ channels: {}, users: [] }).fetch },
+      logger: { error, warn: vi.fn() },
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: a test double for eve's context
+    expect(await notesProvider().tools?.(webContext("ana@acme.test") as any)).toBeNull();
+    expect(error.mock.calls[0]?.[1]).toEqual({ error: expect.stringMatching(/slack\.teamId/) });
   });
 
   it("turns memory off for the turn, instead of failing it, when open-memory can't be built", async () => {

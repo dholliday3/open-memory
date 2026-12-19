@@ -38,11 +38,30 @@ export interface OpenMemoryProviderOptions extends RoomOptions {
    */
   untrustedSource?: (uri: string) => boolean;
   /**
-   * Awaited after each write, edit, proposal and decision, so work they queue (Slack cards, Quarry pushes)
-   * finishes before the tool returns. On Vercel the function can freeze once it has answered, which would leave
+   * Awaited after each write, edit, proposal and decision, for at most `FLUSH_MS`, so work they queue (Slack
+   * cards, Quarry pushes) finishes before the tool returns. On Vercel the function can freeze once it has answered, which would leave
    * that work for the next catch-up schedule. Pass `() => Promise.all([cards.flush(), pusher.flush()])`.
    */
   flush?: () => Promise<unknown>;
+}
+
+/**
+ * unmeasured: how long a tool, card press or schedule waits for the Slack cards and Quarry pushes it queued: the
+ * same as one `quarryClient` call's limit. What isn't done by then still runs, and the cards and push schedules
+ * catch it up.
+ */
+export const FLUSH_MS = 5_000;
+
+/** Waits for `work`, or `ms`, whichever comes first. A failure is logged by whoever queued the work. */
+export async function within(ms: number, work: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    work.catch(() => undefined),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
 /** The id of the one record recall returns each turn. */
@@ -155,7 +174,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
     try {
       return await work;
     } finally {
-      await options.flush?.().catch(() => undefined);
+      if (options.flush) await within(FLUSH_MS, Promise.resolve().then(options.flush));
     }
   };
 

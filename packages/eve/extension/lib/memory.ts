@@ -101,9 +101,11 @@ export async function handleMemoryCard(
   ctx: { slack: { channelId: string; teamId: string | undefined } },
 ): Promise<boolean> {
   if (action.actionId !== APPROVE_ACTION && action.actionId !== REJECT_ACTION) return false;
-  const { cards } = await ready();
-  if (!cards) return false;
-  await cards.onInteraction(action, ctx);
+  const built = await ready();
+  if (!built.cards) return false;
+  await built.cards.onInteraction(action, ctx);
+  // The approved note's Quarry push, before the host freezes.
+  await built.flush();
   return true;
 }
 export { memorySchedules };

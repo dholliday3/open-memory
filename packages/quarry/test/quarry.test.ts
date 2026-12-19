@@ -9,7 +9,7 @@ import {
   type RoomMember,
   type WriteResult,
 } from "@open-memory/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   pushNotes,
   QuarryError,
@@ -520,6 +520,74 @@ describe("pushNotes and quarrySearch: notes in Quarry, found only by their audie
     expect([...q.docs.values()].some((d) => d.title === "Parking")).toBe(false);
     await pusher.sync();
     expect([...q.docs.values()].some((d) => d.title === "Parking")).toBe(true);
+    pusher.stop();
+  });
+
+  it("a sync never puts back a note another instance forgot while it ran", async () => {
+    const s = setup();
+    const hotel = written(
+      await s.memory.write({ principal: ana, room: dm(ana), title: "Ana's hotel", body: "The Marriott." }),
+    );
+    // Another instance on the same storage pushes straight to Quarry.
+    const other = openMemory({ storage: s.memory.config.storage, people });
+    const otherPusher = pushNotes(other, s.client, { sourceId: s.q.memorySourceId, people });
+    // While this sync's upsert of the note is on its way, the other instance forgets it and pushes the delete.
+    let armed = true;
+    const racing: typeof fetch = async (input, init) => {
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (armed && body.includes('"type":"upsert"') && body.includes(hotel.id)) {
+        armed = false;
+        await other.forget({ principal: ana, noteId: hotel.id });
+        await otherPusher.flush();
+        expect([...s.q.docs.values()].some((d) => d.externalId === hotel.id)).toBe(false);
+      }
+      return s.q.fetch(input, init);
+    };
+    const client = quarryClient({
+      url: "https://quarry.test/",
+      token: s.q.serviceToken,
+      connectorToken: s.q.connectorToken,
+      fetch: racing,
+    });
+    const pusher = pushNotes(s.memory, client, { sourceId: s.q.memorySourceId, people });
+    await pusher.sync();
+    expect(armed).toBe(false);
+    expect([...s.q.docs.values()].some((d) => d.externalId === hotel.id)).toBe(false);
+    expect(
+      (await s.client.search({ query: "Marriott", limit: 10 }, "ana@acme.test")).map((r) => r.title),
+    ).toEqual([]);
+    pusher.stop();
+    otherPusher.stop();
+  });
+
+  it("flush() waits for the pushes of changes, never for a sync", async () => {
+    const s = setup();
+    const waiting: Array<() => void> = [];
+    let holdSync = true;
+    const held: typeof fetch = async (input, init) => {
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (holdSync && body.includes('"type":"group"')) await new Promise<void>((r) => waiting.push(r));
+      return s.q.fetch(input, init);
+    };
+    const client = quarryClient({
+      url: "https://quarry.test/",
+      token: s.q.serviceToken,
+      connectorToken: s.q.connectorToken,
+      fetch: held,
+    });
+    const pusher = pushNotes(s.memory, client, { sourceId: s.q.memorySourceId, people });
+    const syncing = pusher.sync();
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    await s.memory.write({ principal: ana, room: dm(ana), title: "Parking", body: "Level 2." });
+    const flushed = await Promise.race([
+      pusher.flush().then(() => "flushed"),
+      new Promise((r) => setTimeout(() => r("waited for the sync"), 500)),
+    ]);
+    expect(flushed).toBe("flushed");
+    expect([...s.q.docs.values()].some((d) => d.title === "Parking")).toBe(true);
+    holdSync = false;
+    for (const release of waiting) release();
+    await syncing;
     pusher.stop();
   });
 

@@ -10,7 +10,7 @@ export {
   slackInteractions,
   slackProposals,
 } from "./proposals.js";
-export { type OpenMemoryProviderOptions, openMemoryProvider, RECALL_ID } from "./provider.js";
+export { FLUSH_MS, type OpenMemoryProviderOptions, openMemoryProvider, RECALL_ID } from "./provider.js";
 export {
   type Caller,
   type Conversation,

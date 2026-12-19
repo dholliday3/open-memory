@@ -20,7 +20,11 @@ export async function job(name: string, work: (built: Built) => Promise<unknown>
     }
     throw error;
   }
-  await work(built);
+  try {
+    await work(built);
+  } finally {
+    await built.flush();
+  }
 }
 
 /**

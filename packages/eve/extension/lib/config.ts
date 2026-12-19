@@ -24,7 +24,7 @@ export interface MemoryExtensionConfig extends Omit<OpenMemoryOptions, "storage"
     | {
         /** The bot token (`xoxb-…`). */
         token?: string | undefined;
-        /** The workspace id (`T…`). A card pressed from another workspace is refused. */
+        /** The workspace id (`T…`). Required while cards are on: a card pressed from another workspace is refused. */
         teamId?: string | undefined;
         /** The agent's own Slack user id; looked up with `auth.test` when unset. */
         botUserId?: string | undefined;
@@ -63,7 +63,7 @@ export interface Built {
   cards: SlackProposals | undefined;
   /** Notes pushed into Quarry, when its memory source is set up. */
   pusher: NotePusher | undefined;
-  /** Waits for queued Slack cards and Quarry pushes. */
+  /** Waits for the Slack cards and Quarry pushes queued so far, for at most `FLUSH_MS`; the rest still runs. */
   flush(): Promise<void>;
 }
 

@@ -18,4 +18,4 @@ Files:
 - `agent/channels/eve.ts`: eve's HTTP channel; on a local dev server only, the `x-demo-user` header picks Ana or Bob.
 - `agent/agent.ts`: the scripted model. Swap in a real one (`model: "anthropic/claude-haiku-5.5"`) to talk to it.
 
-For Slack, add eve's Slack channel and `slack: { token: process.env.SLACK_BOT_TOKEN }` to the mount, with `people` keyed by Slack user id. See `docs/eve.md`.
+For Slack, add eve's Slack channel and `slack: { token: process.env.SLACK_BOT_TOKEN, teamId: process.env.SLACK_TEAM_ID }` to the mount, with `people` keyed by Slack user id. See `docs/eve.md`.

@@ -13,6 +13,7 @@ import {
 import pg from "pg";
 import type { Built, MemoryExtensionConfig } from "./config.js";
 import { slackProposals } from "./proposals.js";
+import { FLUSH_MS, within } from "./provider.js";
 import { slackFindings, slackMembers } from "./slack.js";
 
 /** unmeasured: a turn's recall or tool call, one schedule and a card press, each holding one connection briefly. */
@@ -119,14 +120,16 @@ export async function buildMemory(
   }
 
   const memory: OpenMemory = openMemory(options);
+  const cardsOn = api && memory.config.tier === "team" && c.slack?.cards !== false && own.people;
+  if (cardsOn && !c.slack?.teamId)
+    throw new OpenMemoryError(
+      "config_error",
+      "slack.teamId is needed for proposal cards, so a card pressed from another workspace is refused: set it to the workspace id (T…), or set slack.cards to false.",
+      ["slack.teamId"],
+    );
   const cards =
-    api && memory.config.tier === "team" && c.slack?.cards !== false && own.people
-      ? slackProposals({
-          memory,
-          ...api,
-          people: own.people,
-          ...(c.slack?.teamId ? { teamId: c.slack.teamId } : {}),
-        })
+    cardsOn && own.people && c.slack?.teamId
+      ? slackProposals({ memory, ...api, people: own.people, teamId: c.slack.teamId })
       : undefined;
   const pusher =
     client && q?.memorySourceId && q.memoryToken
@@ -136,9 +139,7 @@ export async function buildMemory(
     memory,
     cards,
     pusher,
-    flush: async () => {
-      await Promise.all([cards?.flush(), pusher?.flush()]);
-    },
+    flush: () => within(FLUSH_MS, Promise.all([cards?.flush(), pusher?.flush()])),
   };
 }
 

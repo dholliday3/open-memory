@@ -53,7 +53,7 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `migrate` | `true` | Create or upgrade the tables on first use. Set `false` when the database role can't create schemas, and run `npx @open-memory/cli migrate` as a deploy step instead |
 | `dir` | none | The small tier's folder of Markdown notes, instead of Postgres. Self-hosted only, on a persistent volume (see below) |
 | `storage` | none | Any other `Storage`, for tests |
-| `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). Left out while the token is unset |
+| `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. Left out while the token is unset |
 | `quarry` | none | `{ url, token, memoryToken, memorySourceId, companyDomains, timeoutMs }`. With url and token: audiences from document ACLs, Quarry search, the change feed and lint's source checks. With `memoryToken` and `memorySourceId` too: notes pushed into Quarry. Setting only one of url and token is a mistake and is refused |
 | `provider` | none | The memory slot's options: `recallLimit`, `confirmApprovals`, `untrustedSource`, `webChannels`, `principal`, `callerKind` (configuration.md, eve extension) |
 | `onReady` | none | `(built) => void`, called once open-memory is built, with `{ memory, cards, pusher, flush }` |
@@ -117,7 +117,7 @@ Three Quarry routes open-memory uses (`/v1/lookup`, `/v1/changes`, `/v1/me/acl`)
 | `memory__cards` | `*/15 * * * *` | Sends cards another instance missed and shows outcomes decided elsewhere. Nothing without Slack cards |
 | `memory__push` | `0 * * * *` | Sends Quarry the full state of the notes. Nothing without Quarry's memory source |
 
-Cards and Quarry pushes normally happen before the tool that caused them returns; `memory__cards` and `memory__push` are the backstop. On Vercel each schedule is its own Vercel Schedule. Vercel Hobby runs a schedule at most every 15 minutes, which all four meet.
+Cards and Quarry pushes normally happen before the tool, card press or schedule that caused them returns. Each waits at most 5 seconds (`FLUSH_MS`) and only for its own work, never for a sync; a Slack call gives up after 5 seconds. Whatever is left still runs, and `memory__cards` and `memory__push` are the backstop. On Vercel each schedule is its own Vercel Schedule. Vercel Hobby runs a schedule at most every 15 minutes, which all four meet.
 
 eve reads crons at build, so they're constants. To change one, switch to a directory mount (`agent/extensions/memory/extension.ts` holding the same `export default memory({...})`) and add the schedule beside it:
 

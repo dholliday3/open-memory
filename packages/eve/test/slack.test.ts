@@ -1,6 +1,7 @@
 import type { Finding } from "@open-memory/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { slackChannelId, slackFindings, slackMembers } from "../extension/lib/runtime.js";
+import { SLACK_TIMEOUT_MS } from "../extension/lib/slack.js";
 import { fakeSlack, people, slackUsers } from "./fakes.js";
 
 const room = (id: string) => ({ kind: "channel" as const, id, visibility: "private" as const });
@@ -88,5 +89,34 @@ describe("slackFindings", () => {
     const send = slackFindings({ token: "x", fetch: slack.fetch, people });
     await expect(send(finding("user:nobody@acme.test"))).rejects.toThrow();
     await expect(send(finding("group:memory:ops"))).rejects.toThrow();
+  });
+});
+
+describe("Slack calls", () => {
+  it("give up after SLACK_TIMEOUT_MS when Slack never answers, so recall narrows instead of hanging", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const never: typeof fetch = (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        });
+      let outcome: string | undefined;
+      void Promise.resolve(
+        slackMembers({ token: "x", fetch: never, people, botUserId: "U0AGENT" })(room("slack:T0ACME:C0MIX")),
+      ).then(
+        () => {
+          outcome = "answered";
+        },
+        (error: unknown) => {
+          outcome = String(error);
+        },
+      );
+      await vi.advanceTimersByTimeAsync(SLACK_TIMEOUT_MS - 1);
+      expect(outcome).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2);
+      expect(outcome).toMatch(/conversations.members took longer than 5000 ms/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
