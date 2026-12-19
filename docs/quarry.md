@@ -39,7 +39,7 @@ const storage = postgres(new pg.Pool({ connectionString: process.env.DATABASE_UR
 const memory = openMemory({
   tier: "team",
   storage,
-  people: access.people,                // Dwight's access config
+  people: access.people,                // the agent's access config
   departments: ["sales", "support"],
   audience: quarryAudience(client, { companyDomains: ["example.com"], people: access.people }),
   tokens: quarryTokens(client),
@@ -52,7 +52,7 @@ const memory = openMemory({
 const pusher = pushNotes(memory, client, { sourceId: process.env.QUARRY_MEMORY_SOURCE_ID!, people: access.people });
 await pusher.sync();                    // on start, then on a schedule (hourly is plenty)
 // and on a schedule, as an app principal:
-await memory.pollChanges({ principal: { id: "schedule", email: "dwight@example.com", kind: "app" } });
+await memory.pollChanges({ principal: { id: "schedule", email: "triage-bot@example.com", kind: "app" } });
 ```
 
 In Quarry, once:
@@ -63,7 +63,7 @@ curl -s $QUARRY_URL/v1/sources -H "Authorization: Bearer $QUARRY_ADMIN_TOKEN" \
 curl -s $QUARRY_URL/v1/tokens -H "Authorization: Bearer $QUARRY_ADMIN_TOKEN" \
   -d '{"kind": "connector", "source_id": "<id>", "label": "open-memory"}'
 curl -s $QUARRY_URL/v1/tokens -H "Authorization: Bearer $QUARRY_ADMIN_TOKEN" \
-  -d '{"kind": "service", "label": "dwight"}'
+  -d '{"kind": "service", "label": "triage-bot"}'
 ```
 
 The push source must be named `memory`: a connector token may only report members of `group:<its source's name>:…`, and notes use `group:memory:…`.
@@ -86,7 +86,7 @@ The push source must be named `memory`: a connector token may only report member
 - Quarry's ACL is any-of, so an `all:` token (someone who reads the note only while they're in a group) is left out of the pushed ACL. That person still finds the note through open-memory's own recall, not through Quarry search. A note whose ACL would be empty is deleted from Quarry rather than pushed.
 - A company note's `public` goes to Quarry as `group:memory:everyone`, whose members `sync()` pushes from `people`. So only people in the access config find company notes in Quarry; a service token with no person behind it never does.
 - A forgotten, archived or superseded note is deleted from Quarry. A push that fails is tried again with the next change, and the next `sync()` catches up whatever is left.
-- `sync()` sends every group it has ever pushed, and every `group:memory:` group a note is shared with, so a group whose last member left is sent empty rather than keeping its old members in Quarry. It always ends with `retain`, even when a batch of notes failed (it then throws, naming how many).
+- `sync()` sends every group it has ever pushed, and every `group:memory:` group a note is shared with, so a group whose last member left is sent empty rather than keeping its old members in Quarry. It always ends with `retain`, even when a batch of notes failed (it then throws, naming how many). A note that changed while the sync ran (forgotten, replaced or archived by another instance) is sent again as it is now, and `retain` keeps only what is a note at the end, so a sync never puts back a removed note or an older, wider audience. `flush()` waits only for pushes of changes, never for a sync.
 - A note that expires (`invalidAt`) sends no event, so it leaves Quarry at the next `sync()`.
 - Notes citing untrusted sources lose that label in Quarry's own search results. Through open-memory's recall the label stays.
 

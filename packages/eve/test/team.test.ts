@@ -29,17 +29,16 @@ import {
   slackFindings,
   slackInteractions,
   slackProposals,
-} from "../src/index.js";
+} from "../extension/lib/runtime.js";
 import { fakeSlack, scope, slackDm } from "./fakes.js";
 
-// M8: Dwight on the team tier, as ServicePro would run it, on Postgres (when OPEN_MEMORY_TEST_DATABASE_URL is
-// set, as in CI) and Quarry, with a fake Slack and a fake Quarry. ServicePro has two people today, so the
-// departments and leads here are made up for the test.
+// M8: an agent (triage-bot) on the team tier, on Postgres (when OPEN_MEMORY_TEST_DATABASE_URL is set, as in CI)
+// and Quarry, with a fake Slack and a fake Quarry. The people, departments and leads are made up.
 
-const TEAM = "T0SP";
-const DOMAIN = "servicepro.test";
+const TEAM = "T0ACME";
+const DOMAIN = "example.com";
 const people = {
-  U0DAN: { name: "Daniel", email: `daniel@${DOMAIN}`, groups: ["admins"] },
+  U0ANA: { name: "Ana", email: `ana@${DOMAIN}`, groups: ["admins"] },
   U0SARA: { name: "Sara", email: `sara@${DOMAIN}`, groups: ["dept-sales"] },
   U0LEE: { name: "Lee", email: `lee@${DOMAIN}`, groups: ["dept-sales", "sales-leads"] },
   U0SAM: { name: "Sam", email: `sam@${DOMAIN}`, groups: ["dept-support"] },
@@ -70,7 +69,7 @@ async function storage(): Promise<Storage> {
   return postgres(db, { schema: await freshSchema(db) });
 }
 
-async function dwight() {
+async function triageBot() {
   let now = new Date("2026-12-17T08:00:00.000Z");
   const advance = (ms: number) => {
     now = new Date(now.getTime() + ms);
@@ -135,7 +134,13 @@ async function toolsFor(provider: ReturnType<typeof openMemoryProvider>, id: Id)
 }
 
 /** A button press as Slack sends it: form-encoded, signed with the app's signing secret. */
-function press(s: Awaited<ReturnType<typeof dwight>>, who: Id, actionId: string, value: string, ts: string) {
+function press(
+  s: Awaited<ReturnType<typeof triageBot>>,
+  who: Id,
+  actionId: string,
+  value: string,
+  ts: string,
+) {
   const payload = {
     type: "block_actions",
     user: { id: who },
@@ -148,7 +153,7 @@ function press(s: Awaited<ReturnType<typeof dwight>>, who: Id, actionId: string,
   const stamp = String(Math.floor(s.now().getTime() / 1000));
   const sig = `v0=${createHmac("sha256", SIGNING_SECRET).update(`v0:${stamp}:${body}`).digest("hex")}`;
   return s.interactions(
-    new Request("https://dwight.test/slack/interactions", {
+    new Request("https://triage-bot.example.com/slack/interactions", {
       method: "POST",
       headers: { "x-slack-request-timestamp": stamp, "x-slack-signature": sig },
       body,
@@ -158,12 +163,12 @@ function press(s: Awaited<ReturnType<typeof dwight>>, who: Id, actionId: string,
 
 const recalled = async (memory: OpenMemory, id: Id, query: string) =>
   (await memory.recall({ principal: principal(id), room: dm(id), query })).notes.map((n) => n.note.title);
-const quarryHits = async (s: Awaited<ReturnType<typeof dwight>>, id: Id, query: string) =>
+const quarryHits = async (s: Awaited<ReturnType<typeof triageBot>>, id: Id, query: string) =>
   (await s.client.search({ query, limit: 10, sources: ["memory"] }, people[id].email)).map((h) => h.title);
 
 /** Sara writes a note from her DM citing a document, then proposes it for Sales. */
 async function proposed(
-  s: Awaited<ReturnType<typeof dwight>>,
+  s: Awaited<ReturnType<typeof triageBot>>,
   uri = PRICING,
   title = "Annual discount",
   body = "Offer annual plans at 15% off when a customer asks about price.",
@@ -184,14 +189,14 @@ async function proposed(
   return { noteId: saved.note.id as string, proposalId: p.proposal.id as string, value };
 }
 
-const posts = (s: Awaited<ReturnType<typeof dwight>>) =>
+const posts = (s: Awaited<ReturnType<typeof triageBot>>) =>
   s.slack.calls.filter((c) => c.method === "chat.postMessage");
-const updates = (s: Awaited<ReturnType<typeof dwight>>) =>
+const updates = (s: Awaited<ReturnType<typeof triageBot>>) =>
   s.slack.calls.filter((c) => c.method === "chat.update");
 
-describe("M8: Dwight on the team tier", () => {
+describe("M8: an agent on the team tier", () => {
   it("sends a Sales rep's proposal to the Sales lead as a Slack card, and to nobody else", async () => {
-    const s = await dwight();
+    const s = await triageBot();
     const { proposalId, value } = await proposed(s);
     const cards = posts(s);
     expect(cards.map((c) => c.params.channel)).toEqual(["U0LEE"]);
@@ -215,7 +220,7 @@ describe("M8: Dwight on the team tier", () => {
   });
 
   it("approving from the card makes the note readable to Sales and nobody else, in recall and in Quarry", async () => {
-    const s = await dwight();
+    const s = await triageBot();
     const { noteId, value } = await proposed(s);
     expect(await recalled(s.memory, "U0LEE", "annual discount")).toEqual([]);
 
@@ -228,11 +233,11 @@ describe("M8: Dwight on the team tier", () => {
 
     for (const id of ["U0SARA", "U0LEE"] as const)
       expect(await recalled(s.memory, id, "annual discount")).toEqual(["Annual discount"]);
-    for (const id of ["U0SAM", "U0DAN"] as const)
+    for (const id of ["U0SAM", "U0ANA"] as const)
       expect(await recalled(s.memory, id, "annual discount")).toEqual([]);
     expect(await quarryHits(s, "U0LEE", "annual discount")).toEqual(["Annual discount"]);
     expect(await quarryHits(s, "U0SAM", "annual discount")).toEqual([]);
-    expect(await quarryHits(s, "U0DAN", "annual discount")).toEqual([]);
+    expect(await quarryHits(s, "U0ANA", "annual discount")).toEqual([]);
 
     // The card now shows the outcome, with no buttons.
     const last = updates(s).at(-1);
@@ -242,7 +247,7 @@ describe("M8: Dwight on the team tier", () => {
   });
 
   it("decides through eve's Slack channel hook too", async () => {
-    const s = await dwight();
+    const s = await triageBot();
     // It fits eve's own hook type, so `slackChannel({ onInteraction: cards.onInteraction })` compiles.
     const hook: SlackChannelConfig["onInteraction"] = s.cards.onInteraction;
     expect(hook).toBeTypeOf("function");
@@ -273,7 +278,7 @@ describe("M8: Dwight on the team tier", () => {
   });
 
   it("refuses a press from someone who may not decide, an unsigned request and a replayed old one", async () => {
-    const s = await dwight();
+    const s = await triageBot();
     const { noteId, value } = await proposed(s);
     // Sam isn't a Sales lead: the press is refused, under the card, and the note stays Sara's.
     expect((await press(s, "U0SAM", APPROVE_ACTION, value, "9.0")).status).toBe(200);
@@ -282,7 +287,7 @@ describe("M8: Dwight on the team tier", () => {
     expect(posts(s).at(-1)?.params.text).toMatch(/grant/i);
 
     const unsigned = await s.interactions(
-      new Request("https://dwight.test/slack/interactions", {
+      new Request("https://triage-bot.example.com/slack/interactions", {
         method: "POST",
         headers: {
           "x-slack-request-timestamp": String(Math.floor(s.now().getTime() / 1000)),
@@ -294,7 +299,7 @@ describe("M8: Dwight on the team tier", () => {
     expect(unsigned.status).toBe(401);
     s.advance(10 * 60_000);
     const stale = await s.interactions(
-      new Request("https://dwight.test/slack/interactions", {
+      new Request("https://triage-bot.example.com/slack/interactions", {
         method: "POST",
         headers: { "x-slack-request-timestamp": "1797494400", "x-slack-signature": "v0=00" },
         body: "payload=%7B%7D",
@@ -304,7 +309,7 @@ describe("M8: Dwight on the team tier", () => {
   });
 
   it("rejecting keeps the note personal and updates the card", async () => {
-    const s = await dwight();
+    const s = await triageBot();
     const { noteId, value } = await proposed(s);
     await press(s, "U0LEE", REJECT_ACTION, value, "1.0");
     expect((await s.memory.config.storage.get(noteId))?.audience).toEqual([`user:${people.U0SARA.email}`]);
@@ -312,7 +317,7 @@ describe("M8: Dwight on the team tier", () => {
   });
 
   it("won't share with Sales a note based on a document only a Drive group can read", async () => {
-    const s = await dwight();
+    const s = await triageBot();
     const tools = await toolsFor(s.provider, "U0SARA");
     const saved = await call(tools.write, {
       title: "Acme renewal",
@@ -329,7 +334,7 @@ describe("M8: Dwight on the team tier", () => {
   });
 
   it("flags an approved note to its owner in Slack when the document it cites changes", async () => {
-    const s = await dwight();
+    const s = await triageBot();
     const { noteId, value } = await proposed(s);
     await press(s, "U0LEE", APPROVE_ACTION, value, "1.0");
     expect((await s.memory.pollChanges({ principal: app })).markedStale).toEqual([]);

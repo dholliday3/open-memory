@@ -1,6 +1,7 @@
 import type { Finding } from "@open-memory/core";
-import { describe, expect, it } from "vitest";
-import { slackChannelId, slackFindings, slackMembers } from "../src/index.js";
+import { describe, expect, it, vi } from "vitest";
+import { slackChannelId, slackFindings, slackMembers } from "../extension/lib/runtime.js";
+import { SLACK_TIMEOUT_MS } from "../extension/lib/slack.js";
 import { fakeSlack, people, slackUsers } from "./fakes.js";
 
 const room = (id: string) => ({ kind: "channel" as const, id, visibility: "private" as const });
@@ -8,7 +9,7 @@ const room = (id: string) => ({ kind: "channel" as const, id, visibility: "priva
 describe("slackMembers", () => {
   it("sorts a channel into staff, guests and people from other companies, and leaves the agent out", async () => {
     const slack = fakeSlack({
-      channels: { C0MIX: ["U0DWIGHT", "U0ANA", "U0GUS", "U0EXT"] },
+      channels: { C0MIX: ["U0AGENT", "U0ANA", "U0GUS", "U0EXT"] },
       users: slackUsers,
     });
     const members = await slackMembers({ token: "x", fetch: slack.fetch, people })(
@@ -38,7 +39,7 @@ describe("slackMembers", () => {
       }
       return slack.fetch(url, init);
     };
-    const resolve = slackMembers({ token: "x", fetch: paging, botUserId: "U0DWIGHT" });
+    const resolve = slackMembers({ token: "x", fetch: paging, botUserId: "U0AGENT" });
     expect((await resolve(room("slack:T0ACME:C0BIG")))?.map((m) => m.principal.email)).toEqual([
       "ana@acme.test",
       "bob@acme.test",
@@ -88,5 +89,34 @@ describe("slackFindings", () => {
     const send = slackFindings({ token: "x", fetch: slack.fetch, people });
     await expect(send(finding("user:nobody@acme.test"))).rejects.toThrow();
     await expect(send(finding("group:memory:ops"))).rejects.toThrow();
+  });
+});
+
+describe("Slack calls", () => {
+  it("give up after SLACK_TIMEOUT_MS when Slack never answers, so recall narrows instead of hanging", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const never: typeof fetch = (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        });
+      let outcome: string | undefined;
+      void Promise.resolve(
+        slackMembers({ token: "x", fetch: never, people, botUserId: "U0AGENT" })(room("slack:T0ACME:C0MIX")),
+      ).then(
+        () => {
+          outcome = "answered";
+        },
+        (error: unknown) => {
+          outcome = String(error);
+        },
+      );
+      await vi.advanceTimersByTimeAsync(SLACK_TIMEOUT_MS - 1);
+      expect(outcome).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2);
+      expect(outcome).toMatch(/conversations.members took longer than 5000 ms/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -7,7 +7,7 @@ export const people = {
 };
 
 export const TEAM = "T0ACME";
-export const scope = { key: "scope-acme", namespace: "app:dwight:notes", value: "acme" };
+export const scope = { key: "scope-acme", namespace: "app:triage-bot:notes", value: "acme" };
 
 export function caller(userId: string, attributes: Record<string, string> = {}) {
   return {
@@ -103,7 +103,7 @@ export function fakeSlack(tables: { channels: Record<string, string[]>; users: F
       new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
     switch (method) {
       case "auth.test":
-        return json({ ok: true, user_id: "U0DWIGHT" });
+        return json({ ok: true, user_id: "U0AGENT" });
       case "conversations.members": {
         const members = tables.channels[params.channel ?? ""];
         return members ? json({ ok: true, members }) : json({ ok: false, error: "channel_not_found" });
@@ -124,7 +124,7 @@ export function fakeSlack(tables: { channels: Record<string, string[]>; users: F
 }
 
 export const slackUsers: FakeUser[] = [
-  { id: "U0DWIGHT", team_id: TEAM, is_bot: true },
+  { id: "U0AGENT", team_id: TEAM, is_bot: true },
   { id: "U0ANA", team_id: TEAM, profile: { email: "ana@acme.test" } },
   { id: "U0BOB", team_id: TEAM, profile: { email: "bob@acme.test" } },
   { id: "U0GUS", team_id: TEAM, is_restricted: true, profile: { email: "gus@partner.test" } },

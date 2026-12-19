@@ -14,7 +14,6 @@
   "dependencies": {
     "@open-memory/core": "workspace:*",
     "@open-memory/eve": "workspace:*",
-    "@open-memory/files": "workspace:*",
     "ai": "7.1.4",
     "eve": "1.16.0"
   },

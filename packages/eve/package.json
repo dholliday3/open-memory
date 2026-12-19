@@ -3,31 +3,85 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
-  "description": "open-memory as an eve memory slot: recall by room, notes tools, skill text and a lint schedule.",
+  "description": "open-memory for eve agents: one mount file and one memory file give an agent team notes with sources, read only by the people allowed.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dholliday3/open-memory.git",
+    "directory": "packages/eve"
+  },
+  "homepage": "https://github.com/dholliday3/open-memory#readme",
+  "bugs": "https://github.com/dholliday3/open-memory/issues",
+  "keywords": [
+    "eve",
+    "eve-extension",
+    "agent",
+    "memory",
+    "notes"
+  ],
   "exports": {
     ".": {
-      "@open-memory/source": "./src/index.ts",
+      "@open-memory/source": "./extension/extension.ts",
       "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "default": "./dist/index.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools/index.d.ts",
+      "default": "./dist/tools/index.mjs"
+    },
+    "./memory": {
+      "@open-memory/source": "./extension/lib/memory.ts",
+      "types": "./dist/extension/lib/memory.d.ts",
+      "default": "./dist/extension/lib/memory.mjs"
+    },
+    "./runtime": {
+      "@open-memory/source": "./extension/lib/runtime.ts",
+      "types": "./dist/extension/lib/runtime.d.ts",
+      "default": "./dist/extension/lib/runtime.mjs"
     }
   },
   "files": [
-    "dist"
+    "dist/index.mjs",
+    "dist/index.d.ts",
+    "dist/tools",
+    "dist/extension"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=24"
   },
+  "eve": {
+    "extension": {
+      "source": "./extension",
+      "dist": "./dist/extension"
+    }
+  },
+  "scripts": {
+    "build:extension": "eve extension build",
+    "prepublishOnly": "pnpm -w run build"
+  },
   "dependencies": {
-    "@open-memory/core": "workspace:*"
+    "@open-memory/core": "workspace:*",
+    "@open-memory/files": "workspace:*",
+    "@open-memory/pg": "workspace:*",
+    "@open-memory/quarry": "workspace:*"
   },
   "peerDependencies": {
-    "eve": "1.16.0"
+    "eve": "*",
+    "@types/pg": "^8.0.0",
+    "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/pg": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@open-memory/bench": "workspace:*",
-    "@open-memory/pg": "workspace:*",
-    "@open-memory/quarry": "workspace:*",
+    "@types/pg": "8.23.1",
     "ai": "7.1.4",
-    "eve": "1.16.0"
+    "eve": "1.16.0",
+    "pg": "8.23.1"
   }
 }

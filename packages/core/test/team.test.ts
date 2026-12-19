@@ -29,11 +29,11 @@ async function refusal(p: Promise<unknown>): Promise<string> {
 }
 
 // Sam leads sales, Riley sells, Casey is in support, Ola runs ops (company approver), Dana is an admin.
-const sam = user("sam", "servicepro.test");
-const riley = user("riley", "servicepro.test");
-const casey = user("casey", "servicepro.test");
-const ola = user("ola", "servicepro.test");
-const dana = user("dana", "servicepro.test");
+const sam = user("sam", "example.com");
+const riley = user("riley", "example.com");
+const casey = user("casey", "example.com");
+const ola = user("ola", "example.com");
+const dana = user("dana", "example.com");
 
 /** A team memory whose groups are read from a map that tests can change between requests. */
 function teamMemory(extra: Partial<OpenMemoryOptions> = {}) {
@@ -43,7 +43,7 @@ function teamMemory(extra: Partial<OpenMemoryOptions> = {}) {
   const known = new Map<string, string[]>([
     ["doc:public/pricing", ["public"]],
     ["doc:sales/playbook", ["group:memory:dept-sales"]],
-    ["doc:private/riley-casey", ["user:riley@servicepro.test", "user:casey@servicepro.test"]],
+    ["doc:private/riley-casey", ["user:riley@example.com", "user:casey@example.com"]],
   ]);
   const time = fakeClock();
   const memory = openMemory({
@@ -109,12 +109,12 @@ describe("team tier: departments", () => {
     await memory.decide({ principal: sam, proposalId: p.id, decision: "approve" });
     expect(await titles(memory, riley)).toContain("Pricing discount rules");
 
-    groups.set("riley@servicepro.test", []);
+    groups.set("riley@example.com", []);
     expect(await titles(memory, riley)).not.toContain("Pricing discount rules");
     expect(
       await memory.search({ principal: riley, room: dm(riley), query: "pricing discount" }),
     ).toHaveLength(0);
-    groups.set("riley@servicepro.test", ["dept-sales"]);
+    groups.set("riley@example.com", ["dept-sales"]);
     expect(await titles(memory, riley)).toContain("Pricing discount rules");
   });
 
@@ -166,7 +166,7 @@ describe("team tier: proposals", () => {
       "not_granted",
     );
     const ok = await memory.decide({ principal: sam, proposalId: p.id, decision: "approve" });
-    expect(ok.proposal.decidedBy).toBe("user:sam@servicepro.test");
+    expect(ok.proposal.decidedBy).toBe("user:sam@example.com");
   });
 
   it("lets people propose only into their own departments with notes.propose:dept", async () => {
@@ -309,7 +309,7 @@ describe("team tier: approval can't widen past the sources", () => {
       { uri: "doc:sales/playbook" },
     ]);
     const p = await memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" });
-    known.set("doc:sales/playbook", ["user:riley@servicepro.test", "user:sam@servicepro.test"]);
+    known.set("doc:sales/playbook", ["user:riley@example.com", "user:sam@example.com"]);
     expect(await refusal(memory.decide({ principal: sam, proposalId: p.id, decision: "approve" }))).toBe(
       "audience_too_wide",
     );
@@ -370,7 +370,7 @@ describe("team tier: approval can't widen past the sources", () => {
         sources: [{ uri: "doc:public/pricing" }],
       }),
     );
-    expect(note.origin).toEqual(["user:riley@servicepro.test", "user:casey@servicepro.test"]);
+    expect(note.origin).toEqual(["user:riley@example.com", "user:casey@example.com"]);
     expect(
       await refusal(memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" })),
     ).toBe("audience_too_wide");
@@ -385,10 +385,10 @@ describe("team tier: approval can't widen past the sources", () => {
         title: "Pricing discount own words",
         body: "I give 10% to repeat customers.",
         scope: "personal",
-        sources: [{ uri: "conversation:dm:riley@servicepro.test/m1" }],
+        sources: [{ uri: "conversation:dm:riley@example.com/m1" }],
       }),
     );
-    expect(note.origin).toEqual(["user:riley@servicepro.test"]);
+    expect(note.origin).toEqual(["user:riley@example.com"]);
     const p = await memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" });
     const ok = await memory.decide({ principal: sam, proposalId: p.id, decision: "approve" });
     expect(ok.note.scope).toBe("department:sales");
@@ -413,7 +413,7 @@ describe("team tier: approval can't widen past the sources", () => {
       noteId: note.id,
       title: "Pricing floor",
     });
-    expect(fixed.note.origin).toEqual(["user:riley@servicepro.test", "user:casey@servicepro.test"]);
+    expect(fixed.note.origin).toEqual(["user:riley@example.com", "user:casey@example.com"]);
     expect(await refusal(memory.propose({ principal: riley, noteId: note.id, scope: "company" }))).toBe(
       "audience_too_wide",
     );
@@ -425,7 +425,7 @@ describe("team tier: approval can't widen past the sources", () => {
       change: "fact",
       sources: [{ uri: "doc:public/pricing" }],
     });
-    expect(fact.note.origin).toEqual(["user:riley@servicepro.test", "user:casey@servicepro.test"]);
+    expect(fact.note.origin).toEqual(["user:riley@example.com", "user:casey@example.com"]);
     expect(
       await refusal(memory.propose({ principal: riley, noteId: fact.note.id, scope: "department:sales" })),
     ).toBe("audience_too_wide");
@@ -468,7 +468,7 @@ describe("team tier: approval can't widen past the sources", () => {
         title: "Pricing discount told to sales",
         body: "I give 10% to repeat customers.",
         scope: "personal",
-        sources: [{ uri: "conversation:dm:riley@servicepro.test/m1" }],
+        sources: [{ uri: "conversation:dm:riley@example.com/m1" }],
       }),
     );
     const p = await memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" });
@@ -563,7 +563,7 @@ describe("team tier: proposals that go stale or lose their note", () => {
 });
 
 describe("shared access fixture", () => {
-  it("passes open-memory's parser as Dwight's shape", async () => {
+  it("passes open-memory's parser in the shared access shape", async () => {
     const team = openMemory({
       storage: memoryStorage(),
       tier: "team",

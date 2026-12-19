@@ -20,7 +20,7 @@ open-memory installs into an eve agent the way Better Auth installs into an app:
 2. `PLAN.md`: what to build next, how each milestone is proven, and the public API.
 3. `docs/configuration.md`: every option, hook and extension point, and what can't be turned off.
 4. `docs/evaluation.md`: test layers, scenarios, end-to-end runs, benchmarks, baselines, gates and how defaults are chosen.
-5. `docs/context.md`: facts about eve, Dwight, Quarry and open-connect, the decisions behind this design, and where to test.
+5. `docs/context.md`: facts about eve, Quarry and open-connect, the decisions behind this design, and where to test.
 
 The design doc is the source of truth for behaviour, and the plan for order. If they disagree, follow the design doc and fix the plan in the same pull request.
 
@@ -52,7 +52,7 @@ The design doc is the source of truth for behaviour, and the plan for order. If 
 3. Build it. Every "Done when" item gets a named test. While you iterate, run only the checks for the packages you touch.
 4. Tidy the files you touched, their callers and their tests.
 5. Run the full checks: type-check, lint, tests and the build.
-6. Do the manual checks the milestone names (Dwight in Slack, a local Quarry), and record what you saw in the pull request.
+6. Do the manual checks the milestone names (the agent in a test Slack workspace, a local Quarry), and record what you saw in the pull request.
 7. Open a pull request with what changed, what was proven, and what remains. Never merge it yourself; Daniel merges.
 
 ## Security rules

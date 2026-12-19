@@ -9,8 +9,8 @@ import {
   type Room,
   type SourceInput,
 } from "@open-memory/core";
-import { openMemoryProvider, RECALL_ID } from "../src/provider.js";
-import { slackMembers } from "../src/slack.js";
+import { openMemoryProvider, RECALL_ID } from "../extension/lib/provider.js";
+import { slackMembers } from "../extension/lib/slack.js";
 import { caller, fakeSlack, recallContext, slackChannel, slackDm, TEAM, toolsContext, web } from "./fakes.js";
 
 /** A Slack id for a scenario name: `U` + name for people, `C` + name for channels. */
@@ -38,7 +38,7 @@ export function eveSurface() {
   let livePeople: Scenario["people"] = {};
 
   const users = () => [
-    { id: "U0DWIGHT", team_id: TEAM, is_bot: true },
+    { id: "U0AGENT", team_id: TEAM, is_bot: true },
     ...Object.entries(livePeople)
       .filter(([, p]) => p.agent === undefined)
       .map(([name, p]) => ({
@@ -55,7 +55,7 @@ export function eveSurface() {
       const channels: Record<string, string[]> = {};
       for (const [name, r] of Object.entries(scenario.rooms))
         if (r.kind === "channel" && r.members)
-          channels[slackId("C", name)] = ["U0DWIGHT", ...r.members.map((m) => slackId("U", m))];
+          channels[slackId("C", name)] = ["U0AGENT", ...r.members.map((m) => slackId("U", m))];
       const tables = {
         channels,
         get users() {

@@ -40,7 +40,7 @@ describe("openMemory options", () => {
         "lint.checks",
       ]),
     );
-    expect(e.message).toContain('names groups bare, as Dwight\'s access config does: "everyone"');
+    expect(e.message).toContain('names groups bare, as the shared access config does: "everyone"');
   });
 
   it("requires storage and a groups source", () => {

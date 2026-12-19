@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dholliday3/open-memory.git",
+    "directory": "packages/quarry"
+  },
+  "homepage": "https://github.com/dholliday3/open-memory#readme",
+  "bugs": "https://github.com/dholliday3/open-memory/issues",
   "description": "Quarry plug-ins for open-memory: audiences from document ACLs, search, a change feed and notes pushed into Quarry.",
   "exports": {
     ".": {
@@ -16,5 +23,11 @@
   ],
   "dependencies": {
     "@open-memory/core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepublishOnly": "pnpm -w run build"
   }
 }

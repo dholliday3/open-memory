@@ -20,7 +20,7 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   throw new Error("expected an error");
 }
 
-const agentFor = (p: Principal): Principal => ({ id: "dwight", email: p.email, kind: "agent" });
+const agentFor = (p: Principal): Principal => ({ id: "triage-bot", email: p.email, kind: "agent" });
 const outside = channel("C-shared", "public", [member(ana), member(guest, "outside")]);
 
 describe("replayed operations (H1, L3)", () => {
@@ -371,9 +371,9 @@ describe("second review round", () => {
 
   it("lets an agent acting for someone read and retry like that person", async () => {
     const { memory } = smallMemory();
-    const dwight = agentFor(ana);
+    const bot = agentFor(ana);
     const input = {
-      principal: dwight,
+      principal: bot,
       room: general,
       title: "Launch date",
       body: "Jan 5",
@@ -385,7 +385,7 @@ describe("second review round", () => {
     expect(first.scope).toBe("company");
     const again = await memory.write(input);
     expect(again.written && again.replayed).toBe(true);
-    const r = await memory.recall({ principal: dwight, room: dm(ana), query: "Launch date" });
+    const r = await memory.recall({ principal: bot, room: dm(ana), query: "Launch date" });
     expect(r.notes.map((n) => n.note.id)).toEqual([first.id]);
   });
 

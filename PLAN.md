@@ -4,9 +4,9 @@ What gets built, in what order, and how each step is proven. It's written so tha
 - [docs/design.md](docs/design.md): how it works and why.
 - [docs/configuration.md](docs/configuration.md): every option, hook and extension point.
 - [docs/evaluation.md](docs/evaluation.md): tests, end-to-end runs, benchmarks, baselines and how defaults are chosen.
-- [docs/context.md](docs/context.md): facts about eve, Dwight, Quarry and open-connect, and the decisions behind them.
+- [docs/context.md](docs/context.md): facts about eve, Quarry and open-connect, and the decisions behind them.
 
-Started 2026-12-16 by Daniel. A sibling of `open-connect` (`~/workspace/projects/open-connect`), which shares its access config, and a plug-in partner of Quarry (`~/workspace/projects/quarry`).
+Started 2026-12-16. A sibling of `open-connect`, which shares its access config, and a plug-in partner of Quarry.
 
 ## 1. Goal
 
@@ -18,7 +18,7 @@ A TypeScript library that gives an agent memory as notes:
 
 It runs on plain files for a small company and on Postgres plus Quarry for a bigger one. It plugs into eve as a memory provider, tools, a skill and a schedule.
 
-**First adopter:** Dwight (ServicePro `apps/dwight`, an eve agent), starting on the small tier.
+**First adopter:** an internal eve agent (called triage-bot in these docs), starting on the small tier.
 
 ## 2. Scope
 
@@ -30,7 +30,7 @@ It runs on plain files for a small company and on Postgres plus Quarry for a big
 - Search: the index plus grep, and Postgres full-text search.
 - The audience resolver from the room.
 - The Quarry plug-ins: audience, search, changes, plus indexing notes in Quarry.
-- The eve plug-in: memory provider, tools, skill and lint schedule.
+- The eve plug-in: an eve extension (one mount file and one memory file) with the memory provider, tools, skill and schedules.
 - A CLI: `open-memory lint`, `index`, `migrate`, `check`.
 - Evaluation:
   - the scenario library and runner;
@@ -54,7 +54,7 @@ packages/core        note format, operations, permission rules, index, log, lint
 packages/files       file storage in a git repository + grep search
 packages/pg          Postgres storage, migrations, full-text search
 packages/quarry      Quarry plug-ins: audienceOf, search, changes; push notes into Quarry
-packages/eve         eve memory provider, tools, skill text, lint schedule
+packages/eve         an eve extension: memory provider, tools, skill, schedules; low-level API at ./runtime
 packages/cli         open-memory lint | index | migrate | check
 packages/embeddings  optional hybrid search (Postgres full-text + pgvector); built only if M9 shows it pays
 packages/bench       private: scenario runner, benchmark adapters, baselines, OrgBench generator, judges
@@ -84,8 +84,8 @@ export const memory = openMemory({
   changes: undefined,                                 // default: none; Quarry: quarryChanges(client)
   tier: "small",                                      // "small" | "team"
   departments: ["sales", "cx", "eng", "ops"],         // team tier only
-  people: access.people,                              // Dwight's config/access.ts shape; or groups: (principal) => [...]
-  grants: {                                           // bare group names, as in Dwight's config
+  people: access.people,                              // the access config's shape; or groups: (principal) => [...]
+  grants: {                                           // bare group names, as in the access config
     "notes.write:personal": ["everyone"],
     "notes.write:company":  ["everyone"],             // small tier: direct writes
     "notes.propose:dept":   ["everyone"],
@@ -189,7 +189,7 @@ Each milestone lands as one pull request with its tests. "Done when" items are n
 - A proposal to a department needs a holder of the approve grant. Anyone else gets `not_granted`.
 - Approval can't widen past what the sources allow (`audience_too_wide`).
 - A rejected proposal stays personal to its proposer.
-- `grants` uses the shape of Dwight's `config/access.ts` (bare group names). A shared fixture file passes through open-memory's parser, and through open-connect's once the two formats are reconciled (`docs/context.md`; left as is on 2026-12-16).
+- `grants` uses the shape of an eve agent's `config/access.ts` (bare group names). A shared fixture file passes through open-memory's parser, and through open-connect's once the two formats are reconciled (`docs/context.md`; left as is on 2026-12-16).
 
 ### M4. Postgres storage and full-text search (about 3 days)
 - `packages/pg`: the `open_memory` schema, migrations, the tables from design section 9, full-text search with `tsvector`, and `open-memory migrate`.
@@ -229,7 +229,7 @@ Read eve's installed docs (`node_modules/eve/docs/memory`, `.../skills`, `.../sc
 - make capture a no-op;
 - use `operationId` for idempotent writes.
 
-Pin eve to Dwight's version (`1.16.0` on 2026-12-16), and check its CHANGELOG for changes to the memory interface.
+Pin eve exactly (`1.16.0` on 2026-12-16), and check its CHANGELOG for changes to the memory interface.
 
 - The end-to-end suite through eve (evaluation L4): the scenario library run through `eve eval` against the example agent, with a scripted model, in CI. Then the same suite with a live model (L5), on demand, under a spend cap.
 
@@ -239,9 +239,9 @@ Pin eve to Dwight's version (`1.16.0` on 2026-12-16), and check its CHANGELOG fo
 - The provider recalls with the right room in a DM and in a channel.
 - Recalled notes arrive as user messages, never as system instructions.
 - A note marked untrusted is labelled on recall.
-- Manual check, with Dwight on the small tier in Slack:
+- Manual check, with the agent on the small tier in a test Slack workspace:
   - tell it a preference in a DM, and it's recalled next session;
-  - write a decision in #dwight-lab (ServicePro workspace; the only channel allowed), and it becomes a company note with the thread as its source;
+  - write a decision in the test channel (the only channel allowed), and it becomes a company note with the thread as its source;
   - a DM-sourced note never shows up in a channel.
 
 ### M7. Quarry plug-ins (about 4 days; needs Quarry work, below)
@@ -261,13 +261,19 @@ Pin eve to Dwight's version (`1.16.0` on 2026-12-16), and check its CHANGELOG fo
 - A Quarry outage keeps new notes personal and never falls back to `fromRoom()`.
 - Manual check against a local Quarry (`docker compose up` in the Quarry repo): a note pushed to Quarry is found by a Quarry search only for people in its audience.
 
-### M8. Dwight on the team tier (about 2 days)
-- Dwight moves to Postgres and Quarry, with ServicePro's departments and leads in its access config.
+### M8. The agent on the team tier (about 2 days)
+- The agent moves to Postgres and Quarry, with the company's departments and leads in its access config.
 
 *Done when:* manual check in Slack:
 - A proposal from a Sales rep reaches the Sales lead as a Slack card.
 - Approving it makes the note readable to Sales and nobody else.
 - Changing the source document flags the note to its owner.
+
+### M8b. Drop into an agent (2026-12-19)
+- `@open-memory/eve` becomes an eve extension: `agent/extensions/memory.ts` plus `agent/memory/notes.ts`, with the skill, four schedules, lazy build, one small pool and migrate on first use.
+- Work a tool queues (Slack cards, Quarry pushes) finishes before the tool returns, for Vercel.
+
+*Done when:* `examples/eve-minimal` builds with no env vars, and its built server writes and recalls notes on Postgres, direct and through PgBouncer in transaction mode, with proposal cards and Quarry pushes landing before the tool answers (CI). Not yet: running it on Vercel itself.
 
 ### M9. Benchmarks and baselines (about 2 weeks)
 - `packages/bench`, with adapters for the following, each run as an agent would live it:
@@ -331,7 +337,7 @@ docs/evaluation.md is the full plan: the layers, scenarios, benchmarks, baseline
 | eve's memory interface changes | Pin eve exactly. The adapter is one package, with its tests |
 | Quarry isn't ready when M7 starts | M1–M6 don't need Quarry. M7's Quarry work is a separate pull request in the Quarry repo |
 | The format of shared grants drifts from open-connect's | A shared fixture tested by both libraries (M3) |
-| Tuning to a benchmark instead of to real use | Dev and test splits; OrgBench modelled on how a company works; a real-surface check in #dwight-lab at each milestone that changes what people see |
+| Tuning to a benchmark instead of to real use | Dev and test splits; OrgBench modelled on how a company works; a real-surface check in a test Slack channel at each milestone that changes what people see |
 | Benchmark runs cost too much | A dollar cap on every run; Haiku by default; deterministic checks before model judges |
 
 ## 8. Open questions

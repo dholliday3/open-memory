@@ -1,3 +1,5 @@
+export { buildMemory, POOL_MAX } from "./build.js";
+export type { Built, Issue, MemoryExtensionConfig, Schema } from "./config.js";
 export {
   APPROVE_ACTION,
   type EveSlackAction,
@@ -8,7 +10,7 @@ export {
   slackInteractions,
   slackProposals,
 } from "./proposals.js";
-export { type OpenMemoryProviderOptions, openMemoryProvider, RECALL_ID } from "./provider.js";
+export { FLUSH_MS, type OpenMemoryProviderOptions, openMemoryProvider, RECALL_ID } from "./provider.js";
 export {
   type Caller,
   type Conversation,

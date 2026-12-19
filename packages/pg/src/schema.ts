@@ -150,11 +150,21 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
 
 const quote = (schema: string) => `"${checkSchemaName(schema)}"`;
 
+export interface MigrateOptions {
+  /** Default `open_memory`. */
+  schema?: string;
+  /**
+   * Accept a schema newer than this version knows, instead of refusing. Migrations only add, so an older
+   * deploy (a rollback) still works on it. Default false.
+   */
+  allowNewer?: boolean;
+}
+
 /**
  * Creates the schema if it's missing and applies the migrations it hasn't had, in order. Safe to run from
  * several processes at once: they queue on an advisory lock. Returns the versions it applied.
  */
-export async function migrate(pool: Pool, options: { schema?: string } = {}): Promise<number[]> {
+export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise<number[]> {
   const schema = checkSchemaName(options.schema ?? "open_memory");
   const s = quote(schema);
   const client: PoolClient = await pool.connect();
@@ -186,7 +196,7 @@ export async function migrate(pool: Pool, options: { schema?: string } = {}): Pr
     );
     const newest = Math.max(0, ...done);
     const known = Math.max(...migrations.map((m) => m.version));
-    if (newest > known)
+    if (newest > known && !options.allowNewer)
       throw new Error(
         `schema ${schema} is at version ${newest}, newer than this open-memory knows (${known}); upgrade open-memory`,
       );

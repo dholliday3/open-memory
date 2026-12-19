@@ -23,8 +23,8 @@ export interface SlackProposalsOptions {
   token: string;
   /** Who works here, keyed by Slack user id: the same map given to `openMemory()`. Cards go to these ids. */
   people: Readonly<Record<string, Person>>;
-  /** The Slack workspace id (`T…`). When set, a button pressed from another workspace is refused. */
-  teamId?: string;
+  /** The Slack workspace id (`T…`). A button pressed from any other workspace, or from none, is refused. */
+  teamId: string;
   /** How to name each scope on a card. Default `department:sales` → "sales", `company` → "the whole company". */
   scopeName?: (scope: Scope) => string;
   /** For tests: Slack's API root and a fetch. */
@@ -59,7 +59,7 @@ export interface SlackProposals {
    * minutes) whenever more than one process can propose or decide.
    */
   sync(): Promise<void>;
-  /** Waits for cards queued by proposals and decisions to be sent or updated. */
+  /** Waits for cards already queued by proposals, decisions and presses; never for a sync. */
   flush(): Promise<void>;
   /** Stops listening for proposals. */
   stop(): void;
@@ -114,6 +114,12 @@ const SECTION_MAX = 2900;
  */
 export function slackProposals(options: SlackProposalsOptions): SlackProposals {
   const { memory } = options;
+  if (typeof options.teamId !== "string" || options.teamId.trim() === "")
+    throw new OpenMemoryError(
+      "config_error",
+      "slackProposals needs teamId, the Slack workspace id (T…), so a card pressed from another workspace is refused.",
+      ["teamId"],
+    );
   const storage = memory.config.storage;
   const api = new SlackApi(options);
   const logger = memory.config.logger;
@@ -128,20 +134,24 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
   const warn = (what: string, error: unknown) => logger.warn?.(what, { error: String(error) });
   // One queue per proposal, so a press waits only for its own proposal's cards, never for a whole sync.
   const queues = new Map<string, Promise<unknown>>();
-  const enqueue = <T>(proposalId: string, job: () => Promise<T>): Promise<T> => {
+  /** Jobs for proposals and decisions, which `flush()` waits for; a sync's jobs aren't among them. */
+  const tracked = new Set<Promise<unknown>>();
+  const enqueue = <T>(proposalId: string, job: () => Promise<T>, track = true): Promise<T> => {
     const run = (queues.get(proposalId) ?? Promise.resolve()).then(job);
     const tail = run.then(
       () => undefined,
       (error) => warn("slack proposal card failed", error),
     );
     queues.set(proposalId, tail);
+    if (track) tracked.add(tail);
     void tail.then(() => {
+      tracked.delete(tail);
       if (queues.get(proposalId) === tail) queues.delete(proposalId);
     });
     return run;
   };
   const flush = async () => {
-    while (queues.size > 0) await Promise.all([...queues.values()]);
+    await Promise.all([...tracked]);
   };
 
   const readCards = async (proposalId: string): Promise<Card[]> =>
@@ -320,11 +330,15 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
   /** Catches up every proposal: missing or out-of-date cards, and outcomes decided in another process. */
   async function sync(): Promise<void> {
     for (const p of await storage.listProposals())
-      await enqueue(p.id, async () => {
-        if (p.decision === undefined) await notify(p.id);
-        else if ((await readCards(p.id)).some((c) => !c.settled && (c.tries ?? 0) < MAX_TRIES))
-          await settle(p.id);
-      }).catch(() => undefined);
+      await enqueue(
+        p.id,
+        async () => {
+          if (p.decision === undefined) await notify(p.id);
+          else if ((await readCards(p.id)).some((c) => !c.settled && (c.tries ?? 0) < MAX_TRIES))
+            await settle(p.id);
+        },
+        false,
+      ).catch(() => undefined);
   }
 
   const off = memory.on("change", (p) => {
@@ -368,7 +382,7 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
     };
     const userId = p.user?.id ?? "";
     const person = Object.hasOwn(options.people, userId) ? options.people[userId] : undefined;
-    if (!person || (options.teamId !== undefined && p.team?.id !== options.teamId)) {
+    if (!person || p.team?.id !== options.teamId) {
       await reply("Only people in the access config can decide proposals.");
       return true;
     }

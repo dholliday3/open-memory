@@ -9,7 +9,7 @@ export interface PushNotesOptions {
   /** The push source's id in Quarry. Its name must be `memory`, so its connector token may report `group:memory:…` members. */
   sourceId: string;
   /**
-   * Who is in each access-config group: Dwight's `access.people`, the same map given to `openMemory()`.
+   * Who is in each access-config group: the access config's `people`, the same map given to `openMemory()`.
    * Every person is in `everyone`. Without it, Quarry can't tell who holds a `group:memory:` token, and
    * department and company notes are found by nobody there.
    */
@@ -26,7 +26,7 @@ export interface NotePusher {
   sync(): Promise<{ upserted: number; groups: number }>;
   /** Pushes these notes now (or deletes them from Quarry if they're gone). `pushNotes` calls it on every change. */
   push(noteIds: string[]): Promise<void>;
-  /** Waits for changes already queued to reach Quarry. */
+  /** Waits for changes already queued to reach Quarry; never for a sync. */
   flush(): Promise<void>;
   /** Stops listening for changes. */
   stop(): void;
@@ -41,7 +41,10 @@ export interface NotePusher {
 export function pushNotes(memory: OpenMemory, client: QuarryClient, options: PushNotesOptions): NotePusher {
   const config = memory.config;
   const size = options.batch ?? 100;
+  /** Pushes for changes, in order. `flush()` waits for this chain only, never for a sync. */
   let queue: Promise<void> = Promise.resolve();
+  /** Syncs, one at a time. */
+  let syncing: Promise<unknown> = Promise.resolve();
   const pending = new Set<string>();
 
   const shown = (n: Note) =>
@@ -102,12 +105,8 @@ export function pushNotes(memory: OpenMemory, client: QuarryClient, options: Pus
 
   return {
     sync() {
-      // In the queue, so a sync and a change never push at the same time.
-      const run = queue.then(sync);
-      queue = run.then(
-        () => undefined,
-        () => undefined,
-      );
+      const run = syncing.then(sync);
+      syncing = run.catch(() => undefined);
       return run;
     },
     push,
@@ -151,16 +150,21 @@ export function pushNotes(memory: OpenMemory, client: QuarryClient, options: Pus
       } catch (error) {
         errors.push(error);
       }
-    // Keep what is a note now too, in case one was written while this ran.
-    const keep = new Set([
-      ...notes.map((n) => n.id),
-      ...(await config.storage.list()).filter(findable).map((n) => n.id),
-    ]);
-    await client.push(options.sourceId, [{ type: "retain", keep: [...keep] }]);
+    // A note changed while this ran went out as it was; resend it as it is now, so a sync never widens or restores one.
+    const now = new Map((await config.storage.list()).filter(findable).map((n) => [n.id, n]));
+    const changed = notes.filter((n) => {
+      const current = now.get(n.id);
+      return !current || JSON.stringify(doc(current)) !== JSON.stringify(doc(n));
+    });
+    if (changed.length > 0)
+      try {
+        await push(changed.map((n) => n.id));
+      } catch (error) {
+        errors.push(error);
+      }
+    await client.push(options.sourceId, [{ type: "retain", keep: [...now.keys()] }]);
     if (errors.length > 0)
-      throw new Error(
-        `${errors.length} of ${Math.ceil(upserts.length / size)} note batches failed: ${String(errors[0])}`,
-      );
+      throw new Error(`${errors.length} pushes of notes failed while syncing: ${String(errors[0])}`);
     return { upserted: notes.length, groups: groupEvents.length };
   }
 }

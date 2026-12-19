@@ -20,7 +20,7 @@ import type {
 } from "./interfaces.js";
 import type { Note, Principal, Room } from "./types.js";
 
-/** One person in the shared access config (Dwight's `config/access.ts` shape, plus a required email). */
+/** One person in the shared access config (the shape an eve agent's `config/access.ts` uses, plus a required email). */
 export interface Person {
   name?: string;
   email: string;
@@ -337,7 +337,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
         if (prefixed)
           fail(
             `grants.${cap}`,
-            `names groups bare, as Dwight's access config does: "${prefixed.split(":").pop()}"`,
+            `names groups bare, as the shared access config does: "${prefixed.split(":").pop()}"`,
           );
         else if (wrong !== undefined)
           fail(
@@ -365,7 +365,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     else if (o.models.assist !== undefined && !(isObj(o.models.assist) && isFn(o.models.assist.complete)))
       fail(
         "models.assist",
-        "must have a complete(request) method; wrap an AI SDK model with aiSdkAssistant(model)",
+        "must have a complete({ system, prompt }) method that calls your model and returns its text",
       );
   }
   if (o.logger !== undefined) {

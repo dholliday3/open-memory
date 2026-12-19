@@ -1,7 +1,12 @@
 import { createHmac } from "node:crypto";
 import { fromRoom, memoryStorage, openMemory, type Principal, type Room } from "@open-memory/core";
-import { describe, expect, it } from "vitest";
-import { APPROVE_ACTION, REJECT_ACTION, slackInteractions, slackProposals } from "../src/index.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  APPROVE_ACTION,
+  REJECT_ACTION,
+  slackInteractions,
+  slackProposals,
+} from "../extension/lib/runtime.js";
 import { fakeSlack } from "./fakes.js";
 
 const people = {
@@ -295,6 +300,47 @@ describe("slackProposals, after review", () => {
     await expect(s.cards.handle(press("U0LEE", APPROVE_ACTION, value, "1.0"))).resolves.toBe(true);
     gate();
     await syncing;
+  });
+
+  it("flush() waits for its own proposal's cards, never for a sync stuck on another", async () => {
+    const s = setup();
+    s.cards.stop();
+    await proposed(s, "Stuck", "Its card hangs in Slack.");
+    const waiting: Array<() => void> = [];
+    let hold = true;
+    const held: typeof fetch = async (input, init) => {
+      if (hold) await new Promise<void>((r) => waiting.push(r));
+      return s.slack.fetch(input, init);
+    };
+    const cards = slackProposals({ memory: s.memory, token: "x", fetch: held, people, teamId: "T1" });
+    const syncing = cards.sync();
+    await vi.waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+    hold = false;
+    const before = posts(s).length;
+    await proposed(s, "Fresh", "Proposed while the sync is stuck.");
+    const flushed = await Promise.race([
+      cards.flush().then(() => "flushed"),
+      new Promise((r) => setTimeout(() => r("waited for the sync"), 500)),
+    ]);
+    expect(flushed).toBe("flushed");
+    expect(posts(s).length - before).toBe(2);
+    for (const release of waiting) release();
+    await syncing;
+    cards.stop();
+  });
+
+  it("won't start without the workspace id, and refuses a press that names no workspace", async () => {
+    const s = setup();
+    const missing = { memory: s.memory, token: "x", fetch: s.slack.fetch, people };
+    expect(() => slackProposals(missing as unknown as Parameters<typeof slackProposals>[0])).toThrow(
+      expect.objectContaining({ code: "config_error", fields: ["teamId"] }),
+    );
+    const { proposalId, value } = await proposed(s);
+    await s.cards.onInteraction(
+      { actionId: APPROVE_ACTION, value, messageTs: "1.0", user: { id: "U0LEE" } },
+      { slack: { channelId: "D0LEE", teamId: undefined } },
+    );
+    expect((await s.memory.config.storage.getProposal(proposalId))?.decision).toBeUndefined();
   });
 
   it("one proposal that can't be read doesn't stop sync() for the others", async () => {

@@ -21,6 +21,18 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.4(@types/node@22.20.8)(yaml@2.9.1))
 
+  examples/eve-minimal:
+    dependencies:
+      '@open-memory/eve':
+        specifier: workspace:*
+        version: link:../../packages/eve
+      eve:
+        specifier: 1.16.0
+        version: 1.16.0(@opentelemetry/api@1.10.0)(ai@7.1.4(zod@4.6.7))(just-bash@3.6.4)(vite@8.4.4(@types/node@22.20.8)(yaml@2.9.1))
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+
   examples/small-team:
     dependencies:
       '@open-memory/core':
@@ -29,9 +41,6 @@ importers:
       '@open-memory/eve':
         specifier: workspace:*
         version: link:../../packages/eve
-      '@open-memory/files':
-        specifier: workspace:*
-        version: link:../../packages/files
       ai:
         specifier: 7.1.4
         version: 7.1.4(zod@4.6.7)
@@ -79,6 +88,9 @@ importers:
       '@open-memory/pg':
         specifier: workspace:*
         version: link:../pg
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
 
   packages/core:
     dependencies:
@@ -91,22 +103,31 @@ importers:
       '@open-memory/core':
         specifier: workspace:*
         version: link:../core
-    devDependencies:
-      '@open-memory/bench':
+      '@open-memory/files':
         specifier: workspace:*
-        version: link:../bench
+        version: link:../files
       '@open-memory/pg':
         specifier: workspace:*
         version: link:../pg
       '@open-memory/quarry':
         specifier: workspace:*
         version: link:../quarry
+    devDependencies:
+      '@open-memory/bench':
+        specifier: workspace:*
+        version: link:../bench
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
       ai:
         specifier: 7.1.4
         version: 7.1.4(zod@4.6.7)
       eve:
         specifier: 1.16.0
         version: 1.16.0(@opentelemetry/api@1.10.0)(ai@7.1.4(zod@4.6.7))(just-bash@3.6.4)(vite@8.4.4(@types/node@22.20.8)(yaml@2.9.1))
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
 
   packages/files:
     dependencies:
@@ -119,11 +140,11 @@ importers:
       '@open-memory/core':
         specifier: workspace:*
         version: link:../core
-      pg:
-        specifier: 8.23.1
-        version: 8.23.1
     devDependencies:
       '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+      pg:
         specifier: 8.23.1
         version: 8.23.1
 

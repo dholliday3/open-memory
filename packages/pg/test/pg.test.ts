@@ -46,10 +46,11 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     }
   });
 
-  it("refuses a schema newer than it knows", async () => {
+  it("refuses a schema newer than it knows, unless told a rollback is fine", async () => {
     const schema = await freshSchema(db);
     await db.query(`insert into "${schema}".schema_migrations (version, name) values (999, 'future')`);
     await expect(migrate(db, { schema })).rejects.toThrow(/newer than this open-memory knows/);
+    await expect(migrate(db, { schema, allowNewer: true })).resolves.toEqual([]);
   });
 
   it("gives the second of two concurrent edits stale_version", async () => {

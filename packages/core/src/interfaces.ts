@@ -140,7 +140,7 @@ export type GroupsResolver = (principal: Principal) => Promise<string[]> | strin
 /** Extra audience tokens a person holds in a source system, such as Quarry. See the `tokens` option. */
 export type TokensResolver = (principal: Principal) => Promise<AudienceToken[]> | AudienceToken[];
 
-/** A model call, kept behind an interface so core needs no AI SDK. See `@open-memory/ai`. */
+/** A model call, kept behind an interface so core needs no AI SDK. Wrap your own model client in it. */
 export interface Assistant {
   complete(request: { system: string; prompt: string; abortSignal?: AbortSignal }): Promise<string>;
 }

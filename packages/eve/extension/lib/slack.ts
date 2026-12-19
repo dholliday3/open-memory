@@ -28,6 +28,9 @@ interface SlackUser {
   profile?: { email?: string };
 }
 
+/** unmeasured: the same limit as `quarryClient`'s calls; a slower call fails and is tried again by a schedule. */
+export const SLACK_TIMEOUT_MS = 5_000;
+
 export class SlackApi {
   private readonly url: string;
   private readonly fetch: typeof fetch;
@@ -37,18 +40,28 @@ export class SlackApi {
   }
 
   async call<T>(method: string, params: Record<string, string>): Promise<T> {
-    const res = await this.fetch(`${this.url}/${method}`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${this.options.token}`,
-        "content-type": "application/x-www-form-urlencoded; charset=utf-8",
-      },
-      body: new URLSearchParams(params).toString(),
-    });
-    if (!res.ok) throw new Error(`Slack ${method} answered HTTP ${res.status}`);
-    const body = (await res.json()) as { ok?: boolean; error?: string } & T;
-    if (body.ok !== true) throw new Error(`Slack ${method} failed: ${body.error ?? "unknown error"}`);
-    return body;
+    const abort = new AbortController();
+    const timer = setTimeout(
+      () => abort.abort(new Error(`Slack ${method} took longer than ${SLACK_TIMEOUT_MS} ms`)),
+      SLACK_TIMEOUT_MS,
+    );
+    try {
+      const res = await this.fetch(`${this.url}/${method}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${this.options.token}`,
+          "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+        },
+        body: new URLSearchParams(params).toString(),
+        signal: abort.signal,
+      });
+      if (!res.ok) throw new Error(`Slack ${method} answered HTTP ${res.status}`);
+      const body = (await res.json()) as { ok?: boolean; error?: string } & T;
+      if (body.ok !== true) throw new Error(`Slack ${method} failed: ${body.error ?? "unknown error"}`);
+      return body;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 
