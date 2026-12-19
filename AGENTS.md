@@ -2,6 +2,18 @@
 
 open-memory gives AI agents memory as notes: written on purpose, with sources, read only by the people and rooms allowed, reviewed before they spread, and checked against their sources over time. It's a TypeScript library that plugs into eve and works with Quarry.
 
+## Goal: drop into an agent
+
+open-memory installs into an eve agent the way Better Auth installs into an app: add one package, mount it with config, set env vars, deploy. Judge every change against that.
+
+- **One install, one mount, one memory file.** `pnpm add @open-memory/eve`, then `agent/extensions/memory.ts` with config. The eve extension brings the skill and every schedule it needs (lint, source changes, card and Quarry catch-up), and creates its tables on first use. eve doesn't let an extension add a memory slot, so the agent keeps one short `agent/memory/notes.ts` that calls the extension's provider. Nothing else is hand-written.
+- **Both eve hosts, both tested.** Self-hosted eve (one long-running Node process: Dokku, a VM, a container) and eve on Vercel (functions freeze after the response, many warm instances, transaction-mode poolers). So no work is left running after a tool returns, nothing needs a session-level Postgres lock or setting, and pools stay small. The files tier is for self-hosted only, on a persistent volume, and the docs say so.
+- **Builds without secrets.** `eve build` and `next build` load the mount and the memory file with no env vars set. Clients for Quarry, Slack and Postgres are built when first used.
+- **Published, with one copy of eve.** Packages install from npm by name, with eve and `pg` as peers.
+- **Other agents through adapters.** `core` knows nothing of eve. eve is first; another framework gets its own small adapter package that maps its caller and room to a principal and a room, never a change to `core`.
+- **Works with Quarry, doesn't need it.** The team tier plugs into Quarry over its HTTP API. Quarry is a separate service; open-memory never embeds it.
+- **Glue lives here.** When an adopter needs code to wire it in, that code belongs in this repo as an option or an adapter, and the adopter's part stays a config object.
+
 ## Read first
 
 1. `docs/design.md`: what it is, how it works, and why.
@@ -66,7 +78,7 @@ These apply everywhere, at the strictest level.
 - **`core` depends on nothing heavy:** Node built-ins and a YAML parser. Storage, search, Quarry and eve live in their own packages.
 - **Errors:** a refusal is a typed `Refusal` with a `code` and a plain `message` that says what to do.
 - **Comments:** code explains itself. Add a comment only when it's truly needed, and keep it to one line.
-- **Pins:** exact versions for eve and the database driver. Commit the lockfile.
+- **Pins:** exact versions for eve and the database driver in development. Published packages take eve and `pg` as peers, so the agent has one copy of each. Commit the lockfile.
 
 ## Tests: high signal only
 
