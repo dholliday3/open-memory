@@ -28,7 +28,13 @@
     "pg": "8.23.1"
   },
   "peerDependencies": {
+    "@types/pg": "^8.0.0",
     "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/pg": {
+      "optional": true
+    }
   },
   "publishConfig": {
     "access": "public"

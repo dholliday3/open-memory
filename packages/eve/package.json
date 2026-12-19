@@ -69,7 +69,13 @@
   },
   "peerDependencies": {
     "eve": "*",
+    "@types/pg": "^8.0.0",
     "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/pg": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@open-memory/bench": "workspace:*",
