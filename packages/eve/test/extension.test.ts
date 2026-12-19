@@ -213,6 +213,17 @@ describe("@open-memory/eve as an extension", () => {
     await expect((lint.run as any)({})).resolves.toBeUndefined();
   });
 
+  it("gives the agent's memory file the mount's config when its modules are a second copy", async () => {
+    // A bundle built from the installed package can load agent/memory/notes.ts apart from the mount.
+    vi.resetModules();
+    (await import("../extension/extension.js")).default({ tier: "team", storage: memoryStorage(), people });
+    vi.resetModules();
+    const { notesProvider } = await import("../extension/lib/memory.js");
+    // biome-ignore lint/suspicious/noExplicitAny: a test double for eve's context
+    const tools = await notesProvider().tools?.(webContext("ana@acme.test") as any);
+    expect(Object.keys(tools ?? {})).toContain("write");
+  });
+
   it("handles only its own card buttons, and builds nothing for others", async () => {
     const { handleMemoryCard } = await mount({ people });
     const ctx = { slack: { channelId: "C1", teamId: "T1" } };

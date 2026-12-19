@@ -91,6 +91,17 @@ const OBJECTS = ["slack", "quarry", "provider", "pool", "storage"] as const;
  * Checks the mount's shape only. Secrets and URLs may be unset at build time, so `openMemory()` checks the rest
  * on first use, with its full messages.
  */
+const MOUNTED = Symbol.for("@open-memory/eve.config");
+
+/**
+ * The config eve last mounted, in any copy of this module. A bundle built from the installed package can load
+ * the agent's own files (the memory file, a Slack channel) with a second copy of the extension, whose handle eve
+ * never mounted; eve validates the config once, at mount, so it's kept here for them.
+ */
+export function mountedConfig(): MemoryExtensionConfig | undefined {
+  return (globalThis as Record<symbol, MemoryExtensionConfig | undefined>)[MOUNTED];
+}
+
 export const configSchema: Schema<MemoryExtensionConfig> = {
   "~standard": {
     version: 1,
@@ -114,7 +125,9 @@ export const configSchema: Schema<MemoryExtensionConfig> = {
         fail("poolMax", "poolMax must be a whole number of 1 or more.");
       if (v.onReady !== undefined && typeof v.onReady !== "function")
         fail("onReady", "onReady must be a function.");
-      return issues.length > 0 ? { issues } : { value: value as MemoryExtensionConfig };
+      if (issues.length > 0) return { issues };
+      (globalThis as Record<symbol, unknown>)[MOUNTED] = value;
+      return { value: value as MemoryExtensionConfig };
     },
   },
 };

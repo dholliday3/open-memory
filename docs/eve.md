@@ -152,6 +152,33 @@ In a test workspace, with temporary groups if the team has no departments yet: A
 4. **An edit reaches the card.** Ana proposes another note, then asks the agent to correct it and propose it again. Ben's card changes to the corrected text, with no second card.
 5. **A press that isn't allowed.** Take `sales-leads` off Ben, redeploy, and have him press Approve on a waiting card. A reply under the card says he needs the grant, and the note stays Ana's. Put the group back afterwards.
 
+## Using it with Prisma or Drizzle
+
+open-memory keeps its tables, and its migration history (`schema_migrations`), in the Postgres schema `open_memory`. Set another name with the mount's `schema` option, and `--schema` for the CLI. Keep it out of `public`, and don't share it with another library: open-inbox, open-memory and open-connect each keep a `schema_migrations` table in their own schema.
+
+Your ORM only has to stay out of that schema:
+
+- **Prisma:** leave `open_memory` out of the datasource. With no `schemas` list, Prisma manages only the URL's schema (`public`), so the default works:
+
+  ```prisma
+  datasource db {
+    provider = "postgresql"
+    // schemas = ["public"]  // if you list schemas, list only your own
+  }
+  ```
+
+  With `open_memory` in `schemas`, `prisma migrate diff` plans a `DROP TABLE` for each of its tables, and `prisma migrate dev` says it must reset that schema and yours. Behind a pooler, give the Prisma CLI a direct URL (`datasource.url` in `prisma.config.ts`), as Prisma Migrate requires; the app's queries and open-memory can use the pooled URL.
+- **Drizzle:** keep drizzle-kit's `schemaFilter` to your own schemas. `["public"]` is the default; writing it out stops anyone widening it:
+
+  ```ts
+  // drizzle.config.ts
+  export default defineConfig({ dialect: "postgresql", schema: "./db/schema.ts", schemaFilter: ["public"] });
+  ```
+
+  With `open_memory` in the filter, `drizzle-kit push` asks to delete the schema and its tables. `tablesFilter` isn't needed: open-memory puts nothing in your schemas.
+
+Either migration can run first: the ORM's, or open-memory's (on first use, or `npx @open-memory/cli migrate` as a deploy step). The [harness](https://github.com/dholliday3/open-inbox/tree/main/harness) checks all of this with a Prisma app and a Drizzle app on eve 1.0.0, 1.20.0 and the newest release, directly and through PgBouncer in transaction mode: both orders, then `prisma migrate status` and `migrate diff`, and `drizzle-kit generate`, `check`, `push` and `pull`, find nothing to change in open-memory's tables.
+
 ## What isn't covered
 
 - A note citing a document shared only with a Drive group (not the company domain or named people) can't be shared with a department: open-memory can't tell whether the department can read that group, so `propose` refuses it as too wide. It stays personal.
