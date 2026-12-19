@@ -1,5 +1,6 @@
 import type { MemoryProvider } from "eve/memory";
 import { defineMemory, defineMemoryProvider } from "eve/memory";
+import { memorySchedules } from "./jobs.js";
 import { APPROVE_ACTION, type EveSlackAction, REJECT_ACTION } from "./proposals.js";
 import { openMemoryProvider, RECALL_ID } from "./provider.js";
 import { config, ready } from "./ready.js";
@@ -105,3 +106,4 @@ export async function handleMemoryCard(
   await cards.onInteraction(action, ctx);
   return true;
 }
+export { memorySchedules };

@@ -22,3 +22,44 @@ export async function job(name: string, work: (built: Built) => Promise<unknown>
   }
   await work(built);
 }
+
+/**
+ * The extension's schedules, for an agent that wants another cadence. eve reads crons at build, so they're
+ * constants; override one in a directory mount, for example agent/extensions/memory/schedules/lint.ts:
+ * `export default defineSchedule({ ...memorySchedules.lint, cron: "0 14 * * *" })`.
+ */
+export const memorySchedules = {
+  /** Daily at 06:00 UTC: re-checks notes against their sources; findings go to owners. */
+  lint: {
+    cron: "0 6 * * *",
+    async run() {
+      await job("lint", ({ memory }) => memory.lint({ principal: SCHEDULE }));
+    },
+  },
+  /** Every 15 minutes (Vercel Hobby's shortest): marks notes stale when a cited source changed in Quarry. */
+  changes: {
+    cron: "*/15 * * * *",
+    async run() {
+      await job("changes", async ({ memory }) => {
+        if (memory.config.changes) await memory.pollChanges({ principal: SCHEDULE });
+      });
+    },
+  },
+  /**
+   * Every 15 minutes: Slack cards for proposals another instance made or decided, and cards that failed to send.
+   * Cards normally go out before the propose tool returns; this is the backstop.
+   */
+  cards: {
+    cron: "*/15 * * * *",
+    async run() {
+      await job("cards", async ({ cards }) => cards?.sync());
+    },
+  },
+  /** Hourly: sends Quarry the full state of the notes, so a push that failed is caught up. */
+  push: {
+    cron: "0 * * * *",
+    async run() {
+      await job("push", async ({ pusher }) => pusher?.sync());
+    },
+  },
+} as const;

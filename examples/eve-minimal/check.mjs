@@ -6,7 +6,7 @@
 // Needs OPEN_MEMORY_TEST_DATABASE_URL (a transaction-mode pooler URL works).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import pg from "pg";
 
@@ -146,7 +146,9 @@ async function turn(port, user, message) {
 }
 
 // The built server registers the extension's schedules with their crons, and its skill.
-const chunks = readdirSync(".output/server/_chunks").map((f) => readFileSync(`.output/server/_chunks/${f}`, "utf8"));
+const chunks = readdirSync(".output/server/_chunks").map((f) =>
+  readFileSync(`.output/server/_chunks/${f}`, "utf8"),
+);
 const server = chunks.join("\n");
 for (const [name, cron] of [
   ["cards", "*/15 * * * *"],
@@ -154,7 +156,9 @@ for (const [name, cron] of [
   ["lint", "0 6 * * *"],
   ["push", "0 * * * *"],
 ]) {
-  const scheduled = new RegExp(`"cron": "${cron.replaceAll("*", "\\*")}",\\s*"tasks": \\[[^\\]]*"eve\\.memory__${name}"`);
+  const scheduled = new RegExp(
+    `"cron": "${cron.replaceAll("*", "\\*")}",\\s*"tasks": \\[[^\\]]*"eve\\.memory__${name}"`,
+  );
   expect(`schedule memory__${name} runs at ${cron}`, scheduled.test(server), true);
 }
 expect("skill memory__notes is built in", server.includes("memory__notes"), true);
