@@ -9,8 +9,8 @@ import {
   type Room,
   type SourceInput,
 } from "@open-memory/core";
-import { openMemoryProvider, RECALL_ID } from "../src/provider.js";
-import { slackMembers } from "../src/slack.js";
+import { openMemoryProvider, RECALL_ID } from "../extension/lib/provider.js";
+import { slackMembers } from "../extension/lib/slack.js";
 import { caller, fakeSlack, recallContext, slackChannel, slackDm, TEAM, toolsContext, web } from "./fakes.js";
 
 /** A Slack id for a scenario name: `U` + name for people, `C` + name for channels. */

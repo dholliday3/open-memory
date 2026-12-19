@@ -1,0 +1,20 @@
+{
+  "name": "@open-memory/example-eve-minimal",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "The least an eve agent writes to use open-memory: one mount file and one memory file. check.mjs runs the built server.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "eve build",
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "@open-memory/eve": "workspace:*",
+    "eve": "1.16.0",
+    "pg": "8.23.1"
+  }
+}

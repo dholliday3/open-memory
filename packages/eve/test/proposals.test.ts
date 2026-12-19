@@ -1,7 +1,12 @@
 import { createHmac } from "node:crypto";
 import { fromRoom, memoryStorage, openMemory, type Principal, type Room } from "@open-memory/core";
 import { describe, expect, it } from "vitest";
-import { APPROVE_ACTION, REJECT_ACTION, slackInteractions, slackProposals } from "../src/index.js";
+import {
+  APPROVE_ACTION,
+  REJECT_ACTION,
+  slackInteractions,
+  slackProposals,
+} from "../extension/lib/runtime.js";
 import { fakeSlack } from "./fakes.js";
 
 const people = {

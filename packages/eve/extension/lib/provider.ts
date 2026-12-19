@@ -37,6 +37,12 @@ export interface OpenMemoryProviderOptions extends RoomOptions {
    * that cite one, so the model treats them as claims. The model can also mark a source itself.
    */
   untrustedSource?: (uri: string) => boolean;
+  /**
+   * Awaited after each write, edit, proposal and decision, so work they queue (Slack cards, Quarry pushes)
+   * finishes before the tool returns. On Vercel the function can freeze once it has answered, which would leave
+   * that work for the next catch-up schedule. Pass `() => Promise.all([cards.flush(), pusher.flush()])`.
+   */
+  flush?: () => Promise<unknown>;
 }
 
 /** The id of the one record recall returns each turn. */
@@ -144,6 +150,15 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
     return options.memory;
   };
 
+  /** A change's queued side effects finish before its tool returns. */
+  const settled = async <T>(work: Promise<T>): Promise<T> => {
+    try {
+      return await work;
+    } finally {
+      await options.flush?.().catch(() => undefined);
+    }
+  };
+
   const where = async (
     caller: Caller | null | undefined,
     conversation: Conversation | undefined,
@@ -247,36 +262,38 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             additionalProperties: false,
           },
           async execute(input: Record<string, unknown>, toolCtx) {
-            return answer(async () => {
-              const sources = citing(cited, input.sources, options.untrustedSource);
-              const result = await memory.write({
-                principal,
-                room,
-                title: String(input.title ?? ""),
-                body: String(input.body ?? ""),
-                sources,
-                ...(typeof input.scope === "string" ? { scope: input.scope as Scope } : {}),
-                ...(typeof input.entity === "string" ? { entity: input.entity } : {}),
-                ...(Array.isArray(input.tags) ? { tags: input.tags.map(String) } : {}),
-                ...(input.different === true ? { duplicateOk: true } : {}),
-                operationId: `eve:${sessionId}:${toolCtx.callId}`,
-              });
-              if (!result.written)
+            return settled(
+              answer(async () => {
+                const sources = citing(cited, input.sources, options.untrustedSource);
+                const result = await memory.write({
+                  principal,
+                  room,
+                  title: String(input.title ?? ""),
+                  body: String(input.body ?? ""),
+                  sources,
+                  ...(typeof input.scope === "string" ? { scope: input.scope as Scope } : {}),
+                  ...(typeof input.entity === "string" ? { entity: input.entity } : {}),
+                  ...(Array.isArray(input.tags) ? { tags: input.tags.map(String) } : {}),
+                  ...(input.different === true ? { duplicateOk: true } : {}),
+                  operationId: `eve:${sessionId}:${toolCtx.callId}`,
+                });
+                if (!result.written)
+                  return {
+                    written: false,
+                    message: `Similar notes exist. Update one with ${tool("edit")}; if this is a different fact, write again with different: true.`,
+                    similar: result.duplicates.map(shown),
+                  };
                 return {
-                  written: false,
-                  message: `Similar notes exist. Update one with ${tool("edit")}; if this is a different fact, write again with different: true.`,
-                  similar: result.duplicates.map(shown),
+                  written: true,
+                  note: shown(result.note),
+                  ...(result.narrowedFrom
+                    ? {
+                        message: `Saved as ${result.note.scope}, not ${result.narrowedFrom}: not everyone there could read where it came from.`,
+                      }
+                    : {}),
                 };
-              return {
-                written: true,
-                note: shown(result.note),
-                ...(result.narrowedFrom
-                  ? {
-                      message: `Saved as ${result.note.scope}, not ${result.narrowedFrom}: not everyone there could read where it came from.`,
-                    }
-                  : {}),
-              };
-            });
+              }),
+            );
           },
         }),
 
@@ -296,18 +313,20 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             additionalProperties: false,
           },
           async execute(input: Record<string, unknown>) {
-            return answer(async () => {
-              const r = await memory.edit({
-                principal,
-                room,
-                noteId: String(input.noteId ?? ""),
-                ...(typeof input.title === "string" ? { title: input.title } : {}),
-                ...(typeof input.body === "string" ? { body: input.body } : {}),
-                sources: citing(cited, input.sources, options.untrustedSource),
-                ...(input.change === "fact" || input.change === "fix" ? { change: input.change } : {}),
-              });
-              return { note: shown(r.note), ...(r.superseded ? { replaced: r.superseded.id } : {}) };
-            });
+            return settled(
+              answer(async () => {
+                const r = await memory.edit({
+                  principal,
+                  room,
+                  noteId: String(input.noteId ?? ""),
+                  ...(typeof input.title === "string" ? { title: input.title } : {}),
+                  ...(typeof input.body === "string" ? { body: input.body } : {}),
+                  sources: citing(cited, input.sources, options.untrustedSource),
+                  ...(input.change === "fact" || input.change === "fix" ? { change: input.change } : {}),
+                });
+                return { note: shown(r.note), ...(r.superseded ? { replaced: r.superseded.id } : {}) };
+              }),
+            );
           },
         }),
 
@@ -321,15 +340,17 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             additionalProperties: false,
           },
           async execute(input: Record<string, unknown>) {
-            return answer(async () => {
-              const p = await memory.propose({
-                principal,
-                room,
-                noteId: String(input.noteId ?? ""),
-                scope: String(input.scope ?? "") as Scope,
-              });
-              return { proposal: { id: p.id, noteId: p.noteId, scope: p.targetScope } };
-            });
+            return settled(
+              answer(async () => {
+                const p = await memory.propose({
+                  principal,
+                  room,
+                  noteId: String(input.noteId ?? ""),
+                  scope: String(input.scope ?? "") as Scope,
+                });
+                return { proposal: { id: p.id, noteId: p.noteId, scope: p.targetScope } };
+              }),
+            );
           },
         }),
 
@@ -372,16 +393,18 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
           },
           ...(options.confirmApprovals === false ? {} : { approval: always() }),
           async execute(input: Record<string, unknown>) {
-            return answer(async () => {
-              const r = await memory.decide({
-                principal,
-                room,
-                proposalId: String(input.proposalId ?? ""),
-                decision: input.decision === "approve" ? "approve" : "reject",
-                ...(typeof input.reason === "string" ? { reason: input.reason } : {}),
-              });
-              return { decision: r.proposal.decision, note: r.note };
-            });
+            return settled(
+              answer(async () => {
+                const r = await memory.decide({
+                  principal,
+                  room,
+                  proposalId: String(input.proposalId ?? ""),
+                  decision: input.decision === "approve" ? "approve" : "reject",
+                  ...(typeof input.reason === "string" ? { reason: input.reason } : {}),
+                });
+                return { decision: r.proposal.decision, note: r.note };
+              }),
+            );
           },
         }),
       };

@@ -1,11 +1,11 @@
 import type { MemoryRecallResult } from "eve/memory";
 import { describe, expect, it } from "vitest";
+import { openMemoryProvider, RECALL_ID, slackCallerKind, slackMembers } from "../extension/lib/runtime.js";
 // eve's own recall bookkeeping (eve 1.16.0), to check what the model sees across turns.
 // @ts-expect-error eve's internal module has no types
 import { accumulate } from "../node_modules/eve/dist/src/memory/definition.js";
 // @ts-expect-error eve's internal module has no types
 import { validateMemoryRecallResult } from "../node_modules/eve/dist/src/memory/state.js";
-import { openMemoryProvider, RECALL_ID, slackCallerKind, slackMembers } from "../src/index.js";
 import {
   caller,
   fakeSlack,

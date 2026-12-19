@@ -1,6 +1,6 @@
 import type { Finding } from "@open-memory/core";
 import { describe, expect, it } from "vitest";
-import { slackChannelId, slackFindings, slackMembers } from "../src/index.js";
+import { slackChannelId, slackFindings, slackMembers } from "../extension/lib/runtime.js";
 import { fakeSlack, people, slackUsers } from "./fakes.js";
 
 const room = (id: string) => ({ kind: "channel" as const, id, visibility: "private" as const });

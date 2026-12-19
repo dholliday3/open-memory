@@ -29,7 +29,7 @@ import {
   slackFindings,
   slackInteractions,
   slackProposals,
-} from "../src/index.js";
+} from "../extension/lib/runtime.js";
 import { fakeSlack, scope, slackDm } from "./fakes.js";
 
 // M8: Dwight on the team tier, as ServicePro would run it, on Postgres (when OPEN_MEMORY_TEST_DATABASE_URL is

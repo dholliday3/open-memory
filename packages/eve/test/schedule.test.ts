@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lintSchedule, memorySkill, memorySkillText } from "../src/index.js";
+import { lintSchedule, memorySkill, memorySkillText } from "../extension/lib/runtime.js";
 import { smallMemory } from "./fakes.js";
 
 describe("lintSchedule", () => {

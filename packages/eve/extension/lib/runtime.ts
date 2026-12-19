@@ -1,3 +1,5 @@
+export { buildMemory, POOL_MAX } from "./build.js";
+export type { Built, Issue, MemoryExtensionConfig, Schema } from "./config.js";
 export {
   APPROVE_ACTION,
   type EveSlackAction,
