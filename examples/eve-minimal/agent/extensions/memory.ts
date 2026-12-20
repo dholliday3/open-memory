@@ -1,4 +1,4 @@
-import memory from "@open-memory/eve";
+import memory from "@dholliday3/open-memory-eve";
 import { people } from "../lib/people.ts";
 
 // All an agent writes, with agent/memory/notes.ts. `eve build` runs with none of these set; open-memory is built

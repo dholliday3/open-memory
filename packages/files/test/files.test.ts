@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { type Note, openMemory, serializeNote } from "@open-memory/core";
+import { type Note, openMemory, serializeNote } from "@dholliday3/open-memory-core";
 import { describe, expect, it } from "vitest";
 import { sampleNote } from "../../../testing/conformance/src/storage.js";
 import { formatResult, loadScenarios, runScenario } from "../../bench/src/index.js";

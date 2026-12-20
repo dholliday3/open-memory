@@ -1,4 +1,4 @@
-import { OpenMemoryError, type Principal } from "@open-memory/core";
+import { OpenMemoryError, type Principal } from "@dholliday3/open-memory-core";
 import type { Built } from "./config.js";
 import { config, ready } from "./ready.js";
 

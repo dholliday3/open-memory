@@ -270,7 +270,7 @@ Pin eve exactly in development at the oldest release we support (`1.0.0`), test 
 - Changing the source document flags the note to its owner.
 
 ### M8b. Drop into an agent (2026-12-19)
-- `@open-memory/eve` becomes an eve extension: `agent/extensions/memory.ts` plus `agent/memory/notes.ts`, with the skill, four schedules, lazy build, one small pool and migrate on first use.
+- `@dholliday3/open-memory-eve` becomes an eve extension: `agent/extensions/memory.ts` plus `agent/memory/notes.ts`, with the skill, four schedules, lazy build, one small pool and migrate on first use.
 - Work a tool queues (Slack cards, Quarry pushes) finishes before the tool returns, for Vercel.
 
 *Done when:* `examples/eve-minimal` builds with no env vars, and its built server writes and recalls notes on Postgres, direct and through PgBouncer in transaction mode, with proposal cards and Quarry pushes landing before the tool answers (CI). Not yet: running it on Vercel itself.

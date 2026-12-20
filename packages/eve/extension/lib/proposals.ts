@@ -8,7 +8,7 @@ import {
   type Principal,
   type Proposal,
   type Scope,
-} from "@open-memory/core";
+} from "@dholliday3/open-memory-core";
 import { SlackApi } from "./slack.js";
 
 export const APPROVE_ACTION = "open_memory_approve";

@@ -1,4 +1,4 @@
-# @open-memory/bench
+# @dholliday3/open-memory-bench
 
 The benchmark harness. Private: never published. See [docs/evaluation.md](../../docs/evaluation.md) for what each suite measures and why.
 

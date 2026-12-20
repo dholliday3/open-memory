@@ -1,5 +1,5 @@
-import { fromRoom } from "@open-memory/core";
-import memory from "@open-memory/eve";
+import { fromRoom } from "@dholliday3/open-memory-core";
+import memory from "@dholliday3/open-memory-eve";
 import { people } from "#lib/team.js";
 
 // Notes live as Markdown files in this folder. Self-hosted only, on a persistent volume: point MEMORY_DIR at it.

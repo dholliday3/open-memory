@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { departmentOf, type Note, parseNote } from "@open-memory/core";
+import { departmentOf, type Note, parseNote } from "@dholliday3/open-memory-core";
 
 /** The folder open-memory keeps its own state in, beside the notes. */
 export const STATE_DIR = ".open-memory";

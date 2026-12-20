@@ -7,12 +7,12 @@ It's a TypeScript library. A small team runs it on a folder of markdown; a bigge
 ## Add it to an eve agent
 
 ```sh
-pnpm add @open-memory/eve pg
+pnpm add @dholliday3/open-memory-eve pg
 ```
 
 ```ts
 // agent/extensions/memory.ts
-import memory from "@open-memory/eve";
+import memory from "@dholliday3/open-memory-eve";
 
 export default memory({
   tier: "team",
@@ -25,7 +25,7 @@ export default memory({
 
 ```ts
 // agent/memory/notes.ts (eve doesn't let an extension add a memory slot)
-import { notesMemory } from "@open-memory/eve/memory";
+import { notesMemory } from "@dholliday3/open-memory-eve/memory";
 export default notesMemory();
 ```
 
@@ -43,8 +43,8 @@ That's all an agent writes. The extension brings the notes tools and skill, and 
 ## The idea in one example
 
 ```ts
-import { openMemory } from "@open-memory/core";
-import { files } from "@open-memory/files";
+import { openMemory } from "@dholliday3/open-memory-core";
+import { files } from "@dholliday3/open-memory-files";
 
 export const memory = openMemory({
   storage: files({ dir: "./memory", git: true }),

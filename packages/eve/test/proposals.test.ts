@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { fromRoom, memoryStorage, openMemory, type Principal, type Room } from "@open-memory/core";
+import { fromRoom, memoryStorage, openMemory, type Principal, type Room } from "@dholliday3/open-memory-core";
 import { describe, expect, it, vi } from "vitest";
 import {
   APPROVE_ACTION,

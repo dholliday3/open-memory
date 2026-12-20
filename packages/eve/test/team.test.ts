@@ -7,8 +7,8 @@ import {
   type Room,
   type Search,
   type Storage,
-} from "@open-memory/core";
-import { postgres } from "@open-memory/pg";
+} from "@dholliday3/open-memory-core";
+import { postgres } from "@dholliday3/open-memory-pg";
 import {
   pushNotes,
   quarryAudience,
@@ -17,7 +17,7 @@ import {
   quarrySearch,
   quarrySources,
   quarryTokens,
-} from "@open-memory/quarry";
+} from "@dholliday3/open-memory-quarry";
 import type { SlackChannelConfig } from "eve/channels/slack";
 import { describe, expect, it } from "vitest";
 import { databaseUrl, freshSchema, pool } from "../../pg/test/helpers.js";

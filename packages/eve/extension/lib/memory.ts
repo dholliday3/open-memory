@@ -74,7 +74,7 @@ export interface NotesMemoryOptions {
  *
  * ```ts
  * // agent/memory/notes.ts
- * import { notesMemory } from "@open-memory/eve/memory";
+ * import { notesMemory } from "@dholliday3/open-memory-eve/memory";
  * export default notesMemory();
  * ```
  */

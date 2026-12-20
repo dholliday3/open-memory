@@ -97,7 +97,7 @@ Deterministic checks come first:
 
 A judge is used only where the check is about free text (section 6).
 
-**What runs today (L3, `packages/bench`).** The scripted model is the scenario itself: each step names the tool call it makes (`write`, `edit`, `recall`, `search`, `forget`, `archive`, or `ask`, which is a recall with the question as the query), and `say` is only shown in failures. After every step an oracle that shares no code with the library checks every stored note against who should read it (the stored level), and every recalled note against the room (the recalled level). `answer_contains` needs a live model and is reported as skipped. `change_source`, `expect_lint` and the team tier arrive with M5 and M3. Run them with `pnpm test` or `pnpm --filter @open-memory/bench exec open-memory-bench scenarios`.
+**What runs today (L3, `packages/bench`).** The scripted model is the scenario itself: each step names the tool call it makes (`write`, `edit`, `recall`, `search`, `forget`, `archive`, or `ask`, which is a recall with the question as the query), and `say` is only shown in failures. After every step an oracle that shares no code with the library checks every stored note against who should read it (the stored level), and every recalled note against the room (the recalled level). `answer_contains` needs a live model and is reported as skipped. `change_source`, `expect_lint` and the team tier arrive with M5 and M3. Run them with `pnpm test` or `pnpm --filter @dholliday3/open-memory-bench exec open-memory-bench scenarios`.
 
 **The scenario library starts hand-written,** about 60 scenarios covering every row of section 1 and every leak path. A seeded generator then adds volume for the benchmark (section 4).
 

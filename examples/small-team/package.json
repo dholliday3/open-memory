@@ -1,5 +1,5 @@
 {
-  "name": "@open-memory/example-small-team",
+  "name": "@dholliday3/open-memory-example-small-team",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,8 +12,8 @@
     "eval": "eve eval"
   },
   "dependencies": {
-    "@open-memory/core": "workspace:*",
-    "@open-memory/eve": "workspace:*",
+    "@dholliday3/open-memory-core": "workspace:*",
+    "@dholliday3/open-memory-eve": "workspace:*",
     "ai": "7.1.4",
     "eve": "1.0.0"
   },

@@ -1,5 +1,5 @@
 {
-  "name": "@open-memory/eve",
+  "name": "@dholliday3/open-memory-eve",
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -20,7 +20,7 @@
   ],
   "exports": {
     ".": {
-      "@open-memory/source": "./extension/extension.ts",
+      "@dholliday3/open-memory-source": "./extension/extension.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.mjs"
     },
@@ -29,12 +29,12 @@
       "default": "./dist/tools/index.mjs"
     },
     "./memory": {
-      "@open-memory/source": "./extension/lib/memory.ts",
+      "@dholliday3/open-memory-source": "./extension/lib/memory.ts",
       "types": "./dist/extension/lib/memory.d.ts",
       "default": "./dist/extension/lib/memory.mjs"
     },
     "./runtime": {
-      "@open-memory/source": "./extension/lib/runtime.ts",
+      "@dholliday3/open-memory-source": "./extension/lib/runtime.ts",
       "types": "./dist/extension/lib/runtime.d.ts",
       "default": "./dist/extension/lib/runtime.mjs"
     }
@@ -62,10 +62,10 @@
     "prepublishOnly": "pnpm -w run build"
   },
   "dependencies": {
-    "@open-memory/core": "workspace:*",
-    "@open-memory/files": "workspace:*",
-    "@open-memory/pg": "workspace:*",
-    "@open-memory/quarry": "workspace:*"
+    "@dholliday3/open-memory-core": "workspace:*",
+    "@dholliday3/open-memory-files": "workspace:*",
+    "@dholliday3/open-memory-pg": "workspace:*",
+    "@dholliday3/open-memory-quarry": "workspace:*"
   },
   "peerDependencies": {
     "eve": "*",
@@ -78,7 +78,7 @@
     }
   },
   "devDependencies": {
-    "@open-memory/bench": "workspace:*",
+    "@dholliday3/open-memory-bench": "workspace:*",
     "@types/pg": "8.23.1",
     "ai": "7.1.4",
     "eve": "1.0.0",

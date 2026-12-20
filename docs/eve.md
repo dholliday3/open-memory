@@ -7,7 +7,7 @@ The examples call the agent triage-bot and the company Acme. `examples/eve-minim
 ## 1. Install
 
 ```sh
-pnpm add @open-memory/eve pg
+pnpm add @dholliday3/open-memory-eve pg
 ```
 
 eve and `pg` are peers, so the agent has one copy of each.
@@ -18,7 +18,7 @@ It works with eve 1.0.0 and later 1.x releases. The package is built with eve 1.
 
 ```ts
 // agent/extensions/memory.ts
-import memory from "@open-memory/eve";
+import memory from "@dholliday3/open-memory-eve";
 import { access } from "../config/access";
 
 export default memory({
@@ -52,7 +52,7 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `pool` | none | A `pg` `Pool` you already have, instead of `databaseUrl` |
 | `poolMax` | 3 | Connections in the pool made from `databaseUrl`, per process |
 | `schema` | `open_memory` | The Postgres schema |
-| `migrate` | `true` | Create or upgrade the tables on first use. Set `false` when the database role can't create schemas, and run `npx @open-memory/cli migrate` as a deploy step instead |
+| `migrate` | `true` | Create or upgrade the tables on first use. Set `false` when the database role can't create schemas, and run `npx @dholliday3/open-memory-cli migrate` as a deploy step instead |
 | `dir` | none | The small tier's folder of Markdown notes, instead of Postgres. Self-hosted only, on a persistent volume (see below) |
 | `storage` | none | Any other `Storage`, for tests |
 | `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. Left out while the token is unset |
@@ -68,7 +68,7 @@ eve doesn't let an extension add a memory slot, because the agent decides who sh
 
 ```ts
 // agent/memory/notes.ts
-import { notesMemory } from "@open-memory/eve/memory";
+import { notesMemory } from "@dholliday3/open-memory-eve/memory";
 
 export default notesMemory();
 ```
@@ -81,7 +81,7 @@ It reads the config the mount bound, on the first turn. The slot's name (`notes`
 
 ```ts
 // agent/channels/slack.ts
-import { handleMemoryCard } from "@open-memory/eve/memory";
+import { handleMemoryCard } from "@dholliday3/open-memory-eve/memory";
 import { slackChannel } from "eve/channels/slack";
 
 export default slackChannel({
@@ -125,13 +125,13 @@ eve reads crons at build, so they're constants. To change one, switch to a direc
 
 ```ts
 // agent/extensions/memory/schedules/lint.ts
-import { memorySchedules } from "@open-memory/eve/memory";
+import { memorySchedules } from "@dholliday3/open-memory-eve/memory";
 import { defineSchedule } from "eve/schedules";
 
 export default defineSchedule({ ...memorySchedules.lint, cron: "0 14 * * *" });
 ```
 
-The skill works the same way: `agent/extensions/memory/skills/notes.ts` with `export default memorySkill("<slot>")` from `@open-memory/eve/runtime`.
+The skill works the same way: `agent/extensions/memory/skills/notes.ts` with `export default memorySkill("<slot>")` from `@dholliday3/open-memory-eve/runtime`.
 
 ## 7. Self-hosted or Vercel
 
@@ -179,7 +179,7 @@ Your ORM only has to stay out of that schema:
 
   With `open_memory` in the filter, `drizzle-kit push` asks to delete the schema and its tables. `tablesFilter` isn't needed: open-memory puts nothing in your schemas.
 
-Either migration can run first: the ORM's, or open-memory's (on first use, or `npx @open-memory/cli migrate` as a deploy step). The [harness](https://github.com/dholliday3/open-inbox/tree/main/harness) checks all of this with a Prisma app and a Drizzle app on eve 1.0.0, 1.20.0 and the newest release, directly and through PgBouncer in transaction mode: both orders, then `prisma migrate status` and `migrate diff`, and `drizzle-kit generate`, `check`, `push` and `pull`, find nothing to change in open-memory's tables.
+Either migration can run first: the ORM's, or open-memory's (on first use, or `npx @dholliday3/open-memory-cli migrate` as a deploy step). The [harness](https://github.com/dholliday3/open-inbox/tree/main/harness) checks all of this with a Prisma app and a Drizzle app on eve 1.0.0, 1.20.0 and the newest release, directly and through PgBouncer in transaction mode: both orders, then `prisma migrate status` and `migrate diff`, and `drizzle-kit generate`, `check`, `push` and `pull`, find nothing to change in open-memory's tables.
 
 ## What isn't covered
 

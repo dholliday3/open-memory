@@ -4,7 +4,7 @@
  * Skipped unless OPEN_MEMORY_QUARRY_URL and OPEN_MEMORY_QUARRY_ADMIN_TOKEN are set, for example a local
  * `quarry serve` on SQLite (docs/quarry.md, "Checking against a real Quarry").
  */
-import { memoryStorage, openMemory, type Principal, type Room } from "@open-memory/core";
+import { memoryStorage, openMemory, type Principal, type Room } from "@dholliday3/open-memory-core";
 import { describe, expect, it } from "vitest";
 import { pushNotes, quarryAudience, quarryChanges, quarryClient, quarrySearch } from "../src/index.js";
 

@@ -1,16 +1,16 @@
 {
-  "name": "@open-memory/conformance",
+  "name": "@dholliday3/open-memory-conformance",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "description": "Shared tests any Storage implementation can run.",
   "exports": {
     ".": {
-      "@open-memory/source": "./src/storage.ts",
+      "@dholliday3/open-memory-source": "./src/storage.ts",
       "default": "./src/storage.ts"
     }
   },
   "dependencies": {
-    "@open-memory/core": "workspace:*"
+    "@dholliday3/open-memory-core": "workspace:*"
   }
 }

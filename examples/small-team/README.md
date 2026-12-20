@@ -1,6 +1,6 @@
 # Small-team example
 
-An eve agent with open-memory notes on the small tier, through the `@open-memory/eve` extension: notes in a folder of markdown, two people (Ana and Bob). The extension brings the memory skill and the lint schedule. It runs on a scripted model, so it needs no model key and its evals cost nothing.
+An eve agent with open-memory notes on the small tier, through the `@dholliday3/open-memory-eve` extension: notes in a folder of markdown, two people (Ana and Bob). The extension brings the memory skill and the lint schedule. It runs on a scripted model, so it needs no model key and its evals cost nothing.
 
 ```sh
 pnpm install && pnpm build          # eve bundles the workspace packages from dist

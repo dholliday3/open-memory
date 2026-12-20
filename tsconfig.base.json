@@ -14,7 +14,7 @@
     "composite": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
-    "customConditions": ["@open-memory/source"],
+    "customConditions": ["@dholliday3/open-memory-source"],
     "types": ["node"]
   }
 }

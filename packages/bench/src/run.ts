@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Storage } from "@open-memory/core";
+import type { Storage } from "@dholliday3/open-memory-core";
 import type { Context, QaBenchmark } from "./benchmarks.js";
 import { BudgetExceeded, type Model } from "./model.js";
 import { ORGBENCH_CATEGORIES, orgbench, type Split } from "./orgbench.js";
