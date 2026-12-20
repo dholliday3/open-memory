@@ -81,7 +81,7 @@
     "@open-memory/bench": "workspace:*",
     "@types/pg": "8.23.1",
     "ai": "7.1.4",
-    "eve": "1.16.0",
+    "eve": "1.0.0",
     "pg": "8.23.1"
   }
 }

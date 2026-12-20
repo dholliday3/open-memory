@@ -15,7 +15,7 @@ Facts about the systems open-memory plugs into, and the decisions behind it, fro
 
 ## eve
 
-- **Version:** pin eve exactly (`1.16.0` today) in development; published packages take eve as a peer `*`.
+- **Version:** pin eve exactly in development, at the oldest release we support (`1.0.0`): the published extension records the eve that built it, and an agent on an older eve refuses it. Published packages take eve as a peer `*`. CI also runs on 1.20.0 and the newest release.
 - **Docs:** `node_modules/eve/docs/memory/` (`index.mdx`, `custom-provider.md`, `file.md`) and `docs/extensions/`. Design section 6 summarises the memory interface.
 - **Two eve rules to keep:**
   - a provider partitions everything by `memory.scope.key`;

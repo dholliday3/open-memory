@@ -12,6 +12,8 @@ pnpm add @open-memory/eve pg
 
 eve and `pg` are peers, so the agent has one copy of each.
 
+It works with eve 1.0.0 and later 1.x releases. The package is built with eve 1.0.0, because eve refuses an extension built with a newer eve than the agent's, and CI runs everything on eve 1.0.0, 1.20.0 and the newest release.
+
 ## 2. The mount file
 
 ```ts
@@ -183,4 +185,5 @@ Either migration can run first: the ORM's, or open-memory's (on first use, or `n
 
 - A note citing a document shared only with a Drive group (not the company domain or named people) can't be shared with a department: open-memory can't tell whether the department can read that group, so `propose` refuses it as too wide. It stays personal.
 - When a source's sharing shrinks, notes that cite it are marked stale, but their audience isn't narrowed until someone edits or re-approves them.
+- eve 1.21.0: `eve dev` and `eve eval` don't pass the mount's config to the memory file's tools, so a turn fails with "people is required". A built agent (`eve build`) works, and so does 1.20.0. It looks like a change in eve 1.21.0's extension binding.
 - Not on npm yet: until it is, install from a packed tarball (`pnpm pack` in each package) or a workspace.

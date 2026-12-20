@@ -78,7 +78,7 @@ These apply everywhere, at the strictest level.
 - **`core` depends on nothing heavy:** Node built-ins and a YAML parser. Storage, search, Quarry and eve live in their own packages.
 - **Errors:** a refusal is a typed `Refusal` with a `code` and a plain `message` that says what to do.
 - **Comments:** code explains itself. Add a comment only when it's truly needed, and keep it to one line.
-- **Pins:** exact versions for eve and the database driver in development. Published packages take eve and `pg` as peers, so the agent has one copy of each. Commit the lockfile.
+- **Pins:** exact versions for eve and the database driver in development. eve's dev pin is the oldest release we support (1.0.0), since the published extension needs an agent on that eve or newer; raise it only when a feature needs it, and say so in the pull request. Published packages take eve and `pg` as peers, so the agent has one copy of each. CI runs on the oldest, a recent and the newest eve. Commit the lockfile.
 
 ## Tests: high signal only
 

@@ -1,11 +1,6 @@
 import type { MemoryRecallResult } from "eve/memory";
 import { describe, expect, it } from "vitest";
 import { openMemoryProvider, RECALL_ID, slackCallerKind, slackMembers } from "../extension/lib/runtime.js";
-// eve's own recall bookkeeping (eve 1.16.0), to check what the model sees across turns.
-// @ts-expect-error eve's internal module has no types
-import { accumulate } from "../node_modules/eve/dist/src/memory/definition.js";
-// @ts-expect-error eve's internal module has no types
-import { validateMemoryRecallResult } from "../node_modules/eve/dist/src/memory/state.js";
 import {
   caller,
   fakeSlack,
@@ -20,6 +15,22 @@ import {
   toolsContext,
   web,
 } from "./fakes.js";
+
+// eve's own recall bookkeeping, to check what the model sees across turns. Internal, so loaded untyped:
+// its types differ between eve releases.
+type Untyped = (...args: unknown[]) => unknown;
+const memoryModules = ["memory/definition.js", "memory/state.js", "shared/memory-state.js"].map(
+  (file) => new URL(`../node_modules/eve/dist/src/${file}`, import.meta.url).href,
+);
+async function internal(name: string): Promise<Untyped> {
+  for (const href of memoryModules) {
+    const fn = ((await import(href).catch(() => ({}))) as Record<string, unknown>)[name];
+    if (typeof fn === "function") return fn as Untyped;
+  }
+  throw new Error(`eve's memory layer no longer has ${name}`);
+}
+const accumulate = await internal("accumulate");
+const validateMemoryRecallResult = await internal("validateMemoryRecallResult");
 
 const ana = caller("U0ANA");
 const bob = caller("U0BOB");
