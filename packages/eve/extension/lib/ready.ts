@@ -1,14 +1,25 @@
 import { OpenMemoryError } from "@open-memory/core";
 import extension from "../extension.js";
 import { buildMemory, poolKeeper } from "./build.js";
-import type { Built, MemoryExtensionConfig } from "./config.js";
+import { type Built, type MemoryExtensionConfig, mountedConfig } from "./config.js";
 
 let building: Promise<Built> | undefined;
 let refused: OpenMemoryError | undefined;
 const pools = poolKeeper();
 
-/** The mount's config, as eve bound it. */
-export const config = () => extension.config as MemoryExtensionConfig;
+/**
+ * The mount's config, as eve bound it. A second copy of this module, which eve never mounted, throws here; it
+ * falls back to the config eve last validated at mount.
+ */
+export function config(): MemoryExtensionConfig {
+  try {
+    return extension.config as MemoryExtensionConfig;
+  } catch (error) {
+    const mounted = mountedConfig();
+    if (mounted) return mounted;
+    throw error;
+  }
+}
 
 /**
  * Builds open-memory on first use, from the mount's config: never at load, so `eve build` needs no secrets. A
