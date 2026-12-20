@@ -1,4 +1,4 @@
-import { OpenMemoryError } from "@open-memory/core";
+import { OpenMemoryError } from "@dholliday3/open-memory-core";
 import extension from "../extension.js";
 import { buildMemory, poolKeeper } from "./build.js";
 import { type Built, type MemoryExtensionConfig, mountedConfig } from "./config.js";

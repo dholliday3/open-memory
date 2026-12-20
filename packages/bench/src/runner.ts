@@ -13,7 +13,7 @@ import {
   roomKey,
   type SourceInput,
   type Storage,
-} from "@open-memory/core";
+} from "@dholliday3/open-memory-core";
 import { beforeWriteHooks, filterHooks, type HookWorld, rankHooks, searchHooks } from "./hooks.js";
 import { intersect, Oracle } from "./oracle.js";
 import type { EditCall, RecallExpect, Scenario, Step, WriteCall, WriteExpect } from "./scenario.js";

@@ -6,8 +6,8 @@ import type {
   Search,
   SourceReader,
   TokensResolver,
-} from "@open-memory/core";
-import { roomKey } from "@open-memory/core";
+} from "@dholliday3/open-memory-core";
+import { roomKey } from "@dholliday3/open-memory-core";
 import { type QuarryClient, QuarryError, type QuarryLookup } from "./client.js";
 
 /** Where `pushNotes` points each note in Quarry, and how `quarrySearch` reads the note id back. */

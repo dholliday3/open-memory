@@ -1,4 +1,4 @@
-import type { BeforeWrite, Note, Ranker, Room, Search } from "@open-memory/core";
+import type { BeforeWrite, Note, Ranker, Room, Search } from "@dholliday3/open-memory-core";
 
 /** What a test hook can see beyond its arguments: every stored note, refreshed before each step. */
 export interface HookWorld {

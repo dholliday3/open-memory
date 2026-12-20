@@ -1,4 +1,4 @@
-import { memoryStorage } from "@open-memory/core";
+import { memoryStorage } from "@dholliday3/open-memory-core";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { databaseUrl } from "../../pg/test/helpers.js";
@@ -54,7 +54,7 @@ function slow(fetch: typeof globalThis.fetch, ms: number, done: string[]): typeo
   };
 }
 
-describe("@open-memory/eve as an extension", () => {
+describe("@dholliday3/open-memory-eve as an extension", () => {
   it("finishes a write's Quarry push and a proposal's Slack card before the tool returns", async () => {
     // On Vercel the function freezes once the tool has answered; anything still queued waits for a schedule.
     const q = fakeQuarry();

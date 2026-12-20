@@ -8,7 +8,7 @@ import {
   type Room,
   type RoomMember,
   type WriteResult,
-} from "@open-memory/core";
+} from "@dholliday3/open-memory-core";
 import { describe, expect, it, vi } from "vitest";
 import {
   pushNotes,

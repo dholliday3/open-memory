@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { memoryStorage } from "@open-memory/core";
+import { memoryStorage } from "@dholliday3/open-memory-core";
 import { describe, expect, it } from "vitest";
 import {
   anthropicModel,

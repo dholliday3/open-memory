@@ -1,9 +1,14 @@
 import { access } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { type LintCheck, type OpenMemoryOptions, openMemory, type Principal } from "@open-memory/core";
-import { checkFiles } from "@open-memory/files";
-import { migrateDatabase } from "@open-memory/pg";
+import {
+  type LintCheck,
+  type OpenMemoryOptions,
+  openMemory,
+  type Principal,
+} from "@dholliday3/open-memory-core";
+import { checkFiles } from "@dholliday3/open-memory-files";
+import { migrateDatabase } from "@dholliday3/open-memory-pg";
 
 export interface Io {
   out: (line: string) => void;

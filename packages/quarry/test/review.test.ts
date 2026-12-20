@@ -1,4 +1,4 @@
-import { fromRoom, memoryStorage, openMemory, type Principal, type Room } from "@open-memory/core";
+import { fromRoom, memoryStorage, openMemory, type Principal, type Room } from "@dholliday3/open-memory-core";
 import { describe, expect, it } from "vitest";
 import { pushNotes, QuarryError, quarryAudience, quarryChanges, quarryClient } from "../src/index.js";
 import { fakeQuarry } from "./fake-quarry.js";

@@ -2,9 +2,9 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { memoryStorage } from "@open-memory/core";
-import { files } from "@open-memory/files";
-import { migrate, postgres } from "@open-memory/pg";
+import { memoryStorage } from "@dholliday3/open-memory-core";
+import { files } from "@dholliday3/open-memory-files";
+import { migrate, postgres } from "@dholliday3/open-memory-pg";
 import pg from "pg";
 import type { StorageFactory } from "./run.js";
 

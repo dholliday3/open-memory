@@ -13,7 +13,7 @@ import {
   type SearchQuery,
   type Storage,
   serializeNote,
-} from "@open-memory/core";
+} from "@dholliday3/open-memory-core";
 import { Git, type GitAuthor } from "./git.js";
 import {
   type FileProblem,

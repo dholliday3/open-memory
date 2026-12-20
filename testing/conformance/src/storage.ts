@@ -1,4 +1,4 @@
-import type { Note, Proposal, Storage } from "@open-memory/core";
+import type { Note, Proposal, Storage } from "@dholliday3/open-memory-core";
 import { describe, expect, it } from "vitest";
 
 /** A valid note for the suite; override any field. */

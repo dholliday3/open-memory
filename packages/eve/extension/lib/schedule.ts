@@ -1,4 +1,4 @@
-import type { LintCheck, LintResult, OpenMemory, Principal } from "@open-memory/core";
+import type { LintCheck, LintResult, OpenMemory, Principal } from "@dholliday3/open-memory-core";
 import { defineSchedule } from "eve/schedules";
 
 export interface LintScheduleOptions {

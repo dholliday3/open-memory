@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { formatResult, loadScenarios, runScenario } from "@open-memory/bench";
+import { formatResult, loadScenarios, runScenario } from "@dholliday3/open-memory-bench";
 import { describe, expect, it } from "vitest";
 import { eveSurface } from "./scenario-surface.js";
 

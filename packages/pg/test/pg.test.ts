@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { fromRoom, isRefusal, openMemory, type Storage } from "@open-memory/core";
+import { fromRoom, isRefusal, openMemory, type Storage } from "@dholliday3/open-memory-core";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { checkSchemaName, migrate, postgres } from "../src/index.js";

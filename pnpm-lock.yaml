@@ -23,7 +23,7 @@ importers:
 
   examples/eve-minimal:
     dependencies:
-      '@open-memory/eve':
+      '@dholliday3/open-memory-eve':
         specifier: workspace:*
         version: link:../../packages/eve
       eve:
@@ -35,10 +35,10 @@ importers:
 
   examples/small-team:
     dependencies:
-      '@open-memory/core':
+      '@dholliday3/open-memory-core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@open-memory/eve':
+      '@dholliday3/open-memory-eve':
         specifier: workspace:*
         version: link:../../packages/eve
       ai:
@@ -57,13 +57,13 @@ importers:
       '@anthropic-ai/sdk':
         specifier: 1.22.0
         version: 1.22.0(zod@4.6.7)
-      '@open-memory/core':
+      '@dholliday3/open-memory-core':
         specifier: workspace:*
         version: link:../core
-      '@open-memory/files':
+      '@dholliday3/open-memory-files':
         specifier: workspace:*
         version: link:../files
-      '@open-memory/pg':
+      '@dholliday3/open-memory-pg':
         specifier: workspace:*
         version: link:../pg
       pg:
@@ -79,13 +79,13 @@ importers:
 
   packages/cli:
     dependencies:
-      '@open-memory/core':
+      '@dholliday3/open-memory-core':
         specifier: workspace:*
         version: link:../core
-      '@open-memory/files':
+      '@dholliday3/open-memory-files':
         specifier: workspace:*
         version: link:../files
-      '@open-memory/pg':
+      '@dholliday3/open-memory-pg':
         specifier: workspace:*
         version: link:../pg
       pg:
@@ -100,20 +100,20 @@ importers:
 
   packages/eve:
     dependencies:
-      '@open-memory/core':
+      '@dholliday3/open-memory-core':
         specifier: workspace:*
         version: link:../core
-      '@open-memory/files':
+      '@dholliday3/open-memory-files':
         specifier: workspace:*
         version: link:../files
-      '@open-memory/pg':
+      '@dholliday3/open-memory-pg':
         specifier: workspace:*
         version: link:../pg
-      '@open-memory/quarry':
+      '@dholliday3/open-memory-quarry':
         specifier: workspace:*
         version: link:../quarry
     devDependencies:
-      '@open-memory/bench':
+      '@dholliday3/open-memory-bench':
         specifier: workspace:*
         version: link:../bench
       '@types/pg':
@@ -131,13 +131,13 @@ importers:
 
   packages/files:
     dependencies:
-      '@open-memory/core':
+      '@dholliday3/open-memory-core':
         specifier: workspace:*
         version: link:../core
 
   packages/pg:
     dependencies:
-      '@open-memory/core':
+      '@dholliday3/open-memory-core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
@@ -150,13 +150,13 @@ importers:
 
   packages/quarry:
     dependencies:
-      '@open-memory/core':
+      '@dholliday3/open-memory-core':
         specifier: workspace:*
         version: link:../core
 
   testing/conformance:
     dependencies:
-      '@open-memory/core':
+      '@dholliday3/open-memory-core':
         specifier: workspace:*
         version: link:../../packages/core
 

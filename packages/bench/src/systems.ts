@@ -1,4 +1,10 @@
-import { type OpenMemory, openMemory, type Principal, type Room, type Storage } from "@open-memory/core";
+import {
+  type OpenMemory,
+  openMemory,
+  type Principal,
+  type Room,
+  type Storage,
+} from "@dholliday3/open-memory-core";
 import type { Context, QaBenchmark } from "./benchmarks.js";
 import type { Model } from "./model.js";
 import { stem } from "./porter.js";

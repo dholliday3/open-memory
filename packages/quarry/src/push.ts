@@ -1,4 +1,4 @@
-import { live, type Note, type OpenMemory, type Person } from "@open-memory/core";
+import { live, type Note, type OpenMemory, type Person } from "@dholliday3/open-memory-core";
 import type { QuarryClient } from "./client.js";
 import { NOTE_URL_PREFIX } from "./plugins.js";
 

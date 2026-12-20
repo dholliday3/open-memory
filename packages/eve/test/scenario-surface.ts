@@ -1,4 +1,4 @@
-import type { Scenario, ScenarioCalls, ScenarioSurface } from "@open-memory/bench";
+import type { Scenario, ScenarioCalls, ScenarioSurface } from "@dholliday3/open-memory-bench";
 import {
   type OpenMemory,
   OpenMemoryError,
@@ -8,7 +8,7 @@ import {
   type RefusalCode,
   type Room,
   type SourceInput,
-} from "@open-memory/core";
+} from "@dholliday3/open-memory-core";
 import { openMemoryProvider, RECALL_ID } from "../extension/lib/provider.js";
 import { slackMembers } from "../extension/lib/slack.js";
 import { caller, fakeSlack, recallContext, slackChannel, slackDm, TEAM, toolsContext, web } from "./fakes.js";

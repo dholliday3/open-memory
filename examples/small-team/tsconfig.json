@@ -8,7 +8,7 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "customConditions": ["@open-memory/source"]
+    "customConditions": ["@dholliday3/open-memory-source"]
   },
   "include": ["agent/**/*.ts", "evals/**/*.ts"]
 }

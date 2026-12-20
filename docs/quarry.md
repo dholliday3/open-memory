@@ -1,4 +1,4 @@
-# Quarry plug-ins (`@open-memory/quarry`)
+# Quarry plug-ins (`@dholliday3/open-memory-quarry`)
 
 With Quarry, the team tier gets three things it can't work out alone:
 
@@ -22,12 +22,12 @@ Everything here fails closed: a Quarry outage, a missing route or a malformed an
 ## Setup
 
 ```ts
-import { openMemory } from "@open-memory/core";
-import { postgres } from "@open-memory/pg";
+import { openMemory } from "@dholliday3/open-memory-core";
+import { postgres } from "@dholliday3/open-memory-pg";
 import pg from "pg";
 import {
   pushNotes, quarryAudience, quarryChanges, quarryClient, quarrySearch, quarrySources, quarryTokens,
-} from "@open-memory/quarry";
+} from "@dholliday3/open-memory-quarry";
 
 const client = quarryClient({
   url: process.env.QUARRY_URL!,

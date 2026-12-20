@@ -1,5 +1,5 @@
 {
-  "name": "@open-memory/quarry",
+  "name": "@dholliday3/open-memory-quarry",
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,7 @@
   "description": "Quarry plug-ins for open-memory: audiences from document ACLs, search, a change feed and notes pushed into Quarry.",
   "exports": {
     ".": {
-      "@open-memory/source": "./src/index.ts",
+      "@dholliday3/open-memory-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }
@@ -22,7 +22,7 @@
     "dist"
   ],
   "dependencies": {
-    "@open-memory/core": "workspace:*"
+    "@dholliday3/open-memory-core": "workspace:*"
   },
   "publishConfig": {
     "access": "public"

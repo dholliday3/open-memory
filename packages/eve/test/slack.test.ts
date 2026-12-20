@@ -1,4 +1,4 @@
-import type { Finding } from "@open-memory/core";
+import type { Finding } from "@dholliday3/open-memory-core";
 import { describe, expect, it, vi } from "vitest";
 import { slackChannelId, slackFindings, slackMembers } from "../extension/lib/runtime.js";
 import { SLACK_TIMEOUT_MS } from "../extension/lib/slack.js";

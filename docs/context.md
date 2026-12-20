@@ -11,7 +11,7 @@ Facts about the systems open-memory plugs into, and the decisions behind it, fro
 5. **One access config with open-connect.** Groups and grants are written once and read by both libraries.
 6. **Two tiers:** a small company (about 5–25 people, permissions matter less) and a bigger one (about 50–200 people, departments and approvals). Both run on one library.
 7. **The name is open-memory.** It sits beside open-connect.
-8. **Drop into an agent (2026-12-19).** `@open-memory/eve` is an eve extension: one mount file and one memory file, on self-hosted eve and on Vercel. See [eve.md](eve.md).
+8. **Drop into an agent (2026-12-19).** `@dholliday3/open-memory-eve` is an eve extension: one mount file and one memory file, on self-hosted eve and on Vercel. See [eve.md](eve.md).
 
 ## eve
 

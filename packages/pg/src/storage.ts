@@ -8,7 +8,7 @@ import {
   type SourceRef,
   type Storage,
   terms,
-} from "@open-memory/core";
+} from "@dholliday3/open-memory-core";
 import type { Pool, PoolClient } from "pg";
 import { checkSchemaName } from "./schema.js";
 
