@@ -42,9 +42,11 @@ That's all an agent writes. The extension brings the notes tools and skill, and 
 
 ## The idea in one example
 
+Without eve, the library is one package: `pnpm add @dholliday3/open-memory` (and `pg` for Postgres storage). Its subpaths are `/files`, `/pg` and `/quarry`, and it brings the `open-memory` CLI.
+
 ```ts
-import { openMemory } from "@dholliday3/open-memory-core";
-import { files } from "@dholliday3/open-memory-files";
+import { openMemory } from "@dholliday3/open-memory";
+import { files } from "@dholliday3/open-memory/files";
 
 export const memory = openMemory({
   storage: files({ dir: "./memory", git: true }),

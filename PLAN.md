@@ -49,13 +49,17 @@ It runs on plain files for a small company and on Postgres plus Quarry for a big
 ## 3. Repository layout
 
 ```
-packages/core        note format, operations, permission rules, index, log, lint logic,
+packages/open-memory published as @dholliday3/open-memory: re-exports core, with subpaths ./files, ./pg
+                     and ./quarry, and the open-memory CLI; the build copies the private packages it uses
+                     into its dist/_internal (scripts/bundle-internal.mjs)
+packages/eve         published as @dholliday3/open-memory-eve: an eve extension (memory provider, tools,
+                     skill, schedules; low-level API at ./runtime); imports only @dholliday3/open-memory
+packages/core        private: note format, operations, permission rules, index, log, lint logic,
                      the storage/search/audience/changes interfaces, in-memory storage for tests
-packages/files       file storage in a git repository + grep search
-packages/pg          Postgres storage, migrations, full-text search
-packages/quarry      Quarry plug-ins: audienceOf, search, changes; push notes into Quarry
-packages/eve         an eve extension: memory provider, tools, skill, schedules; low-level API at ./runtime
-packages/cli         open-memory lint | index | migrate | check
+packages/files       private: file storage in a git repository + grep search
+packages/pg          private: Postgres storage, migrations, full-text search
+packages/quarry      private: Quarry plug-ins: audienceOf, search, changes; push notes into Quarry
+packages/cli         private: open-memory lint | index | migrate | check
 packages/embeddings  optional hybrid search (Postgres full-text + pgvector); built only if M9 shows it pays
 packages/bench       private: scenario runner, benchmark adapters, baselines, OrgBench generator, judges
 testing/             fixtures: rooms, groups, a fake Quarry, a fake Slack members API, a scripted model
@@ -63,7 +67,7 @@ testing/scenarios    the scenario library (YAML), shared by tests, end-to-end ru
 examples/small-team  a git folder of notes, used by the eve example
 ```
 
-The published package `open-memory` re-exports `core`, with subpaths `open-memory/files`, `/pg`, `/quarry` and `/eve`.
+Two packages are published: `@dholliday3/open-memory` (the library and the CLI) and `@dholliday3/open-memory-eve` (the eve extension). The rest are private workspace packages; `scripts/check-pack.mjs` fails CI if a published package would need one.
 
 **Tooling:**
 - pnpm workspace, strict TypeScript, Vitest.
@@ -74,8 +78,8 @@ The published package `open-memory` re-exports `core`, with subpaths `open-memor
 ## 4. Public API
 
 ```ts
-import { openMemory } from "open-memory";
-import { files } from "open-memory/files";
+import { openMemory } from "@dholliday3/open-memory";
+import { files } from "@dholliday3/open-memory/files";
 
 export const memory = openMemory({
   storage: files({ dir: "./memory", git: true }),   // or postgres(pool, { schema: "open_memory" })

@@ -51,6 +51,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
+      - name: Published packages need no private package
+        run: node scripts/check-pack.mjs
       - name: The minimal agent builds with no env vars, then writes and recalls notes on Postgres, direct and through PgBouncer
         working-directory: examples/eve-minimal
         run: |

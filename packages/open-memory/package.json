@@ -1,0 +1,74 @@
+{
+  "name": "@dholliday3/open-memory",
+  "version": "0.1.0",
+  "description": "Memory as notes for AI agents: written on purpose, with sources, read only by the people and rooms allowed.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "@dholliday3/open-memory-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./files": {
+      "@dholliday3/open-memory-source": "./src/files.ts",
+      "types": "./dist/files.d.ts",
+      "default": "./dist/files.js"
+    },
+    "./pg": {
+      "@dholliday3/open-memory-source": "./src/pg.ts",
+      "types": "./dist/pg.d.ts",
+      "default": "./dist/pg.js"
+    },
+    "./quarry": {
+      "@dholliday3/open-memory-source": "./src/quarry.ts",
+      "types": "./dist/quarry.d.ts",
+      "default": "./dist/quarry.js"
+    },
+    "./_internal/*": "./dist/_internal/*"
+  },
+  "bin": {
+    "open-memory": "./dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "yaml": "2.9.1"
+  },
+  "peerDependencies": {
+    "@types/pg": "^8.0.0",
+    "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/pg": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@dholliday3/open-memory-cli": "workspace:*",
+    "@dholliday3/open-memory-core": "workspace:*",
+    "@dholliday3/open-memory-files": "workspace:*",
+    "@dholliday3/open-memory-pg": "workspace:*",
+    "@dholliday3/open-memory-quarry": "workspace:*",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dholliday3/open-memory.git",
+    "directory": "packages/open-memory"
+  },
+  "homepage": "https://github.com/dholliday3/open-memory#readme",
+  "bugs": "https://github.com/dholliday3/open-memory/issues",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepublishOnly": "pnpm -w run build"
+  }
+}

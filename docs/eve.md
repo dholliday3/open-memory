@@ -52,7 +52,7 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `pool` | none | A `pg` `Pool` you already have, instead of `databaseUrl` |
 | `poolMax` | 3 | Connections in the pool made from `databaseUrl`, per process |
 | `schema` | `open_memory` | The Postgres schema |
-| `migrate` | `true` | Create or upgrade the tables on first use. Set `false` when the database role can't create schemas, and run `npx @dholliday3/open-memory-cli migrate` as a deploy step instead |
+| `migrate` | `true` | Create or upgrade the tables on first use. Set `false` when the database role can't create schemas, and run `npx @dholliday3/open-memory migrate` as a deploy step instead |
 | `dir` | none | The small tier's folder of Markdown notes, instead of Postgres. Self-hosted only, on a persistent volume (see below) |
 | `storage` | none | Any other `Storage`, for tests |
 | `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. Left out while the token is unset |
@@ -179,7 +179,7 @@ Your ORM only has to stay out of that schema:
 
   With `open_memory` in the filter, `drizzle-kit push` asks to delete the schema and its tables. `tablesFilter` isn't needed: open-memory puts nothing in your schemas.
 
-Either migration can run first: the ORM's, or open-memory's (on first use, or `npx @dholliday3/open-memory-cli migrate` as a deploy step). The [harness](https://github.com/dholliday3/open-inbox/tree/main/harness) checks all of this with a Prisma app and a Drizzle app on eve 1.0.0, 1.20.0 and the newest release, directly and through PgBouncer in transaction mode: both orders, then `prisma migrate status` and `migrate diff`, and `drizzle-kit generate`, `check`, `push` and `pull`, find nothing to change in open-memory's tables.
+Either migration can run first: the ORM's, or open-memory's (on first use, or `npx @dholliday3/open-memory migrate` as a deploy step). The [harness](https://github.com/dholliday3/open-inbox/tree/main/harness) checks all of this with a Prisma app and a Drizzle app on eve 1.0.0, 1.20.0 and the newest release, directly and through PgBouncer in transaction mode: both orders, then `prisma migrate status` and `migrate diff`, and `drizzle-kit generate`, `check`, `push` and `pull`, find nothing to change in open-memory's tables.
 
 ## What isn't covered
 

@@ -1,5 +1,6 @@
 {
   "name": "@dholliday3/open-memory-files",
+  "private": true,
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -8,8 +9,6 @@
     "url": "git+https://github.com/dholliday3/open-memory.git",
     "directory": "packages/files"
   },
-  "homepage": "https://github.com/dholliday3/open-memory#readme",
-  "bugs": "https://github.com/dholliday3/open-memory/issues",
   "exports": {
     ".": {
       "@dholliday3/open-memory-source": "./src/index.ts",
@@ -17,16 +16,7 @@
       "default": "./dist/index.js"
     }
   },
-  "files": [
-    "dist"
-  ],
   "dependencies": {
     "@dholliday3/open-memory-core": "workspace:*"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
-  "scripts": {
-    "prepublishOnly": "pnpm -w run build"
   }
 }

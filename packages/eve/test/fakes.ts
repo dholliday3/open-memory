@@ -1,4 +1,4 @@
-import { fromRoom, memoryStorage, type OpenMemoryOptions, openMemory } from "@dholliday3/open-memory-core";
+import { fromRoom, memoryStorage, type OpenMemoryOptions, openMemory } from "@dholliday3/open-memory";
 
 /** Slack user ids, as eve reports them in `session.auth.current.attributes.user_id`. */
 export const people = {
