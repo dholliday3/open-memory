@@ -1,4 +1,4 @@
-import { fromRoom } from "@dholliday3/open-memory-core";
+import { fromRoom } from "@dholliday3/open-memory";
 import memory from "@dholliday3/open-memory-eve";
 import { people } from "#lib/team.js";
 

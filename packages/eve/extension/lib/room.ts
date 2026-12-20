@@ -1,4 +1,4 @@
-import { type Person, type Principal, type Room, roomKey } from "@dholliday3/open-memory-core";
+import { type Person, type Principal, type Room, roomKey } from "@dholliday3/open-memory";
 
 /** The caller as eve's session reports it (`session.auth.current`). Only trusted channel data. */
 export interface Caller {

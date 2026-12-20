@@ -12,7 +12,7 @@
     "eval": "eve eval"
   },
   "dependencies": {
-    "@dholliday3/open-memory-core": "workspace:*",
+    "@dholliday3/open-memory": "workspace:*",
     "@dholliday3/open-memory-eve": "workspace:*",
     "ai": "7.1.4",
     "eve": "1.0.0"

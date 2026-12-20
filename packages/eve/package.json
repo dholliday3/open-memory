@@ -62,10 +62,7 @@
     "prepublishOnly": "pnpm -w run build"
   },
   "dependencies": {
-    "@dholliday3/open-memory-core": "workspace:*",
-    "@dholliday3/open-memory-files": "workspace:*",
-    "@dholliday3/open-memory-pg": "workspace:*",
-    "@dholliday3/open-memory-quarry": "workspace:*"
+    "@dholliday3/open-memory": "workspace:*"
   },
   "peerDependencies": {
     "eve": "*",

@@ -1,5 +1,5 @@
-import type { OpenMemory, OpenMemoryOptions, Storage } from "@dholliday3/open-memory-core";
-import type { NotePusher } from "@dholliday3/open-memory-quarry";
+import type { OpenMemory, OpenMemoryOptions, Storage } from "@dholliday3/open-memory";
+import type { NotePusher } from "@dholliday3/open-memory/quarry";
 import type { Pool } from "pg";
 import type { SlackProposals } from "./proposals.js";
 import type { OpenMemoryProviderOptions } from "./provider.js";
@@ -13,7 +13,7 @@ export interface MemoryExtensionConfig extends Omit<OpenMemoryOptions, "storage"
   poolMax?: number | undefined;
   /** The Postgres schema. Default `open_memory`. */
   schema?: string | undefined;
-  /** Create or upgrade the tables on first use. Default true. Turn off if a deploy step runs `npx @dholliday3/open-memory-cli migrate`. */
+  /** Create or upgrade the tables on first use. Default true. Turn off if a deploy step runs `npx @dholliday3/open-memory migrate`. */
   migrate?: boolean | undefined;
   /** The small tier's folder of Markdown notes, instead of Postgres. Self-hosted only, on a persistent volume. */
   dir?: string | undefined;

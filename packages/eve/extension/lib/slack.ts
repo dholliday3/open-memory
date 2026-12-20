@@ -1,4 +1,4 @@
-import type { Finding, MembersResolver, Person, RoomMember } from "@dholliday3/open-memory-core";
+import type { Finding, MembersResolver, Person, RoomMember } from "@dholliday3/open-memory";
 import type { Caller } from "./room.js";
 
 export interface SlackOptions {

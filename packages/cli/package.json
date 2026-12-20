@@ -1,5 +1,6 @@
 {
   "name": "@dholliday3/open-memory-cli",
+  "private": true,
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -8,8 +9,6 @@
     "url": "git+https://github.com/dholliday3/open-memory.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/dholliday3/open-memory#readme",
-  "bugs": "https://github.com/dholliday3/open-memory/issues",
   "exports": {
     ".": {
       "@dholliday3/open-memory-source": "./src/index.ts",
@@ -20,19 +19,10 @@
   "bin": {
     "open-memory": "./dist/bin.js"
   },
-  "files": [
-    "dist"
-  ],
   "dependencies": {
     "@dholliday3/open-memory-core": "workspace:*",
     "@dholliday3/open-memory-files": "workspace:*",
     "@dholliday3/open-memory-pg": "workspace:*",
     "pg": "8.23.1"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
-  "scripts": {
-    "prepublishOnly": "pnpm -w run build"
   }
 }

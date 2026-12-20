@@ -8,5 +8,5 @@
     "sourceMap": false
   },
   "include": ["extension"],
-  "references": [{ "path": "../core" }, { "path": "../files" }, { "path": "../pg" }, { "path": "../quarry" }]
+  "references": [{ "path": "../open-memory" }]
 }

@@ -7,7 +7,7 @@ import {
   type Room,
   type Scope,
   type SourceInput,
-} from "@dholliday3/open-memory-core";
+} from "@dholliday3/open-memory";
 import type { MemoryProvider, MemoryScope, MemoryToolSet } from "eve/memory";
 import { defineMemoryProvider } from "eve/memory";
 import { defineTool } from "eve/tools";

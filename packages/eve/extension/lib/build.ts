@@ -3,9 +3,9 @@ import {
   OpenMemoryError,
   type OpenMemoryOptions,
   openMemory,
-} from "@dholliday3/open-memory-core";
-import { files } from "@dholliday3/open-memory-files";
-import { migrate, postgres } from "@dholliday3/open-memory-pg";
+} from "@dholliday3/open-memory";
+import { files } from "@dholliday3/open-memory/files";
+import { migrate, postgres } from "@dholliday3/open-memory/pg";
 import {
   pushNotes,
   quarryAudience,
@@ -14,7 +14,7 @@ import {
   quarrySearch,
   quarrySources,
   quarryTokens,
-} from "@dholliday3/open-memory-quarry";
+} from "@dholliday3/open-memory/quarry";
 import pg from "pg";
 import type { Built, MemoryExtensionConfig } from "./config.js";
 import { slackProposals } from "./proposals.js";

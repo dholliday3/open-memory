@@ -53,7 +53,7 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 | `models` | none | `{ assist?: Assistant }` for the model-assisted steps |
 | `clock`, `ids`, `logger`, `tracer` | system clock, slug plus 6 random hex characters, silent, none | For tests and for your own logging and tracing |
 
-### File storage (`@dholliday3/open-memory-files`)
+### File storage (`@dholliday3/open-memory/files`)
 
 `files({ dir, git?, logger?, lockWaitMs? })` keeps notes in a folder that people can read and edit. It needs one writable folder that outlives deploys and is shared by every process: a self-hosted agent on a persistent volume. It doesn't work on Vercel, where each instance has its own short-lived disk; use Postgres there.
 
@@ -82,13 +82,13 @@ A file the library can't read is left out of every read, kept untouched, and rep
 
 **Two things to know.** Anyone who can write to the memory folder can change who may read a note, because the audience is in the file; treat write access to the folder as admin access. And with `git: true`, forgetting a note removes its file and versions from the folder, but git history still has them; rewrite history if a note must be gone for good.
 
-### Postgres storage (`@dholliday3/open-memory-pg`)
+### Postgres storage (`@dholliday3/open-memory/pg`)
 
 `postgres(pool, { schema? })` keeps notes in Postgres. `pool` is a `pg` `Pool`. Create or upgrade the tables first, once per deploy:
 
 ```sh
-DATABASE_URL=postgres://... npx @dholliday3/open-memory-cli migrate            # schema open_memory
-DATABASE_URL=postgres://... npx @dholliday3/open-memory-cli migrate --schema team_memory
+DATABASE_URL=postgres://... npx @dholliday3/open-memory migrate            # schema open_memory
+DATABASE_URL=postgres://... npx @dholliday3/open-memory migrate --schema team_memory
 ```
 
 or from code, `await migrate(pool, { schema })`. The eve extension does this on first use, so it needs no deploy step. Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows unless `allowNewer: true` (the extension sets it, so a rolled-back deploy keeps working; migrations only add). Run it again after every upgrade: version 2 adds what search needs for `all:` audience tokens, and search fails on a schema without it.
@@ -150,8 +150,8 @@ Groups are read again on every call, so taking someone out of `dept-sales` takes
 Lint reads every note, so only an app principal can run it; treat it as an admin job. Run it on a schedule: `await memory.lint({ principal: { id: "lint", email: "lint@example.com", kind: "app" } })`, or from the CLI:
 
 ```sh
-npx @dholliday3/open-memory-cli lint                          # reads ./open-memory.config.ts (or .js, .mjs)
-npx @dholliday3/open-memory-cli lint --config ops/memory.config.ts --check stale --json
+npx @dholliday3/open-memory lint                          # reads ./open-memory.config.ts (or .js, .mjs)
+npx @dholliday3/open-memory lint --config ops/memory.config.ts --check stale --json
 ```
 
 The config file's default export is your `openMemory` options, or a function returning them; it may also export `close()`, called afterwards even when lint fails, for example to end a Postgres pool. The command prints each finding and exits 1 when there are any, 2 when the config or arguments are wrong.
@@ -170,7 +170,7 @@ Everything else (contradictions, duplicates to merge, several notes about one en
 | `index.keys` | title, tags and entities from the front matter | Extra text indexed with each note. With `models.assist`, key facts are added to the index entry (LongMemEval's fact-augmented keys, +9.4% recall@k), without changing the note |
 | `index.contextualPrefix` | `false` until measured | Prepend a short line of context to each indexed note (Anthropic's contextual retrieval) |
 
-### Quarry plug-ins (`@dholliday3/open-memory-quarry`)
+### Quarry plug-ins (`@dholliday3/open-memory/quarry`)
 
 `quarryAudience`, `quarryTokens`, `quarrySearch`, `quarryChanges`, `quarrySources` and `pushNotes`, over one `quarryClient`. Their options, setup and the Quarry routes they need are in [quarry.md](quarry.md).
 

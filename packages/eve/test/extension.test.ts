@@ -1,4 +1,4 @@
-import { memoryStorage } from "@dholliday3/open-memory-core";
+import { memoryStorage } from "@dholliday3/open-memory";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { databaseUrl } from "../../pg/test/helpers.js";
