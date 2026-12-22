@@ -71,7 +71,7 @@ export function quarryAudience(client: QuarryClient, options: QuarryAudienceOpti
       const through = tokens.filter((t) => held.has(t));
       return [...new Set([...tokens, ...through.map((t) => `all:${JSON.stringify([t, me].sort())}`)])];
     }
-    // Quarry can't say which tokens the writer holds (no /v1/me/acl yet): the writer reads it, as of now.
+    // Quarry can't say which tokens the writer holds (/v1/me/acl failed): the writer reads it, as of now.
     return [...new Set([...tokens, me])];
   };
   return {

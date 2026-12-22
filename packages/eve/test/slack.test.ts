@@ -147,7 +147,7 @@ describe("slackFindings", () => {
     check: "stale",
     owner,
     noteIds: ["n1"],
-    message: "A source changed since this was written.",
+    message: '"<!channel> plan" cites a source that changed.',
   });
 
   it("DMs the owner by their Slack id", async () => {
@@ -155,7 +155,8 @@ describe("slackFindings", () => {
     await slackFindings({ token: "x", fetch: slack.fetch, people })(finding("user:ana@acme.test"));
     const sent = slack.calls.find((c) => c.method === "chat.postMessage");
     expect(sent?.params.channel).toBe("U0ANA");
-    expect(sent?.params.text).toContain("A source changed");
+    // The message quotes note titles, which mustn't ping anyone.
+    expect(sent?.params.text).toContain('"&lt;!channel&gt; plan" cites a source that changed');
   });
 
   it("throws for an owner it can't reach, so lint reports the finding again", async () => {

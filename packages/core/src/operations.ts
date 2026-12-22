@@ -116,6 +116,8 @@ export interface RecalledNote {
   text: string;
   stale: boolean;
   untrusted: boolean;
+  /** Set when `text` holds only the start of the note, which was too long for `recall.budget`. */
+  cut?: true;
 }
 
 export interface RecallResult {
@@ -509,7 +511,7 @@ export class Operations {
     const out = await hook(structuredClone(note), { principal, room });
     if (out instanceof Error) throw out;
     const result = structuredClone(note);
-    if (typeof out?.title === "string" && out.title.trim()) result.title = out.title;
+    if (typeof out?.title === "string" && out.title.trim()) result.title = oneLine(out.title);
     if (typeof out?.body === "string") result.body = out.body;
     if (Array.isArray(out?.tags)) result.tags = out.tags.filter((t) => typeof t === "string");
     if (typeof out?.entity === "string") result.entity = out.entity;
@@ -632,7 +634,7 @@ export class Operations {
       const now = this.now();
       let note: Note = {
         id: await this.newId(input.title),
-        title: input.title.trim(),
+        title: oneLine(input.title),
         scope: placed.scope,
         audience: placed.audience,
         owner: userToken(principal.email),
@@ -756,7 +758,7 @@ export class Operations {
         let fresh: Note = {
           ...structuredClone(old),
           id: await this.newId(input.title ?? old.title),
-          title: (input.title ?? old.title).trim(),
+          title: oneLine(input.title ?? old.title),
           body: input.body ?? old.body,
           scope,
           audience,
@@ -812,7 +814,7 @@ export class Operations {
       );
       let next: Note = {
         ...structuredClone(old),
-        title: (input.title ?? old.title).trim(),
+        title: oneLine(input.title ?? old.title),
         body: input.body ?? old.body,
         sources: [
           ...old.sources.map((s) => citedAgain(s, again.get(s.uri))),
@@ -1026,7 +1028,7 @@ export class Operations {
         await this.closeProposals(note.id, principal, "Left pending after the note was decided.");
         pending = [];
       }
-      const same = pending.find((p) => p.targetScope === target && p.proposedBy === actorOf(principal));
+      const same = pending.find((p) => p.targetScope === target && proposedBy(p, principal));
       if (same && same.noteVersion === note.version) return same;
       if (pending.length > 0 && !same)
         throw new OpenMemoryError(
@@ -1063,6 +1065,7 @@ export class Operations {
             noteId: note.id,
             targetScope: target,
             proposedBy: actorOf(principal),
+            proposedFor: userToken(principal.email),
             proposedAt: now,
             noteVersion: note.version + (note.status === "proposed" ? 0 : 1),
           };
@@ -1111,7 +1114,8 @@ export class Operations {
         typeof input.proposalId === "string"
           ? await this.config.storage.getProposal(input.proposalId)
           : undefined;
-      const withdrawing = input.decision === "reject" && proposal?.proposedBy === actorOf(principal);
+      const withdrawing =
+        input.decision === "reject" && proposal !== undefined && proposedBy(proposal, principal);
       if (!proposal || !(withdrawing || (await this.mayDecide(principal, access, proposal.targetScope))))
         throw new Refusal(
           proposal ? "not_granted" : "not_found",
@@ -1136,7 +1140,11 @@ export class Operations {
         );
       if (input.noteVersion !== undefined && !Number.isInteger(input.noteVersion))
         throw new OpenMemoryError("bad_request", "noteVersion must be a whole number.", ["noteVersion"]);
+      // An approval that stopped after saving the note: it's shared, and only the record of it is missing.
+      const shared =
+        input.decision === "approve" && note.status !== "proposed" && note.scope === proposal.targetScope;
       if (
+        !shared &&
         input.decision === "approve" &&
         input.noteVersion !== undefined &&
         note.version !== input.noteVersion
@@ -1146,6 +1154,7 @@ export class Operations {
           "The note changed since you saw it. Read the proposal again and decide again.",
         );
       if (
+        !shared &&
         input.decision === "approve" &&
         proposal.noteVersion !== undefined &&
         note.version !== proposal.noteVersion
@@ -1156,7 +1165,8 @@ export class Operations {
         );
       const now = this.now();
       let next: Note;
-      if (input.decision === "approve") {
+      if (shared) next = note;
+      else if (input.decision === "approve") {
         const ceiling = await this.ceiling(access, principal, room, note);
         if (
           ceiling === "unknown" ||
@@ -1188,7 +1198,7 @@ export class Operations {
           status: note.status === "proposed" ? "approved" : note.status,
           version: note.version + 1,
         };
-      if (!(await this.config.storage.update(next, note.version)))
+      if (!shared && !(await this.config.storage.update(next, note.version)))
         throw new Refusal(
           "stale_version",
           "The note changed just now. Read the proposal again and decide again.",
@@ -1231,14 +1241,13 @@ export class Operations {
     return this.run("proposals", principal, async () => {
       const access = new Access(this.config);
       const room: Room = { kind: "dm", principal };
-      const me = actorOf(principal);
       const toDecide: PendingProposal[] = [];
       const mine: PendingProposal[] = [];
       for (const proposal of await this.config.storage.listProposals()) {
         if (proposal.decision !== undefined) continue;
         const note = await this.config.storage.get(proposal.noteId);
         if (note?.status !== "proposed" || note.supersededBy) continue;
-        if (proposal.proposedBy === me && canRead(note.audience, [await access.tokensOf(principal)]))
+        if (proposedBy(proposal, principal) && canRead(note.audience, [await access.tokensOf(principal)]))
           mine.push({ proposal, note });
         else if (await this.mayDecide(principal, access, proposal.targetScope)) {
           const ceiling = await this.ceiling(access, principal, room, note);
@@ -1315,7 +1324,7 @@ export class Operations {
       const deciders: Principal[] = [];
       for (const [id, person] of this.config.peopleList) {
         const who: Principal = { id, email: person.email, kind: "user" };
-        if (actorOf(who) === proposal.proposedBy) continue;
+        if (proposedBy(proposal, who)) continue;
         if (!(await this.mayDecide(who, access, proposal.targetScope))) continue;
         const ceiling = await this.ceiling(access, who, { kind: "dm", principal: who }, note);
         if (ceiling !== "unknown" && (await this.within(access, ceiling, [userToken(who.email)], true)))
@@ -1394,7 +1403,8 @@ export class Operations {
           )
             gone.push(older);
       }
-      for (const n of gone) {
+      // Oldest first: if it stops half way, the current note is still there to forget again.
+      for (const n of gone.reverse()) {
         await this.closeProposals(n.id, principal, "The note was forgotten.");
         await this.config.storage.delete(n.id);
         await this.log({
@@ -1531,7 +1541,10 @@ export class Operations {
       const pinned = c.visible.filter((n) => n.pinned);
       const seen = new Set<string>();
       const pool: RankCandidate[] = [];
-      for (const cand of [...c.hits.slice(0, k), ...pinned.map((note) => ({ note, score: 0 }))])
+      // With no words to search for, the hits are every note in no useful order: rank them all, then cut.
+      const searched = (input.query ?? "").trim() !== "";
+      const hits = searched ? c.hits.slice(0, k) : c.hits;
+      for (const cand of [...hits, ...pinned.map((note) => ({ note, score: 0 }))])
         if (!seen.has(cand.note.id)) {
           seen.add(cand.note.id);
           pool.push(cand);
@@ -1563,14 +1576,23 @@ export class Operations {
         return true;
       });
       if (added > 0) await this.hookOverride(principal, undefined, "ranker added notes", added, "rank");
-      ranked = [...ranked.filter((r) => r.note.pinned), ...ranked.filter((r) => !r.note.pinned)];
+      ranked = [...ranked.filter((r) => r.note.pinned), ...ranked.filter((r) => !r.note.pinned).slice(0, k)];
       const format = this.config.recall.format ?? defaultFormat;
       const notes: RecalledNote[] = [];
       let used = 0;
       let omitted = 0;
       for (const { note } of ranked) {
         const original = c.visible.find((n) => n.id === note.id) as Note;
-        const text = format(structuredClone(original));
+        let text = format(structuredClone(original));
+        // The first note is cut to fit rather than dropped: one near write.maxNoteChars never fits whole.
+        const over = text.length - this.config.recall.budget;
+        let cut = false;
+        if (notes.length === 0 && over > 0) {
+          const body = original.body.trim();
+          const kept = body.length - over - CUT_SHORT.length;
+          cut = kept > 0;
+          if (cut) text = format({ ...structuredClone(original), body: cutTo(body, kept) });
+        }
         if (used + text.length > this.config.recall.budget) {
           omitted++;
           continue;
@@ -1581,6 +1603,7 @@ export class Operations {
           text,
           stale: original.status === "stale",
           untrusted: original.sources.some((s) => s.untrusted === true),
+          ...(cut ? { cut } : {}),
         });
       }
       const index = renderIndex(buildIndex(c.visible), this.config.recall.alwaysLoaded);
@@ -1620,6 +1643,21 @@ function citedAgain(old: SourceRef, next: SourceRef | undefined): SourceRef {
   const changed = old.seen !== undefined && next.seen !== undefined && old.seen !== next.seen;
   if (old.excerpt === undefined || next.excerpt !== undefined || changed) return next;
   return { ...next, excerpt: old.excerpt };
+}
+
+const CUT_SHORT = "\n\n(Cut to fit. Search for this note to read all of it.)";
+/** The start of a body, never ending inside an emoji. */
+const cutTo = (body: string, chars: number) =>
+  body.slice(0, chars).replace(/[\uD800-\uDBFF]$/, "") + CUT_SHORT;
+
+/** A line break in a title would add lines of its own to the index everyone's agent reads. */
+const oneLine = (title: string) => title.replace(/\s+/g, " ").trim();
+
+/** Whether this person proposed it. An agent's name is the same for everyone it acts for, so it isn't enough. */
+function proposedBy(p: Proposal, principal: Principal): boolean {
+  return p.proposedFor !== undefined
+    ? p.proposedFor === userToken(principal.email)
+    : p.proposedBy === actorOf(principal);
 }
 
 function safeFilter(filter: (note: Note, room: Room) => boolean, note: Note, room: Room): boolean {
@@ -1679,7 +1717,7 @@ function renderIndex(scopes: IndexResult["scopes"], limit: { lines: number; byte
     let full = false;
     for (const e of entries) {
       const marks = [e.pinned ? "pinned" : "", e.stale ? "stale" : ""].filter(Boolean).join(", ");
-      if (!push(`- ${e.title} (${e.id}${marks ? `; ${marks}` : ""})`)) {
+      if (!push(`- ${oneLine(e.title)} (${e.id}${marks ? `; ${marks}` : ""})`)) {
         full = true;
         break;
       }

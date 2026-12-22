@@ -2,6 +2,7 @@ import { access } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  LINT_CHECKS,
   type LintCheck,
   type OpenMemoryOptions,
   openMemory,
@@ -25,14 +26,6 @@ const USAGE = `usage: open-memory <command>
                               ./open-memory.config.ts, .js or .mjs); exits 1 when it finds something`;
 
 const LINT_PRINCIPAL: Principal = { id: "cli", email: "lint@open-memory.invalid", kind: "app" };
-const CHECKS: readonly LintCheck[] = [
-  "stale",
-  "contradictions",
-  "duplicates",
-  "orphans",
-  "oversize",
-  "entity-split",
-];
 
 /** Runs a CLI command and returns the exit code. */
 export async function main(
@@ -158,10 +151,10 @@ async function lint(args: string[], io: Io): Promise<number> {
     const a = args[i];
     if (a === "--json") json = true;
     else if (a === "--config" && args[i + 1] !== undefined) file = args[++i];
-    else if (a === "--check" && CHECKS.includes(args[i + 1] as LintCheck))
+    else if (a === "--check" && LINT_CHECKS.includes(args[i + 1] as LintCheck))
       checks.push(args[++i] as LintCheck);
     else {
-      io.err(a === "--check" ? `--check takes one of ${CHECKS.join(", ")}.\n${usage}` : usage);
+      io.err(a === "--check" ? `--check takes one of ${LINT_CHECKS.join(", ")}.\n${usage}` : usage);
       return 2;
     }
   }

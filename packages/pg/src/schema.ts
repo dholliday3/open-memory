@@ -167,6 +167,11 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
       create index notes_search on $s.notes using gin (search);
     `,
   },
+  {
+    version: 4,
+    name: "the person a proposal was made for",
+    sql: `alter table $s.proposals add column proposed_for text;`,
+  },
 ];
 
 /** unmeasured: how long one migration may run. */

@@ -38,6 +38,7 @@ export {
   DEFAULTS,
   type DirectScope,
   type Grants,
+  LINT_CHECKS,
   type OpenMemoryOptions,
   type Person,
   type RankWeights,

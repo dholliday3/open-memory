@@ -50,6 +50,8 @@ jobs:
       - run: pnpm type-check
       - run: pnpm lint
       - run: pnpm test
+      - name: Postgres storage through PgBouncer
+        run: OPEN_MEMORY_TEST_DATABASE_URL=$OPEN_MEMORY_TEST_POOLER_URL pnpm vitest run packages/pg
       - run: pnpm build
       - name: Published packages need no private package
         run: node scripts/check-pack.mjs
@@ -70,3 +72,35 @@ jobs:
           node packages/bench/dist/bin.js run leak --seeds 3 --out /tmp/gate
           node packages/bench/dist/bin.js run orgbench --split dev --seeds 3 --out /tmp/gate
           node packages/bench/dist/bin.js gate /tmp/gate/*.json --require scenarios,leak,orgbench
+
+  quarry:
+    name: a real Quarry
+    runs-on: ubuntu-latest
+    env:
+      QUARRY_ADMIN_TOKEN: local_admin_token_for_open_memory_check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: dholliday3/quarry
+          path: quarry
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: quarry/go.mod
+          cache-dependency-path: quarry/go.sum
+      - run: pnpm install --frozen-lockfile
+      - name: Build and start Quarry on SQLite
+        run: |
+          (cd quarry && go build -o /tmp/quarry-bin ./cmd/quarry)
+          QUARRY_DATABASE_URL=sqlite:///tmp/quarry.db nohup /tmp/quarry-bin serve > /tmp/quarry.log 2>&1 &
+          curl -s --retry 60 --retry-delay 2 --retry-connrefused -o /dev/null http://127.0.0.1:7700/
+      - name: Notes pushed, searched, cited and marked stale through Quarry's own routes
+        run: |
+          OPEN_MEMORY_QUARRY_URL=http://127.0.0.1:7700 OPEN_MEMORY_QUARRY_ADMIN_TOKEN=$QUARRY_ADMIN_TOKEN \
+            pnpm vitest run packages/quarry/test/live-quarry.test.ts || { cat /tmp/quarry.log; exit 1; }

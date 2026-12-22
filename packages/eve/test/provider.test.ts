@@ -346,6 +346,19 @@ describe("eve provider: tools", () => {
     expect(forced.written).toBe(true);
   });
 
+  it("gives no version with a note cut to fit, so its end can't be edited away unread", async () => {
+    const { provider } = setup();
+    const tools = await toolsFor(provider, ana, slackDm());
+    const body = `${"step ".repeat(4980)}Never wire before Friday.`;
+    const { note } = await call(tools.write, { title: "Close runbook", body });
+    const cut = await provider.recall["turn.started"](recallContext(ana, slackDm(), "close runbook"));
+    const content = cut?.messages?.[0]?.content;
+    expect(content).toContain(`<note id="${note.id}">`);
+    expect(content).not.toContain("Never wire");
+    const found = (await call(tools.search, { query: "close runbook" })).notes[0];
+    expect(found).toMatchObject({ version: 1, body });
+  });
+
   it("refuses an edit made from text that has changed since, and answers a retried edit the same", async () => {
     const { provider } = setup({ C0STAFF: ["U0ANA", "U0BOB"] });
     const room = slackChannel("C0STAFF", "public");

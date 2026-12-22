@@ -198,6 +198,24 @@ describe("@dholliday3/open-memory-eve as an extension", () => {
     expect(q.requests.some((r) => r.path === "/v1/search")).toBe(false);
   });
 
+  it("fails the changes schedule when Quarry's feed can't be read, and logs without a logger set", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const q = fakeQuarry();
+      const { changes } = await mount({
+        tier: "team",
+        storage: memoryStorage(),
+        people,
+        quarry: { url: "https://quarry.test", token: "wrong", fetch: q.fetch },
+      });
+      // biome-ignore lint/suspicious/noExplicitAny: the run handler ignores its arguments
+      await expect((changes.run as any)({})).rejects.toThrow(/change feed.*401/);
+      expect(warn.mock.calls.flat().join(" ")).toContain("changes feed failed");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("refuses to build proposal cards without the Slack workspace id", async () => {
     const error = vi.fn();
     const { notesProvider } = await mount({

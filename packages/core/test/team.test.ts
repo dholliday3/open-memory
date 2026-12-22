@@ -102,6 +102,26 @@ describe("team tier: departments", () => {
     expect(hits).toHaveLength(0);
   });
 
+  it("finishes an approval that stopped after the note was shared, when it's tried again", async () => {
+    const storage = memoryStorage();
+    const { memory } = teamMemory({ storage });
+    const note = await personalNote(memory, riley, "Annual pricing discount");
+    const proposal = await memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" });
+    const approval = {
+      principal: sam,
+      proposalId: proposal.id,
+      decision: "approve" as const,
+      noteVersion: proposal.noteVersion,
+    };
+    const save = storage.updateProposal;
+    storage.updateProposal = () => Promise.reject(new Error("connection lost"));
+    await expect(memory.decide(approval)).rejects.toThrow("connection lost");
+    storage.updateProposal = save;
+    expect((await memory.decide(approval)).note.scope).toBe("department:sales");
+    expect((await storage.getProposal(proposal.id))?.decision).toBe("approve");
+    expect((await memory.log()).filter((e) => e.action === "decide")).toHaveLength(1);
+  });
+
   it("takes access away on the next request after someone leaves the group", async () => {
     const { memory, groups } = teamMemory();
     const note = await personalNote(memory, sam, "Pricing discount rules");
@@ -147,6 +167,23 @@ describe("team tier: departments", () => {
       write: { directScopes: ["personal"] },
     });
     expect(await refusal(none.write(company))).toBe("not_granted");
+  });
+
+  it("lets an agent withdraw a proposal only for the person it was made for", async () => {
+    const { memory } = teamMemory();
+    const agentFor = (p: Principal): Principal => ({ id: "triage-bot", email: p.email, kind: "agent" });
+    const note = await personalNote(memory, riley, "Annual pricing discount");
+    const proposal = await memory.propose({
+      principal: agentFor(riley),
+      noteId: note.id,
+      scope: "department:sales",
+    });
+    const withdraw = { proposalId: proposal.id, decision: "reject" as const };
+    expect(await refusal(memory.decide({ ...withdraw, principal: agentFor(casey) }))).toBe("not_granted");
+    expect((await memory.proposals({ principal: agentFor(casey) })).mine).toEqual([]);
+    expect((await memory.decide({ ...withdraw, principal: agentFor(riley) })).proposal.decision).toBe(
+      "reject",
+    );
   });
 
   it("refuses a direct department write and suggests proposing it", async () => {

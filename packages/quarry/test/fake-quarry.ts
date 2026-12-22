@@ -1,7 +1,7 @@
 /**
- * An in-memory Quarry behind a `fetch`, with the routes `quarryClient` uses: the real `/v1/search` and push
- * routes, and the proposed `/v1/lookup`, `/v1/changes` and `/v1/me/acl` (docs/quarry.md). ACLs work as in
- * Quarry: a person holds `user:<email>`, `domain:<their domain>`, `public` and every group they're in.
+ * An in-memory Quarry behind a `fetch`, with the routes `quarryClient` uses (docs/quarry.md);
+ * `live-quarry.test.ts` checks the same routes on a real one. ACLs work as in Quarry: a person holds
+ * `user:<email>`, `domain:<their domain>`, `public` and every group they're in.
  */
 
 interface Doc {

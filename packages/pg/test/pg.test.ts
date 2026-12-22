@@ -6,7 +6,7 @@ import { fromRoom, isRefusal, openMemory, type Storage } from "@dholliday3/open-
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { checkSchemaName, migrate, migrations, postgres } from "../src/index.js";
-import { databaseUrl, freshSchema, pool } from "./helpers.js";
+import { databaseUrl, direct, freshSchema, pool } from "./helpers.js";
 
 const ana = { id: "U-ana", email: "ana@acme.test", kind: "user" as const };
 const people = { "U-ana": { name: "Ana", email: "ana@acme.test", groups: ["admins"] } };
@@ -33,32 +33,35 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     await db.query(`drop schema "${schema}" cascade`);
   });
 
-  it("migrates a schema made for a role that can't create schemas, and starts on it again", async () => {
-    const schema = `om_test_${randomBytes(5).toString("hex")}`;
-    const role = `om_own_${randomBytes(4).toString("hex")}`;
-    const url = new URL(databaseUrl as string);
-    url.username = role;
-    url.password = randomBytes(12).toString("hex");
-    await db.query(`create role ${role} login password '${url.password}'`);
-    await db.query(`create schema "${schema}" authorization ${role}`);
-    const own = new pg.Pool({ connectionString: url.toString(), max: 1 });
-    try {
-      expect(await migrate(own, { schema })).toContain(1);
-      expect(await migrate(own, { schema })).toEqual([]);
-      await expect(migrate(own, { schema: `${schema}_x` })).rejects.toThrow(/can't create it/);
-      // A role that may only use the tables starts on a schema that is already up to date.
-      await db.query(`alter schema "${schema}" owner to current_user`);
-      await db.query(`grant usage on schema "${schema}" to ${role}`);
-      expect(await migrate(own, { schema })).toEqual([]);
-    } finally {
-      await own.end();
-      await db.query(`drop schema "${schema}" cascade`);
-      await db.query(`drop owned by ${role}`);
-      await db.query(`drop role ${role}`);
-    }
-  });
+  it.skipIf(!direct)(
+    "migrates a schema made for a role that can't create schemas, and starts on it again",
+    async () => {
+      const schema = `om_test_${randomBytes(5).toString("hex")}`;
+      const role = `om_own_${randomBytes(4).toString("hex")}`;
+      const url = new URL(databaseUrl as string);
+      url.username = role;
+      url.password = randomBytes(12).toString("hex");
+      await db.query(`create role ${role} login password '${url.password}'`);
+      await db.query(`create schema "${schema}" authorization ${role}`);
+      const own = new pg.Pool({ connectionString: url.toString(), max: 1 });
+      try {
+        expect(await migrate(own, { schema })).toContain(1);
+        expect(await migrate(own, { schema })).toEqual([]);
+        await expect(migrate(own, { schema: `${schema}_x` })).rejects.toThrow(/can't create it/);
+        // A role that may only use the tables starts on a schema that is already up to date.
+        await db.query(`alter schema "${schema}" owner to current_user`);
+        await db.query(`grant usage on schema "${schema}" to ${role}`);
+        expect(await migrate(own, { schema })).toEqual([]);
+      } finally {
+        await own.end();
+        await db.query(`drop schema "${schema}" cascade`);
+        await db.query(`drop owned by ${role}`);
+        await db.query(`drop role ${role}`);
+      }
+    },
+  );
 
-  it("fails the call, not the process, when Postgres drops a connection in use", async () => {
+  it.skipIf(!direct)("fails the call, not the process, when Postgres drops a connection in use", async () => {
     const schema = await freshSchema(db);
     const script = fileURLToPath(new URL("fixtures/lost-connection.mjs", import.meta.url));
     const { stdout } = await promisify(execFile)(process.execPath, [
@@ -192,33 +195,38 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     expect(await instances[0]?.config.storage.list()).toHaveLength(10);
   });
 
-  it("keeps the schema from a role without a grant, and lets one in once granted", async () => {
-    const schema = await freshSchema(db);
-    await postgres(db, { schema }).appendLog({
-      at: "2026-12-17T00:00:00.000Z",
-      principal: "user:a",
-      action: "write",
-    });
-    const role = `om_ro_${randomBytes(4).toString("hex")}`;
-    const password = randomBytes(12).toString("hex");
-    await db.query(`create role ${role} login password '${password}'`);
-    const url = new URL(databaseUrl as string);
-    url.username = role;
-    url.password = password;
-    const ro = new pg.Pool({ connectionString: url.toString(), max: 1 });
-    try {
-      for (const table of ["notes", "note_versions", "note_sources", "proposals", "log", "operations"])
-        await expect(ro.query(`select * from "${schema}".${table}`)).rejects.toMatchObject({ code: "42501" });
-      await expect(postgres(ro, { schema }).readLog()).rejects.toMatchObject({ code: "42501" });
-      await db.query(`grant usage on schema "${schema}" to ${role}`);
-      await db.query(`grant select on all tables in schema "${schema}" to ${role}`);
-      expect(await postgres(ro, { schema }).readLog()).toHaveLength(1);
-    } finally {
-      await ro.end();
-      await db.query(`drop owned by ${role}`);
-      await db.query(`drop role ${role}`);
-    }
-  });
+  it.skipIf(!direct)(
+    "keeps the schema from a role without a grant, and lets one in once granted",
+    async () => {
+      const schema = await freshSchema(db);
+      await postgres(db, { schema }).appendLog({
+        at: "2026-12-17T00:00:00.000Z",
+        principal: "user:a",
+        action: "write",
+      });
+      const role = `om_ro_${randomBytes(4).toString("hex")}`;
+      const password = randomBytes(12).toString("hex");
+      await db.query(`create role ${role} login password '${password}'`);
+      const url = new URL(databaseUrl as string);
+      url.username = role;
+      url.password = password;
+      const ro = new pg.Pool({ connectionString: url.toString(), max: 1 });
+      try {
+        for (const table of ["notes", "note_versions", "note_sources", "proposals", "log", "operations"])
+          await expect(ro.query(`select * from "${schema}".${table}`)).rejects.toMatchObject({
+            code: "42501",
+          });
+        await expect(postgres(ro, { schema }).readLog()).rejects.toMatchObject({ code: "42501" });
+        await db.query(`grant usage on schema "${schema}" to ${role}`);
+        await db.query(`grant select on all tables in schema "${schema}" to ${role}`);
+        expect(await postgres(ro, { schema }).readLog()).toHaveLength(1);
+      } finally {
+        await ro.end();
+        await db.query(`drop owned by ${role}`);
+        await db.query(`drop role ${role}`);
+      }
+    },
+  );
 
   it("ranks title matches first and finds words by prefix", async () => {
     const schema = await freshSchema(db);

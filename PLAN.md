@@ -300,7 +300,7 @@ Pin eve exactly in development at the oldest release we support (`1.0.0`), test 
 ### M10. Tune the defaults and release (about 1 week)
 - Sweep every default marked "measured" in docs/configuration.md on the dev splits:
   - the recall budget, k, ranking weights, stale handling and the dedupe threshold;
-  - the skill text, `index.contextualPrefix`, and `recall.timeAware`.
+  - the skill text, and whether context prefixes on indexed notes or filtering by a parsed time range pay for a model call.
 - Pick each from the cost/quality frontier, confirm it on the test splits, and record it in `docs/defaults.md` with the run id.
 - Decide from the numbers whether `packages/embeddings` and a reranker earn a place. Build them only if they do.
 - Set up the release gate (evaluation section 8).

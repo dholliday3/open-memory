@@ -58,6 +58,7 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. Left out while the token is unset |
 | `quarry` | none | `{ url, token, memoryToken, memorySourceId, companyDomains, timeoutMs }`. With url and token: audiences from document ACLs, the change feed and lint's source checks. With `memoryToken` and `memorySourceId` too: notes pushed into Quarry and searched there as well as in Postgres. Setting only one of url and token is a mistake and is refused |
 | `provider` | none | The memory slot's options: `recallLimit`, `confirmApprovals`, `untrustedSource`, `webChannels`, `principal`, `callerKind` (configuration.md, eve extension) |
+| `logger` | the console, for warnings and errors | `{ debug, info, warn, error }`, each `(message, fields)`. A missing Slack scope, a wrong token or a failed push shows up here |
 | `onReady` | none | `(built) => void`, called once open-memory is built, with `{ memory, cards, pusher, flush }` |
 
 A config mistake, such as no `databaseUrl`, `dir` or `pool`, is found on first use and logged. Memory is then off for the turn (recall says notes are unavailable, and there are no notes tools), never a failed turn, and the schedules skip with a warning. The same goes for a turn the database fails: it's logged, and the next turn tries again. The pool made from `databaseUrl` gives up on a connection after 5 seconds and on a query after 10, so a database that stops answering can't hang a turn. A `pool` you pass keeps its own limits: set `connectionTimeoutMillis` and `query_timeout` on it.
@@ -108,14 +109,14 @@ Make the `memory` push source and two tokens once, as in [quarry.md](quarry.md#s
 | `QUARRY_MEMORY_TOKEN` | a connector token for the `memory` source, for pushing notes |
 | `QUARRY_MEMORY_SOURCE_ID` | the `memory` source's id |
 
-Three Quarry routes open-memory uses (`/v1/lookup`, `/v1/changes`, `/v1/me/acl`) are newer than Quarry v0.1.0. Against an older Quarry, a note can cite only the conversation it came from, and changed documents aren't flagged. See [quarry.md](quarry.md#what-works-with-quarry-today-and-what-waits-on-quarry).
+It needs a Quarry newer than v0.1.0. Against v0.1.0, a note can cite only the conversation it came from, and changed documents aren't flagged. See [quarry.md](quarry.md#which-quarry-you-need).
 
 ## 6. Schedules and the skill
 
 | Name | Cron (UTC) | What it does |
 |---|---|---|
 | `memory__lint` | `0 6 * * *` | Re-checks notes against their sources; findings go to owners (by Slack DM with Slack set up) |
-| `memory__changes` | `*/15 * * * *` | Reads Quarry's change feed and marks notes stale. Nothing without Quarry |
+| `memory__changes` | `*/15 * * * *` | Reads Quarry's change feed and marks notes stale. The run fails when Quarry can't be read (down, a wrong token, too old), and the next one goes on from the same place. Nothing without Quarry |
 | `memory__cards` | `*/15 * * * *` | Sends cards another instance missed and shows outcomes decided elsewhere. Nothing without Slack cards |
 | `memory__push` | `0 * * * *` | Sends Quarry the full state of the notes. Nothing without Quarry's memory source |
 
@@ -150,7 +151,7 @@ In a test workspace, with temporary groups if the team has no departments yet: A
 
 1. **A proposal reaches the lead.** Ana, in a DM with the agent: "Note that annual plans get 15% off when a customer asks about price, and share it with Sales." The agent writes a personal note and proposes it to `department:sales`. Ben gets a DM card: "Ana asks to share a note with sales", the note, its source, and Approve / Reject. Ana gets no card.
 2. **Approving shares it with Sales and nobody else.** Ben presses Approve and confirms. The card changes to "Shared with sales, decided by Ben." Ask the agent about annual discounts in a DM from each of them: both see it. Then take `dept-sales` off Ana, redeploy, and ask again: Ana no longer sees it. Put the group back afterwards.
-3. **A changed source flags the note.** Needs Quarry's `/v1/changes` route. Write a note citing a Google Doc Quarry indexes, edit the doc, wait for `memory__changes`. The note's owner gets a DM saying the note may be out of date, and recall shows it as stale.
+3. **A changed source flags the note.** Needs Quarry. Write a note citing a Google Doc Quarry indexes, edit the doc, wait for `memory__changes`. The note's owner gets a DM saying the note may be out of date, and recall shows it as stale.
 4. **An edit reaches the card.** Ana proposes another note, then asks the agent to correct it and propose it again. Ben's card changes to the corrected text, with no second card.
 5. **A press that isn't allowed.** Take `sales-leads` off Ben, redeploy, and have him press Approve on a waiting card. A reply under the card says he needs the grant, and the note stays Ana's. Put the group back afterwards.
 
