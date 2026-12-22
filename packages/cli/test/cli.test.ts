@@ -52,7 +52,7 @@ describe("open-memory migrate", () => {
     const env = { DATABASE_URL: databaseUrl };
     let c = capture();
     expect(await main(["migrate", "--schema", schema], c.io, env)).toBe(0);
-    expect(c.out.join("\n")).toBe(`${schema}: applied migrations 1, 2.`);
+    expect(c.out.join("\n")).toBe(`${schema}: applied migrations 1, 2, 3.`);
     c = capture();
     expect(await main(["migrate", "--schema", schema], c.io, env)).toBe(0);
     expect(c.out.join("\n")).toBe(`${schema} is up to date.`);

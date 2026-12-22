@@ -1,11 +1,15 @@
+import { once } from "node:events";
+import { type AddressInfo, createServer } from "node:net";
 import { memoryStorage } from "@dholliday3/open-memory";
+import type { MemoryProvider } from "eve/memory";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { databaseUrl } from "../../pg/test/helpers.js";
 import { fakeQuarry } from "../../quarry/test/fake-quarry.js";
+import { CONNECT_TIMEOUT_MS, QUERY_TIMEOUT_MS } from "../extension/lib/build.js";
 import type { MemoryExtensionConfig } from "../extension/lib/config.js";
 import { configSchema } from "../extension/lib/config.js";
-import { APPROVE_ACTION, FLUSH_MS } from "../extension/lib/runtime.js";
+import { APPROVE_ACTION, FLUSH_MS, RECALL_ID } from "../extension/lib/runtime.js";
 import { fakeSlack, scope } from "./fakes.js";
 
 const DOC = "https://docs.acme.test/refunds";
@@ -179,6 +183,21 @@ describe("@dholliday3/open-memory-eve as an extension", () => {
     expect(pushes()).toBeGreaterThan(before);
   });
 
+  it("finds notes when Quarry is set up for access checks only, with nothing pushed there", async () => {
+    const q = fakeQuarry();
+    const { notesProvider } = await mount({
+      tier: "team",
+      storage: memoryStorage(),
+      people,
+      quarry: { url: "https://quarry.test", token: q.serviceToken, fetch: q.fetch },
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: a test double for eve's context
+    const tools = await notesProvider().tools?.(webContext("ana@acme.test") as any);
+    await call(tools?.write, { title: "Refund window", body: "30 days." });
+    expect((await call(tools?.search, { query: "refund window" })).notes).toHaveLength(1);
+    expect(q.requests.some((r) => r.path === "/v1/search")).toBe(false);
+  });
+
   it("refuses to build proposal cards without the Slack workspace id", async () => {
     const error = vi.fn();
     const { notesProvider } = await mount({
@@ -211,6 +230,79 @@ describe("@dholliday3/open-memory-eve as an extension", () => {
     // The schedules skip too, so an agent deployed before its secrets doesn't fail every run.
     // biome-ignore lint/suspicious/noExplicitAny: the run handler ignores its arguments
     await expect((lint.run as any)({})).resolves.toBeUndefined();
+  });
+
+  /** One turn's recall for Ana, as text. */
+  const recall = async (provider: MemoryProvider) => {
+    const result = await provider.recall["turn.started"]({
+      ...webContext("ana@acme.test"),
+      messages: [],
+      operationId: "op",
+      turn: { id: "t", sequence: 1, input: [] },
+      // biome-ignore lint/suspicious/noExplicitAny: a test double for eve's context
+    } as any);
+    return result?.messages?.map((m) => [m.id, m.content]);
+  };
+  const UNAVAILABLE = [[RECALL_ID, "Notes are unavailable right now."]];
+
+  it("turns memory off for the turn when the storage fails after it started, and back on after", async () => {
+    const error = vi.fn();
+    const storage = memoryStorage();
+    const { notesProvider } = await mount({ people, storage, logger: { error } });
+    const provider = notesProvider();
+    const before = await recall(provider);
+    const list = storage.list;
+    storage.list = () => Promise.reject(new Error("connect ECONNREFUSED"));
+    expect(await recall(provider)).toEqual(UNAVAILABLE);
+    expect(error.mock.calls).toEqual([[expect.any(String), { error: "connect ECONNREFUSED" }]]);
+    storage.list = list;
+    expect(await recall(provider)).toEqual(before);
+  });
+
+  it("gives up on a database that accepts connections and never answers", async () => {
+    const server = createServer();
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as AddressInfo;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { notesProvider } = await mount({ people, databaseUrl: `postgres://u:p@127.0.0.1:${port}/db` });
+      const recalled = recall(notesProvider());
+      await once(server, "connection");
+      await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS);
+      expect(await recalled).toEqual(UNAVAILABLE);
+    } finally {
+      vi.useRealTimers();
+      server.close();
+    }
+  });
+
+  it.skipIf(!databaseUrl)("gives up on a query the database doesn't finish", async () => {
+    const schema = `om_ext_${Math.random().toString(16).slice(2, 10)}`;
+    const admin = new pg.Client({ connectionString: databaseUrl });
+    await admin.connect();
+    try {
+      const { notesProvider } = await mount({ people, databaseUrl, schema });
+      const provider = notesProvider();
+      expect(await recall(provider)).not.toEqual(UNAVAILABLE);
+      await admin.query(`begin; lock table "${schema}".notes in access exclusive mode`);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const recalled = recall(provider);
+      for (let waiting = 0; waiting === 0; )
+        waiting = (
+          await admin.query(
+            `select 1 from pg_locks where not granted and relation = '"${schema}".notes'::regclass`,
+          )
+        ).rows.length;
+      await vi.advanceTimersByTimeAsync(QUERY_TIMEOUT_MS);
+      expect(await recalled).toEqual(UNAVAILABLE);
+      vi.useRealTimers();
+      await admin.query("rollback");
+      expect(await recall(provider)).not.toEqual(UNAVAILABLE);
+    } finally {
+      vi.useRealTimers();
+      await admin.query(`drop schema if exists "${schema}" cascade`);
+      await admin.end();
+    }
   });
 
   it("gives the agent's memory file the mount's config when its modules are a second copy", async () => {

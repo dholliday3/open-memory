@@ -106,6 +106,7 @@ function citing(
 function shown(note: Note) {
   return {
     id: note.id,
+    version: note.version,
     title: note.title,
     body: note.body,
     scope: note.scope,
@@ -114,6 +115,14 @@ function shown(note: Note) {
     ...(note.entity ? { entity: note.entity } : {}),
     ...(note.sources.some((s) => s.untrusted) ? { untrusted: true } : {}),
   };
+}
+
+/** The note version the model read, so a change or approval of text it hasn't seen is refused. */
+function versionOf(value: unknown, field: string): number {
+  if (Number.isInteger(value)) return value as number;
+  throw new OpenMemoryError("bad_request", `Read the note first, then pass its version as ${field}.`, [
+    field,
+  ]);
 }
 
 /** A refusal or bad request becomes a result the model can act on; anything else still throws. */
@@ -218,7 +227,9 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             `Titles of notes the people here can read. Use ${ctx.memory.slot}__search to read one.\n\n${result.index}`,
           );
         for (const n of result.notes)
-          parts.push(`<note id="${n.note.id}">\n${n.text.replaceAll(/<\/note/gi, "<\\/note")}\n</note>`);
+          parts.push(
+            `<note id="${n.note.id}" version="${n.note.version}">\n${n.text.replaceAll(/<\/note/gi, "<\\/note")}\n</note>`,
+          );
         return record(parts.join("\n\n"));
       },
     },
@@ -323,21 +334,28 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             type: "object",
             properties: {
               noteId: { type: "string" },
+              version: {
+                type: "integer",
+                description:
+                  "The version of the note you read. If someone changed it since, the edit is refused: read it again.",
+              },
               title: { type: "string" },
-              body: { type: "string" },
+              body: { type: "string", description: "The whole new text; it replaces the old one." },
               sources: SOURCES_SCHEMA,
               change: { type: "string", enum: ["fix", "fact"] },
             },
-            required: ["noteId"],
+            required: ["noteId", "version"],
             additionalProperties: false,
           },
-          async execute(input: Record<string, unknown>) {
+          async execute(input: Record<string, unknown>, toolCtx) {
             return settled(
               answer(async () => {
                 const r = await memory.edit({
                   principal,
                   room,
                   noteId: String(input.noteId ?? ""),
+                  expectedVersion: versionOf(input.version, "version"),
+                  operationId: `eve:${sessionId}:${toolCtx.callId}`,
                   ...(typeof input.title === "string" ? { title: input.title } : {}),
                   ...(typeof input.body === "string" ? { body: input.body } : {}),
                   sources: citing(cited, input.sources, options.untrustedSource),
@@ -367,7 +385,9 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                   noteId: String(input.noteId ?? ""),
                   scope: String(input.scope ?? "") as Scope,
                 });
-                return { proposal: { id: p.id, noteId: p.noteId, scope: p.targetScope } };
+                return {
+                  proposal: { id: p.id, noteId: p.noteId, noteVersion: p.noteVersion, scope: p.targetScope },
+                };
               }),
             );
           },
@@ -405,6 +425,11 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             properties: {
               proposalId: { type: "string" },
               decision: { type: "string", enum: ["approve", "reject"] },
+              noteVersion: {
+                type: "integer",
+                description:
+                  "The version of the proposed note the approver saw. Needed to approve: if the note changed since, list the proposals again.",
+              },
               reason: { type: "string" },
             },
             required: ["proposalId", "decision"],
@@ -414,11 +439,13 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
           async execute(input: Record<string, unknown>) {
             return settled(
               answer(async () => {
+                const approve = input.decision === "approve";
                 const r = await memory.decide({
                   principal,
                   room,
                   proposalId: String(input.proposalId ?? ""),
-                  decision: input.decision === "approve" ? "approve" : "reject",
+                  decision: approve ? "approve" : "reject",
+                  ...(approve ? { noteVersion: versionOf(input.noteVersion, "noteVersion") } : {}),
                   ...(typeof input.reason === "string" ? { reason: input.reason } : {}),
                 });
                 return { decision: r.proposal.decision, note: r.note };

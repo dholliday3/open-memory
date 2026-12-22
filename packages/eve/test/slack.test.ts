@@ -1,4 +1,4 @@
-import type { Finding } from "@dholliday3/open-memory";
+import { type Finding, memoryStorage } from "@dholliday3/open-memory";
 import { describe, expect, it, vi } from "vitest";
 import { slackChannelId, slackFindings, slackMembers } from "../extension/lib/runtime.js";
 import { SLACK_TIMEOUT_MS } from "../extension/lib/slack.js";
@@ -21,6 +21,17 @@ describe("slackMembers", () => {
       ["U0EXT", "outside"],
     ]);
     expect(slack.calls.filter((c) => c.method === "auth.test")).toHaveLength(1);
+  });
+
+  it("counts the workspace's own bots as outsiders when asked to", async () => {
+    const slack = fakeSlack({ channels: { C0APPS: ["U0ANA", "U0LINEAR"] }, users: slackUsers });
+    const members = await slackMembers({ token: "x", fetch: slack.fetch, people, bots: "outside" })(
+      room("slack:T0ACME:C0APPS"),
+    );
+    expect(members?.map((m) => [m.principal.id, m.kind])).toEqual([
+      ["U0ANA", "member"],
+      ["U0LINEAR", "outside"],
+    ]);
   });
 
   it("pages through a big channel and caches profiles", async () => {
@@ -46,6 +57,69 @@ describe("slackMembers", () => {
     ]);
     await resolve(room("slack:T0ACME:C0BIG"));
     expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(2);
+  });
+
+  it("looks a big channel up a few people at a time, once for all processes sharing a storage", async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `U0P${i}`);
+    const slack = fakeSlack({
+      channels: { C0BIG: ids },
+      users: ids.map((id) => ({ id, team_id: "T0ACME", profile: { email: `${id}@acme.test` } })),
+    });
+    let running = 0;
+    let most = 0;
+    const slow: typeof fetch = async (url, init) => {
+      most = Math.max(most, ++running);
+      await new Promise((r) => setTimeout(r, 2));
+      running--;
+      return slack.fetch(url, init);
+    };
+    const options = { token: "x", fetch: slow, botUserId: "U0AGENT", store: memoryStorage() };
+    const first = await slackMembers(options)(room("slack:T0ACME:C0BIG"));
+    expect(first?.map((m) => m.principal.id)).toEqual(ids);
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(8);
+    expect(await slackMembers(options)(room("slack:T0ACME:C0BIG"))).toEqual(first);
+    expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(40);
+  });
+
+  it("stops looking people up once one lookup fails, with nothing left running", async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `U0P${i}`);
+    const slack = fakeSlack({
+      channels: { C0BIG: ids },
+      users: ids.slice(1).map((id) => ({ id, team_id: "T0ACME", profile: { email: `${id}@acme.test` } })),
+    });
+    let running = 0;
+    const slow: typeof fetch = async (url, init) => {
+      running++;
+      // The one that fails answers first.
+      await new Promise((r) => setTimeout(r, String(init?.body).endsWith("U0P0") ? 1 : 20));
+      running--;
+      return slack.fetch(url, init);
+    };
+    const members = slackMembers({ token: "x", fetch: slow, botUserId: "U0AGENT" });
+    await expect(members(room("slack:T0ACME:C0BIG"))).rejects.toThrow("user_not_found");
+    expect(running).toBe(0);
+    expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(8);
+  });
+
+  it("waits and tries again once when Slack says to slow down, unless the wait is too long", async () => {
+    const slack = fakeSlack({ channels: { C0TWO: ["U0ANA", "U0BOB"] }, users: slackUsers });
+    const limited = (retryAfter: string): typeof fetch => {
+      let first = true;
+      return async (url, init) => {
+        if (first && String(url).endsWith("/users.info")) {
+          first = false;
+          return new Response("", { status: 429, headers: { "retry-after": retryAfter } });
+        }
+        return slack.fetch(url, init);
+      };
+    };
+    const members = (retryAfter: string) =>
+      slackMembers({ token: "x", fetch: limited(retryAfter), botUserId: "U0AGENT" })(
+        room("slack:T0ACME:C0TWO"),
+      );
+    expect(await members("0")).toHaveLength(2);
+    await expect(members("30")).rejects.toThrow(/429/);
   });
 
   it("throws when Slack is down, so open-memory treats the members as unknown", async () => {

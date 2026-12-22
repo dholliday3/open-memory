@@ -251,7 +251,7 @@ Pin eve exactly in development at the oldest release we support (`1.0.0`), test 
 ### M7. Quarry plug-ins (about 4 days; needs Quarry work, below)
 - `packages/quarry`:
   - `quarryAudience(client)`, from Quarry's document ACLs;
-  - `quarrySearch(client)`, over notes and sources;
+  - `quarrySearch(client, { storage })`, over notes in Quarry and in storage;
   - `quarryChanges(client)`, from Quarry sync events;
   - `pushNotes(client)`, which indexes notes as a Quarry push source with their audience as ACL tokens.
 - **Quarry-side work** (a Quarry pull request, in its own repo, Go):

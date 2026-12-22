@@ -264,6 +264,33 @@ describe("pollChanges with the version a note was based on", () => {
     expect((await memory.pollChanges({ principal: app })).markedStale).toEqual([note.id]);
   });
 
+  it("takes the new citation when an edit cites the same document again, and keeps it untrusted", async () => {
+    versions.set("doc:plan", "v1");
+    const { memory, log } = setup({ audience: resolver });
+    const mine = { principal: ana, room: dm(ana), title: "Plan" };
+    const note = written(
+      await memory.write({ ...mine, body: "March.", sources: [{ uri: "doc:plan", excerpt: "March" }] }),
+    );
+    versions.set("doc:plan", "v2");
+    const april = { uri: "doc:plan", excerpt: "April", untrusted: true };
+    await memory.edit({ ...mine, noteId: note.id, body: "April.", sources: [april] });
+    log.push({ uri: "doc:plan", version: "v2" });
+    expect((await memory.pollChanges({ principal: app })).markedStale).toEqual([]);
+    const { note: again } = await memory.edit({
+      ...mine,
+      noteId: note.id,
+      body: "Late April.",
+      sources: [{ uri: "doc:plan" }],
+    });
+    // Cited without a quote: the one from the same version is still its evidence, until the document changes.
+    expect(again.sources).toEqual([
+      expect.objectContaining({ uri: "doc:plan", seen: "v2", untrusted: true, excerpt: "April" }),
+    ]);
+    versions.set("doc:plan", "v3");
+    const may = { ...mine, noteId: note.id, body: "May.", sources: [{ uri: "doc:plan" }] };
+    expect((await memory.edit(may)).note.sources[0]).not.toHaveProperty("excerpt");
+  });
+
   it("ignores a change dated after the citation that holds the version the note was based on", async () => {
     versions.set("doc:plan", "v1");
     const { memory, log, time } = setup({ audience: resolver });

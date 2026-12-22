@@ -74,7 +74,7 @@ describe("openMemory options", () => {
       grants: { "notes.approve:dept:sales": ["sales-leads"] },
       write: { requireSources: false },
     });
-    expect(team.config.write.directScopes).toEqual(["personal"]);
+    expect(team.config.write.directScopes).toEqual(["personal", "company", "department"]);
     expect(team.config.write.requireSources).toBe(false);
     // Explicit grants override the preset key by key; the rest of the preset stays.
     expect(team.config.grants["notes.approve:dept:sales"]).toEqual(["sales-leads"]);

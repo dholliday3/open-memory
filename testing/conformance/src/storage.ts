@@ -229,6 +229,18 @@ export function storageConformance(
       expect(await s.getOperation("user:a|op|x/../y")).toBe("2");
     });
 
+    it("adds one note for an operation key, even when two calls with it overlap", async () => {
+      const a = await make();
+      const b = reopen ? await reopen(a) : a;
+      const tries = [a, b, a, b].map((s, i) =>
+        s.create(sampleNote({ id: `try-${i}` }), { key: "op", result: `try-${i}` }),
+      );
+      const added = (await Promise.all(tries)).indexOf(true);
+      expect(await Promise.all(tries)).toEqual(tries.map((_, i) => i === added));
+      expect((await a.list()).map((n) => n.id)).toEqual([`try-${added}`]);
+      expect(await b.getOperation("op")).toBe(`try-${added}`);
+    });
+
     it("searches only what every reader can read, up to the limit", async () => {
       const s = await make();
       if (!s.search) return;
@@ -251,6 +263,25 @@ export function storageConformance(
         "open-1",
       ]);
       expect(await s.search({ text: "floor", readers: [ana], limit: 1 })).toHaveLength(1);
+    });
+
+    it("finds words joined by punctuation: paths, hosts, emails, dates", async () => {
+      const s = await make();
+      if (!s.search) return;
+      const joined = {
+        path: ["Billing/Invoices", "invoices"],
+        host: ["status.acme.com", "acme"],
+        email: ["billing@stripe.com", "stripe"],
+        url: ["see https://docs.acme.test/refund-policy?tab=eu", "policy"],
+        name: ["set MAX_RETRIES=3", "retries"],
+        date: ["2026-03-14", "14"],
+        markup: ["use the <Checkout> component", "checkout"],
+      };
+      for (const [id, [body]] of Object.entries(joined))
+        await s.create(sampleNote({ id, title: `Note ${id}x`, tags: [], body: body as string }));
+      const readers = [["user:ana@acme.test"]];
+      for (const [id, [, text]] of Object.entries(joined))
+        expect((await s.search({ text: text as string, readers, limit: 10 })).map((h) => h.id)).toContain(id);
     });
 
     it("matches audience tokens as canRead does", async () => {

@@ -42,23 +42,30 @@ export function notesProvider(): MemoryProvider {
     );
     return inner;
   };
-  // Memory that can't be built (no database, a config mistake) is off for the turn, never a failed turn.
-  const built = () =>
-    provider().catch((error: unknown) => {
+  // eve fails a turn whose recall throws. Memory that can't be built (a config mistake) or read (the database is
+  // down) is off for the turn instead.
+  const orOff = <T, U>(work: Promise<T>, off: U) =>
+    work.catch((error: unknown) => {
       config().logger?.error?.("open-memory is unavailable; memory is off for this turn", {
         error: error instanceof Error ? error.message : String(error),
       });
-      return undefined;
+      return off;
     });
+  // Under recall's own id, so it replaces what an earlier turn recalled.
+  const unavailable = { messages: [{ id: RECALL_ID, content: "Notes are unavailable right now." }] };
   return defineMemoryProvider({
     recall: {
-      async "turn.started"(ctx) {
-        const p = await built();
-        if (!p) return { messages: [{ id: RECALL_ID, content: "Notes are unavailable right now." }] };
-        return p.recall["turn.started"](ctx);
-      },
+      "turn.started": (ctx) =>
+        orOff(
+          provider().then((p) => p.recall["turn.started"](ctx)),
+          unavailable,
+        ),
     },
-    tools: async (ctx) => (await (await built())?.tools?.(ctx)) ?? null,
+    tools: (ctx) =>
+      orOff(
+        provider().then(async (p) => (await p.tools?.(ctx)) ?? null),
+        null,
+      ),
   });
 }
 

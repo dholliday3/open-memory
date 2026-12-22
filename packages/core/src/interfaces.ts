@@ -50,12 +50,22 @@ export interface Search {
   search(query: SearchQuery): Promise<SearchHit[]>;
 }
 
+/** An idempotency key and the result to answer a repeat with. */
+export interface Operation {
+  key: string;
+  result: string;
+}
+
 /** Keeps notes, their versions, proposals, the log and idempotency keys. */
 export interface Storage {
   get(id: string): Promise<Note | undefined>;
   list(): Promise<Note[]>;
-  /** Adds a note. Throws if the id is taken. */
-  create(note: Note): Promise<void>;
+  /**
+   * Adds a note. Throws if the id is taken. With `operation`, records that idempotency key in the same step, so
+   * a retry that overlaps the first try can't add a second note: if the key is already recorded it adds
+   * nothing and returns false. Otherwise returns true.
+   */
+  create(note: Note, operation?: Operation): Promise<boolean>;
   /** Replaces a note only if its stored version is still `expectedVersion`. Returns false otherwise. */
   update(note: Note, expectedVersion: number): Promise<boolean>;
   delete(id: string): Promise<void>;
@@ -67,7 +77,10 @@ export interface Storage {
   updateProposal(proposal: Proposal): Promise<void>;
   appendLog(entry: LogEntry): Promise<void>;
   readLog(): Promise<LogEntry[]>;
-  /** The result recorded for an idempotency key, if any. */
+  /**
+   * The result recorded for an idempotency key, if any. A key starting `open-memory:cache:` holds a copy of
+   * something looked up elsewhere, such as Slack profiles: it may be dropped, and never belongs in a history.
+   */
   getOperation(key: string): Promise<string | undefined>;
   putOperation(key: string, result: string): Promise<void>;
   /** The storage's own search, used when no `search` option is given. */
@@ -124,6 +137,7 @@ export interface ChangeFeed {
   changes(cursor: string | undefined): Promise<{ changes: SourceChange[]; cursor: string; more?: boolean }>;
 }
 
+/** `missing` counts as gone only for a source that was found before: when the note cited it, or by an earlier read. */
 export type SourceReading = { version: string } | { missing: true };
 
 /** Re-reads a cited source for lint. Returns undefined for URIs it doesn't handle. */

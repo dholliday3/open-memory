@@ -52,15 +52,15 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `pool` | none | A `pg` `Pool` you already have, instead of `databaseUrl` |
 | `poolMax` | 3 | Connections in the pool made from `databaseUrl`, per process |
 | `schema` | `open_memory` | The Postgres schema |
-| `migrate` | `true` | Create or upgrade the tables on first use. Set `false` when the database role can't create schemas, and run `npx @dholliday3/open-memory migrate` as a deploy step instead |
+| `migrate` | `true` | Create or upgrade the tables on first use. A role that can't create schemas needs its schema made once (`create schema open_memory authorization <role>`). Set `false` to run `npx @dholliday3/open-memory migrate` as a deploy step instead |
 | `dir` | none | The small tier's folder of Markdown notes, instead of Postgres. Self-hosted only, on a persistent volume (see below) |
 | `storage` | none | Any other `Storage`, for tests |
 | `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. Left out while the token is unset |
-| `quarry` | none | `{ url, token, memoryToken, memorySourceId, companyDomains, timeoutMs }`. With url and token: audiences from document ACLs, Quarry search, the change feed and lint's source checks. With `memoryToken` and `memorySourceId` too: notes pushed into Quarry. Setting only one of url and token is a mistake and is refused |
+| `quarry` | none | `{ url, token, memoryToken, memorySourceId, companyDomains, timeoutMs }`. With url and token: audiences from document ACLs, the change feed and lint's source checks. With `memoryToken` and `memorySourceId` too: notes pushed into Quarry and searched there as well as in Postgres. Setting only one of url and token is a mistake and is refused |
 | `provider` | none | The memory slot's options: `recallLimit`, `confirmApprovals`, `untrustedSource`, `webChannels`, `principal`, `callerKind` (configuration.md, eve extension) |
 | `onReady` | none | `(built) => void`, called once open-memory is built, with `{ memory, cards, pusher, flush }` |
 
-A config mistake, such as no `databaseUrl`, `dir` or `pool`, is found on first use and logged. Memory is then off for the turn (recall says notes are unavailable, and there are no notes tools), never a failed turn, and the schedules skip with a warning.
+A config mistake, such as no `databaseUrl`, `dir` or `pool`, is found on first use and logged. Memory is then off for the turn (recall says notes are unavailable, and there are no notes tools), never a failed turn, and the schedules skip with a warning. The same goes for a turn the database fails: it's logged, and the next turn tries again. The pool made from `databaseUrl` gives up on a connection after 5 seconds and on a query after 10, so a database that stops answering can't hang a turn. A `pool` you pass keeps its own limits: set `connectionTimeoutMillis` and `query_timeout` on it.
 
 ## 3. The memory file
 

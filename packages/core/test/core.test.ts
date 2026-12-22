@@ -237,8 +237,17 @@ describe("recall follows the room", () => {
     expect(r).toEqual({ notes: [], index: "", omitted: 0, reason: "members_unknown" });
   });
 
-  it("asks the members resolver, and treats its failure as unknown", async () => {
-    const { memory } = smallMemory({ members: () => [member(ana), member(bob)] });
+  it("asks the members resolver once per request, and treats its failure as unknown", async () => {
+    let asked = 0;
+    const { memory } = smallMemory({
+      members: () => {
+        asked++;
+        return [member(ana), member(bob)];
+      },
+    });
+    const note = { principal: ana, room: channel("C-z", "public"), title: "Parking", body: "Level 2." };
+    await memory.write({ ...note, sources: [{ uri: "doc:public/parking" }] });
+    expect(asked).toBe(1);
     await memory.write({
       principal: ana,
       room: channel("C-general", "public", [member(ana)]),

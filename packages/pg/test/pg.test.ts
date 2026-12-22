@@ -1,8 +1,11 @@
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { fromRoom, isRefusal, openMemory, type Storage } from "@dholliday3/open-memory-core";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
-import { checkSchemaName, migrate, postgres } from "../src/index.js";
+import { checkSchemaName, migrate, migrations, postgres } from "../src/index.js";
 import { databaseUrl, freshSchema, pool } from "./helpers.js";
 
 const ana = { id: "U-ana", email: "ana@acme.test", kind: "user" as const };
@@ -25,9 +28,55 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
   it("migrates once, and two processes migrating at once apply each step once", async () => {
     const schema = `om_test_${randomBytes(5).toString("hex")}`;
     const [a, b] = await Promise.all([migrate(pool(), { schema }), migrate(pool(), { schema })]);
-    expect([...a, ...b].sort()).toEqual([1, 2]);
+    expect([...a, ...b].sort()).toEqual(migrations.map((m) => m.version));
     expect(await migrate(db, { schema })).toEqual([]);
     await db.query(`drop schema "${schema}" cascade`);
+  });
+
+  it("migrates a schema made for a role that can't create schemas, and starts on it again", async () => {
+    const schema = `om_test_${randomBytes(5).toString("hex")}`;
+    const role = `om_own_${randomBytes(4).toString("hex")}`;
+    const url = new URL(databaseUrl as string);
+    url.username = role;
+    url.password = randomBytes(12).toString("hex");
+    await db.query(`create role ${role} login password '${url.password}'`);
+    await db.query(`create schema "${schema}" authorization ${role}`);
+    const own = new pg.Pool({ connectionString: url.toString(), max: 1 });
+    try {
+      expect(await migrate(own, { schema })).toContain(1);
+      expect(await migrate(own, { schema })).toEqual([]);
+      await expect(migrate(own, { schema: `${schema}_x` })).rejects.toThrow(/can't create it/);
+      // A role that may only use the tables starts on a schema that is already up to date.
+      await db.query(`alter schema "${schema}" owner to current_user`);
+      await db.query(`grant usage on schema "${schema}" to ${role}`);
+      expect(await migrate(own, { schema })).toEqual([]);
+    } finally {
+      await own.end();
+      await db.query(`drop schema "${schema}" cascade`);
+      await db.query(`drop owned by ${role}`);
+      await db.query(`drop role ${role}`);
+    }
+  });
+
+  it("fails the call, not the process, when Postgres drops a connection in use", async () => {
+    const schema = await freshSchema(db);
+    const script = fileURLToPath(new URL("fixtures/lost-connection.mjs", import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      "--experimental-transform-types",
+      "--no-warnings",
+      "--conditions=@dholliday3/open-memory-source",
+      script,
+      databaseUrl as string,
+      schema,
+    ]);
+    expect(JSON.parse(stdout)).toEqual({
+      read: "rejected",
+      "after read": 0,
+      write: "rejected",
+      "after write": 0,
+      migrate: "rejected",
+      "after migrate": 0,
+    });
   });
 
   it("refuses a schema another app already keeps tables in", async () => {
@@ -41,6 +90,28 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
         schema,
       ]);
       expect(rows[0].usage).toBe(true);
+    } finally {
+      await db.query(`drop schema "${schema}" cascade`);
+    }
+  });
+
+  it("makes notes written before an upgrade findable by the words the upgrade splits", async () => {
+    const schema = `om_test_${randomBytes(5).toString("hex")}`;
+    await db.query(`create schema "${schema}"`);
+    try {
+      await db.query(
+        `create table "${schema}".schema_migrations (version integer primary key, name text not null)`,
+      );
+      for (const m of migrations.filter((m) => m.version <= 2)) {
+        await db.query(m.sql.replaceAll("$s", `"${schema}"`));
+        await db.query(`insert into "${schema}".schema_migrations values ($1, $2)`, [m.version, m.name]);
+      }
+      const s = postgres(db, { schema });
+      await s.create({ ...base, id: "old", title: "Billing/Invoices", body: "Sent on the 1st." });
+      const find = () => s.search?.({ text: "invoices", readers: [["public"]], limit: 10 });
+      expect(await find()).toEqual([]);
+      await migrate(db, { schema });
+      expect(await find()).toHaveLength(1);
     } finally {
       await db.query(`drop schema "${schema}" cascade`);
     }
@@ -107,6 +178,18 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     const stored = await postgres(db, { schema }).get(r.note.id);
     expect(stored?.version).toBe(2);
     expect((await postgres(db, { schema }).versions(r.note.id)).map((v) => v.body)).toEqual(["30 days."]);
+  });
+
+  it("writes one note when a retry overlaps the first try, and answers both with it", async () => {
+    const schema = await freshSchema(db);
+    const instances = [0, 1].map(() => openMemory({ people, storage: postgres(pool(), { schema }) }));
+    const room = { kind: "dm" as const, principal: ana };
+    for (let i = 0; i < 10; i++) {
+      const input = { principal: ana, room, title: `Note ${i}`, body: "Once.", operationId: `op-${i}` };
+      const [a, b] = await Promise.all(instances.map((m) => m.write(input)));
+      expect(a?.written && b?.written && a.note.id === b.note.id).toBe(true);
+    }
+    expect(await instances[0]?.config.storage.list()).toHaveLength(10);
   });
 
   it("keeps the schema from a role without a grant, and lets one in once granted", async () => {
