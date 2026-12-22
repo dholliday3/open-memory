@@ -44,6 +44,9 @@ const LOOKUPS_AT_ONCE = 8;
 /** Where Slack profiles are shared, kept with the idempotency keys. */
 const USERS_KEY = "open-memory:cache:slack-users";
 
+/** Slack's top-level `text` is read as markup by default; this keeps a note's words as words. */
+export const escapeText = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 export class SlackApi {
   private readonly url: string;
   private readonly fetch: typeof fetch;
@@ -238,7 +241,10 @@ export function slackFindings(
     if (!id) throw new Error(`No Slack user for ${finding.owner}`);
     await api.call("chat.postMessage", {
       channel: id,
-      text: `Memory check (${finding.check}): ${finding.message}\nNotes: ${finding.noteIds.join(", ")}`,
+      text: escapeText(
+        `Memory check (${finding.check}): ${finding.message}\nNotes: ${finding.noteIds.join(", ")}`,
+      ),
+      mrkdwn: "false",
       unfurl_links: "false",
       unfurl_media: "false",
     });

@@ -9,7 +9,7 @@ import {
   type Proposal,
   type Scope,
 } from "@dholliday3/open-memory";
-import { SlackApi } from "./slack.js";
+import { escapeText, SlackApi } from "./slack.js";
 
 export const APPROVE_ACTION = "open_memory_approve";
 export const REJECT_ACTION = "open_memory_reject";
@@ -87,8 +87,6 @@ interface Card {
   tries?: number;
 }
 
-/** Slack's top-level `text` is read as markup by default; this keeps a note's words as words. */
-const escapeText = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Cuts to at most `max` UTF-16 units (how Slack counts), never inside an emoji. */
 const cut = (t: string, max: number) => {
   if (t.length <= max) return t;
