@@ -147,6 +147,26 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
       end $fn$;
     `,
   },
+  {
+    version: 3,
+    name: "search splits words at punctuation",
+    sql: `
+      -- Postgres keeps status.acme.com, billing@stripe.com and a/path as one word each, but core's search
+      -- splits them, and so does the query. Not regexp_replace: its letter classes depend on the locale.
+      create function $s.om_words(txt text) returns text language sql immutable parallel safe
+        as $f$ select translate(coalesce(txt, ''), $p$!"#$%&'()*+,-./:;<=>?@[]^_{|}~$p$ || chr(96), repeat(' ', 32)) $f$;
+
+      -- An existing column's expression can't be changed before Postgres 17. Its index goes with it.
+      alter table $s.notes drop column search;
+      alter table $s.notes add column search tsvector generated always as (
+        setweight(to_tsvector('simple', $s.om_words(title)), 'A') ||
+        setweight(to_tsvector('simple', $s.om_words(entity)), 'A') ||
+        setweight(to_tsvector('simple', $s.om_words($s.tags_text(tags))), 'A') ||
+        setweight(to_tsvector('simple', $s.om_words(body)), 'B')
+      ) stored;
+      create index notes_search on $s.notes using gin (search);
+    `,
+  },
 ];
 
 /** unmeasured: how long one migration may run. */

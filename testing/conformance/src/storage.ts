@@ -253,6 +253,25 @@ export function storageConformance(
       expect(await s.search({ text: "floor", readers: [ana], limit: 1 })).toHaveLength(1);
     });
 
+    it("finds words joined by punctuation: paths, hosts, emails, dates", async () => {
+      const s = await make();
+      if (!s.search) return;
+      const joined = {
+        path: ["Billing/Invoices", "invoices"],
+        host: ["status.acme.com", "acme"],
+        email: ["billing@stripe.com", "stripe"],
+        url: ["see https://docs.acme.test/refund-policy?tab=eu", "policy"],
+        name: ["set MAX_RETRIES=3", "retries"],
+        date: ["2026-03-14", "14"],
+        markup: ["use the <Checkout> component", "checkout"],
+      };
+      for (const [id, [body]] of Object.entries(joined))
+        await s.create(sampleNote({ id, title: `Note ${id}x`, tags: [], body: body as string }));
+      const readers = [["user:ana@acme.test"]];
+      for (const [id, [, text]] of Object.entries(joined))
+        expect((await s.search({ text: text as string, readers, limit: 10 })).map((h) => h.id)).toContain(id);
+    });
+
     it("matches audience tokens as canRead does", async () => {
       const s = await make();
       if (!s.search) return;
