@@ -116,16 +116,17 @@ function slackDirectory(options: SlackOptions) {
     if (missing().length > 0) await readStore();
     const queue = missing();
     if (queue.length > 0) {
+      const errors: unknown[] = [];
       const worker = async () => {
-        for (let id = queue.shift(); id !== undefined; id = queue.shift()) await lookUp(id);
+        for (let id = queue.shift(); id !== undefined && errors.length === 0; id = queue.shift())
+          await lookUp(id).catch((error: unknown) => errors.push(error));
       };
-      try {
-        await Promise.all(Array.from({ length: LOOKUPS_AT_ONCE }, worker));
-      } finally {
-        // Kept even when one lookup failed, so a rate-limited channel gets further each time.
-        const keep = Object.fromEntries(Object.entries(users).filter(([, hit]) => fresh(hit)));
-        await options.store?.putOperation(USERS_KEY, JSON.stringify(keep)).catch(() => undefined);
-      }
+      // One failure stops the rest, and nothing is still running when this returns.
+      await Promise.all(Array.from({ length: LOOKUPS_AT_ONCE }, worker));
+      // Kept even when one lookup failed, so a rate-limited channel gets further each time.
+      const keep = Object.fromEntries(Object.entries(users).filter(([, hit]) => fresh(hit)));
+      await options.store?.putOperation(USERS_KEY, JSON.stringify(keep)).catch(() => undefined);
+      if (errors.length > 0) throw errors[0];
     }
     return ids.map((id) => (users[id] as Profiles[string]).user);
   };

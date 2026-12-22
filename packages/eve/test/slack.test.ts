@@ -82,6 +82,26 @@ describe("slackMembers", () => {
     expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(40);
   });
 
+  it("stops looking people up once one lookup fails, with nothing left running", async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `U0P${i}`);
+    const slack = fakeSlack({
+      channels: { C0BIG: ids },
+      users: ids.slice(1).map((id) => ({ id, team_id: "T0ACME", profile: { email: `${id}@acme.test` } })),
+    });
+    let running = 0;
+    const slow: typeof fetch = async (url, init) => {
+      running++;
+      // The one that fails answers first.
+      await new Promise((r) => setTimeout(r, String(init?.body).endsWith("U0P0") ? 1 : 20));
+      running--;
+      return slack.fetch(url, init);
+    };
+    const members = slackMembers({ token: "x", fetch: slow, botUserId: "U0AGENT" });
+    await expect(members(room("slack:T0ACME:C0BIG"))).rejects.toThrow("user_not_found");
+    expect(running).toBe(0);
+    expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(8);
+  });
+
   it("waits and tries again once when Slack says to slow down, unless the wait is too long", async () => {
     const slack = fakeSlack({ channels: { C0TWO: ["U0ANA", "U0BOB"] }, users: slackUsers });
     const limited = (retryAfter: string): typeof fetch => {
