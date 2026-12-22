@@ -180,6 +180,18 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     expect((await postgres(db, { schema }).versions(r.note.id)).map((v) => v.body)).toEqual(["30 days."]);
   });
 
+  it("writes one note when a retry overlaps the first try, and answers both with it", async () => {
+    const schema = await freshSchema(db);
+    const instances = [0, 1].map(() => openMemory({ people, storage: postgres(pool(), { schema }) }));
+    const room = { kind: "dm" as const, principal: ana };
+    for (let i = 0; i < 10; i++) {
+      const input = { principal: ana, room, title: `Note ${i}`, body: "Once.", operationId: `op-${i}` };
+      const [a, b] = await Promise.all(instances.map((m) => m.write(input)));
+      expect(a?.written && b?.written && a.note.id === b.note.id).toBe(true);
+    }
+    expect(await instances[0]?.config.storage.list()).toHaveLength(10);
+  });
+
   it("keeps the schema from a role without a grant, and lets one in once granted", async () => {
     const schema = await freshSchema(db);
     await postgres(db, { schema }).appendLog({

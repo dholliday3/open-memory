@@ -2,7 +2,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { Access, actorOf, canRead, roomKey, simplify, userToken } from "./access.js";
 import { fromRoom } from "./audience.js";
 import { OpenMemoryError, Refusal } from "./errors.js";
-import type { AudienceAnswer, LogEntry, Proposal, RankCandidate, SearchHit } from "./interfaces.js";
+import type {
+  AudienceAnswer,
+  LogEntry,
+  Operation,
+  Proposal,
+  RankCandidate,
+  SearchHit,
+} from "./interfaces.js";
 import { type LintInput, type LintResult, runFeed, runLint } from "./lint.js";
 import { departmentOf, isIsoDate, isScope } from "./note.js";
 import { DEFAULTS, LINT_CHECKS, type ResolvedOptions } from "./options.js";
@@ -460,18 +467,24 @@ export class Operations {
     return { result, notes };
   }
 
-  private async record(
+  /** What to store for a caller's operation id, so `replay` can answer a repeat. */
+  private operation(
     principal: Principal,
     op: string,
     operationId: string | undefined,
     input: unknown,
     result: Record<string, unknown>,
-  ): Promise<void> {
-    if (operationId === undefined) return;
-    await this.config.storage.putOperation(
-      this.operationKey(principal, op, operationId),
-      JSON.stringify({ fingerprint: fingerprintOf(input), result }),
-    );
+  ): Operation | undefined {
+    if (operationId === undefined) return undefined;
+    return {
+      key: this.operationKey(principal, op, operationId),
+      result: JSON.stringify({ fingerprint: fingerprintOf(input), result }),
+    };
+  }
+
+  private async record(...args: Parameters<Operations["operation"]>): Promise<void> {
+    const done = this.operation(...args);
+    if (done) await this.config.storage.putOperation(done.key, done.result);
   }
 
   private async newId(title: string): Promise<string> {
@@ -575,8 +588,9 @@ export class Operations {
     const { principal, room } = input;
     return this.run("write", principal, async () => {
       const replayInput = writeFingerprint(input);
-      const prior = await this.replay(principal, room, "write", input.operationId, replayInput);
-      if (prior) {
+      const replayed = async (): Promise<WriteResult | undefined> => {
+        const prior = await this.replay(principal, room, "write", input.operationId, replayInput);
+        if (!prior) return undefined;
         const narrowedFrom = prior.result.narrowedFrom as Scope | undefined;
         return {
           written: true,
@@ -584,7 +598,9 @@ export class Operations {
           ...(narrowedFrom ? { narrowedFrom } : {}),
           replayed: true,
         };
-      }
+      };
+      const prior = await replayed();
+      if (prior) return prior;
       this.checkText(input.title, input.body);
       this.checkTags(input.tags);
       const requested = input.scope ?? "personal";
@@ -601,7 +617,8 @@ export class Operations {
 
       if (!input.duplicateOk) {
         const dupes = await this.duplicates(access, principal, room, input.title, input.entity);
-        if (dupes.length > 0) return { written: false, duplicates: dupes };
+        // The similar note may be this very request's, written by an overlapping try since the check above.
+        if (dupes.length > 0) return (await replayed()) ?? { written: false, duplicates: dupes };
       }
 
       const {
@@ -633,17 +650,16 @@ export class Operations {
       if (input.entity !== undefined) note.entity = input.entity;
       note = await this.hook(note, principal, room, access, "write", known);
       if (note.scope !== placed.scope) await this.requireGrant(principal, access, note.scope);
-      await this.config.storage.create(note);
       const narrowedFrom = placed.narrowedFrom;
+      const done = { noteId: note.id, ...(narrowedFrom ? { narrowedFrom } : {}) };
+      const operation = this.operation(principal, "write", input.operationId, replayInput, done);
+      // An overlapping try of the same request got there first: answer with its note.
+      if (!(await this.config.storage.create(note, operation))) return (await replayed()) as WriteResult;
       await this.log({
         principal: actorOf(principal),
         action: "write",
         noteId: note.id,
         detail: { scope: note.scope, room: roomKey(room), ...(narrowedFrom ? { narrowedFrom } : {}) },
-      });
-      await this.record(principal, "write", input.operationId, replayInput, {
-        noteId: note.id,
-        ...(narrowedFrom ? { narrowedFrom } : {}),
       });
       this.emit("write", { noteId: note.id, scope: note.scope, narrowedFrom, principal: actorOf(principal) });
       return { written: true, note, ...(narrowedFrom ? { narrowedFrom } : {}) };

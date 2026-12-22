@@ -19,9 +19,12 @@ export function memoryStorage(): Storage {
     async list() {
       return [...notes.values()].map(copy);
     },
-    async create(note) {
+    async create(note, operation) {
+      if (operation && operations.has(operation.key)) return false;
       if (notes.has(note.id)) throw new Error(`note ${note.id} already exists`);
       notes.set(note.id, copy(note));
+      if (operation) operations.set(operation.key, operation.result);
+      return true;
     },
     async update(note, expectedVersion) {
       const current = notes.get(note.id);

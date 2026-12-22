@@ -50,12 +50,22 @@ export interface Search {
   search(query: SearchQuery): Promise<SearchHit[]>;
 }
 
+/** An idempotency key and the result to answer a repeat with. */
+export interface Operation {
+  key: string;
+  result: string;
+}
+
 /** Keeps notes, their versions, proposals, the log and idempotency keys. */
 export interface Storage {
   get(id: string): Promise<Note | undefined>;
   list(): Promise<Note[]>;
-  /** Adds a note. Throws if the id is taken. */
-  create(note: Note): Promise<void>;
+  /**
+   * Adds a note. Throws if the id is taken. With `operation`, records that idempotency key in the same step, so
+   * a retry that overlaps the first try can't add a second note: if the key is already recorded it adds
+   * nothing and returns false. Otherwise returns true.
+   */
+  create(note: Note, operation?: Operation): Promise<boolean>;
   /** Replaces a note only if its stored version is still `expectedVersion`. Returns false otherwise. */
   update(note: Note, expectedVersion: number): Promise<boolean>;
   delete(id: string): Promise<void>;

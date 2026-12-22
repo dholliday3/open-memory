@@ -245,11 +245,20 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
       });
     },
 
-    async create(note) {
+    async create(note, operation) {
       refuseNul(note);
-      await inTransaction(async (client) => {
+      return inTransaction(async (client) => {
+        if (operation) {
+          // Waits for another call holding the same key, then finds it taken.
+          const { rowCount } = await client.query(
+            `insert into ${s}.operations (key, result) values ($1, $2) on conflict (key) do nothing`,
+            [operation.key, operation.result],
+          );
+          if (rowCount === 0) return false;
+        }
         await client.query(insertNote, noteParams(note));
         await writeSources(client, note);
+        return true;
       });
     },
 

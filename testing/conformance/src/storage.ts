@@ -229,6 +229,18 @@ export function storageConformance(
       expect(await s.getOperation("user:a|op|x/../y")).toBe("2");
     });
 
+    it("adds one note for an operation key, even when two calls with it overlap", async () => {
+      const a = await make();
+      const b = reopen ? await reopen(a) : a;
+      const tries = [a, b, a, b].map((s, i) =>
+        s.create(sampleNote({ id: `try-${i}` }), { key: "op", result: `try-${i}` }),
+      );
+      const added = (await Promise.all(tries)).indexOf(true);
+      expect(await Promise.all(tries)).toEqual(tries.map((_, i) => i === added));
+      expect((await a.list()).map((n) => n.id)).toEqual([`try-${added}`]);
+      expect(await b.getOperation("op")).toBe(`try-${added}`);
+    });
+
     it("searches only what every reader can read, up to the limit", async () => {
       const s = await make();
       if (!s.search) return;

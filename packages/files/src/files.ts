@@ -8,6 +8,7 @@ import {
   type Logger,
   live,
   type Note,
+  type Operation,
   type Proposal,
   parseNote,
   type SearchQuery,
@@ -289,13 +290,14 @@ export function files(options: FilesOptions): FilesStorage {
       return lock.run(async () => [...(await sync()).notes.values()].map(copy));
     },
 
-    async create(note) {
+    async create(note, operation) {
       if (!isFileId(note.id))
         throw new Error(
           `The id ${JSON.stringify(note.id)} can't be a file name: use letters, digits, - and _.`,
         );
-      await lock.run(async () => {
+      return lock.run(async () => {
         const { state, scanned, notes } = await sync();
+        if (operation && (await storage.getOperation(operation.key)) !== undefined) return false;
         const key = idKey(note.id);
         const path = notePath(note);
         if (
@@ -308,8 +310,10 @@ export function files(options: FilesOptions): FilesStorage {
         await atomic(versionPath(note.id, note.version), text);
         state.notes[note.id] = { path, hash: hashOf(text), version: note.version };
         await writeState(state);
+        if (operation) await writeOperation(operation);
         notes.set(note.id, note);
         await reindex([dirname(path)], [...notes.values()]);
+        return true;
       });
     },
 
@@ -461,7 +465,7 @@ export function files(options: FilesOptions): FilesStorage {
     async putOperation(key, result) {
       await lock.run(async () => {
         await prepare();
-        await atomic(operationPath(key), `${JSON.stringify({ key, result })}\n`);
+        await writeOperation({ key, result });
       });
     },
 
@@ -478,6 +482,7 @@ export function files(options: FilesOptions): FilesStorage {
 
   const operationPath = (key: string) =>
     join(state_dir, "operations", `${createHash("sha256").update(key).digest("hex")}.json`);
+  const writeOperation = (o: Operation) => atomic(operationPath(o.key), `${JSON.stringify(o)}\n`);
 
   return storage;
 }
