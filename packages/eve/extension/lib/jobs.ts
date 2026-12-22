@@ -45,7 +45,10 @@ export const memorySchedules = {
     cron: "*/15 * * * *",
     async run() {
       await job("changes", async ({ memory }) => {
-        if (memory.config.changes) await memory.pollChanges({ principal: SCHEDULE });
+        if (!memory.config.changes) return;
+        const { feed } = await memory.pollChanges({ principal: SCHEDULE });
+        // The poll keeps its place and reports a feed it can't read; fail the run, so eve shows it.
+        if (feed?.error) throw new Error(`open-memory couldn't read the change feed: ${feed.error}`);
       });
     },
   },

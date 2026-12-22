@@ -58,6 +58,7 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. Left out while the token is unset |
 | `quarry` | none | `{ url, token, memoryToken, memorySourceId, companyDomains, timeoutMs }`. With url and token: audiences from document ACLs, the change feed and lint's source checks. With `memoryToken` and `memorySourceId` too: notes pushed into Quarry and searched there as well as in Postgres. Setting only one of url and token is a mistake and is refused |
 | `provider` | none | The memory slot's options: `recallLimit`, `confirmApprovals`, `untrustedSource`, `webChannels`, `principal`, `callerKind` (configuration.md, eve extension) |
+| `logger` | the console, for warnings and errors | `{ debug, info, warn, error }`, each `(message, fields)`. A missing Slack scope, a wrong token or a failed push shows up here |
 | `onReady` | none | `(built) => void`, called once open-memory is built, with `{ memory, cards, pusher, flush }` |
 
 A config mistake, such as no `databaseUrl`, `dir` or `pool`, is found on first use and logged. Memory is then off for the turn (recall says notes are unavailable, and there are no notes tools), never a failed turn, and the schedules skip with a warning. The same goes for a turn the database fails: it's logged, and the next turn tries again. The pool made from `databaseUrl` gives up on a connection after 5 seconds and on a query after 10, so a database that stops answering can't hang a turn. A `pool` you pass keeps its own limits: set `connectionTimeoutMillis` and `query_timeout` on it.
@@ -115,7 +116,7 @@ Three Quarry routes open-memory uses (`/v1/lookup`, `/v1/changes`, `/v1/me/acl`)
 | Name | Cron (UTC) | What it does |
 |---|---|---|
 | `memory__lint` | `0 6 * * *` | Re-checks notes against their sources; findings go to owners (by Slack DM with Slack set up) |
-| `memory__changes` | `*/15 * * * *` | Reads Quarry's change feed and marks notes stale. Nothing without Quarry |
+| `memory__changes` | `*/15 * * * *` | Reads Quarry's change feed and marks notes stale. The run fails when Quarry can't be read (down, a wrong token, too old), and the next one goes on from the same place. Nothing without Quarry |
 | `memory__cards` | `*/15 * * * *` | Sends cards another instance missed and shows outcomes decided elsewhere. Nothing without Slack cards |
 | `memory__push` | `0 * * * *` | Sends Quarry the full state of the notes. Nothing without Quarry's memory source |
 

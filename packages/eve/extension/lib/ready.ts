@@ -1,4 +1,4 @@
-import { OpenMemoryError } from "@dholliday3/open-memory";
+import { type Logger, OpenMemoryError } from "@dholliday3/open-memory";
 import extension from "../extension.js";
 import { buildMemory, poolKeeper } from "./build.js";
 import { type Built, type MemoryExtensionConfig, mountedConfig } from "./config.js";
@@ -7,11 +7,22 @@ let building: Promise<Built> | undefined;
 let refused: OpenMemoryError | undefined;
 const pools = poolKeeper();
 
+/** Where warnings go when the mount sets no `logger`: eve's own logs, so a wrong token or scope can be seen. */
+const CONSOLE: Logger = {
+  warn: (message, fields) => console.warn(`[open-memory] ${message}`, fields ?? ""),
+  error: (message, fields) => console.error(`[open-memory] ${message}`, fields ?? ""),
+};
+
 /**
- * The mount's config, as eve bound it. A second copy of this module, which eve never mounted, throws here; it
+ * The mount's config, as eve bound it, with a logger. A second copy of this module, which eve never mounted, throws here; it
  * falls back to the config eve last validated at mount.
  */
 export function config(): MemoryExtensionConfig {
+  const bound = boundConfig();
+  return { ...bound, logger: bound.logger ?? CONSOLE };
+}
+
+function boundConfig(): MemoryExtensionConfig {
   try {
     return extension.config as MemoryExtensionConfig;
   } catch (error) {
