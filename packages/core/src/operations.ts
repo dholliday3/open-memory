@@ -509,7 +509,7 @@ export class Operations {
     const out = await hook(structuredClone(note), { principal, room });
     if (out instanceof Error) throw out;
     const result = structuredClone(note);
-    if (typeof out?.title === "string" && out.title.trim()) result.title = out.title;
+    if (typeof out?.title === "string" && out.title.trim()) result.title = oneLine(out.title);
     if (typeof out?.body === "string") result.body = out.body;
     if (Array.isArray(out?.tags)) result.tags = out.tags.filter((t) => typeof t === "string");
     if (typeof out?.entity === "string") result.entity = out.entity;
@@ -632,7 +632,7 @@ export class Operations {
       const now = this.now();
       let note: Note = {
         id: await this.newId(input.title),
-        title: input.title.trim(),
+        title: oneLine(input.title),
         scope: placed.scope,
         audience: placed.audience,
         owner: userToken(principal.email),
@@ -756,7 +756,7 @@ export class Operations {
         let fresh: Note = {
           ...structuredClone(old),
           id: await this.newId(input.title ?? old.title),
-          title: (input.title ?? old.title).trim(),
+          title: oneLine(input.title ?? old.title),
           body: input.body ?? old.body,
           scope,
           audience,
@@ -812,7 +812,7 @@ export class Operations {
       );
       let next: Note = {
         ...structuredClone(old),
-        title: (input.title ?? old.title).trim(),
+        title: oneLine(input.title ?? old.title),
         body: input.body ?? old.body,
         sources: [
           ...old.sources.map((s) => citedAgain(s, again.get(s.uri))),
@@ -1539,7 +1539,10 @@ export class Operations {
       const pinned = c.visible.filter((n) => n.pinned);
       const seen = new Set<string>();
       const pool: RankCandidate[] = [];
-      for (const cand of [...c.hits.slice(0, k), ...pinned.map((note) => ({ note, score: 0 }))])
+      // With no words to search for, the hits are every note in no useful order: rank them all, then cut.
+      const searched = (input.query ?? "").trim() !== "";
+      const hits = searched ? c.hits.slice(0, k) : c.hits;
+      for (const cand of [...hits, ...pinned.map((note) => ({ note, score: 0 }))])
         if (!seen.has(cand.note.id)) {
           seen.add(cand.note.id);
           pool.push(cand);
@@ -1571,14 +1574,21 @@ export class Operations {
         return true;
       });
       if (added > 0) await this.hookOverride(principal, undefined, "ranker added notes", added, "rank");
-      ranked = [...ranked.filter((r) => r.note.pinned), ...ranked.filter((r) => !r.note.pinned)];
+      ranked = [...ranked.filter((r) => r.note.pinned), ...ranked.filter((r) => !r.note.pinned).slice(0, k)];
       const format = this.config.recall.format ?? defaultFormat;
       const notes: RecalledNote[] = [];
       let used = 0;
       let omitted = 0;
       for (const { note } of ranked) {
         const original = c.visible.find((n) => n.id === note.id) as Note;
-        const text = format(structuredClone(original));
+        let text = format(structuredClone(original));
+        // The first note is cut to fit rather than dropped: one near write.maxNoteChars never fits whole.
+        const over = text.length - this.config.recall.budget;
+        if (notes.length === 0 && over > 0) {
+          const body = original.body.trim();
+          const kept = body.length - over - CUT_SHORT.length;
+          if (kept > 0) text = format({ ...structuredClone(original), body: cutTo(body, kept) });
+        }
         if (used + text.length > this.config.recall.budget) {
           omitted++;
           continue;
@@ -1629,6 +1639,14 @@ function citedAgain(old: SourceRef, next: SourceRef | undefined): SourceRef {
   if (old.excerpt === undefined || next.excerpt !== undefined || changed) return next;
   return { ...next, excerpt: old.excerpt };
 }
+
+const CUT_SHORT = "\n\n(Cut to fit. Search for this note to read all of it.)";
+/** The start of a body, never ending inside an emoji. */
+const cutTo = (body: string, chars: number) =>
+  body.slice(0, chars).replace(/[\uD800-\uDBFF]$/, "") + CUT_SHORT;
+
+/** A line break in a title would add lines of its own to the index everyone's agent reads. */
+const oneLine = (title: string) => title.replace(/\s+/g, " ").trim();
 
 /** Whether this person proposed it. An agent's name is the same for everyone it acts for, so it isn't enough. */
 function proposedBy(p: Proposal, principal: Principal): boolean {
@@ -1694,7 +1712,7 @@ function renderIndex(scopes: IndexResult["scopes"], limit: { lines: number; byte
     let full = false;
     for (const e of entries) {
       const marks = [e.pinned ? "pinned" : "", e.stale ? "stale" : ""].filter(Boolean).join(", ");
-      if (!push(`- ${e.title} (${e.id}${marks ? `; ${marks}` : ""})`)) {
+      if (!push(`- ${oneLine(e.title)} (${e.id}${marks ? `; ${marks}` : ""})`)) {
         full = true;
         break;
       }

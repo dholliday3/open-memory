@@ -131,9 +131,9 @@ Groups are read again on every call, so taking someone out of `dept-sales` takes
 
 | Option | Default | What it does |
 |---|---|---|
-| `recall.budget` | 25,000 characters until measured | How many characters of searched notes recall returns per turn, after the always-loaded index |
+| `recall.budget` | 25,000 characters until measured | How many characters of searched notes recall returns per turn, after the always-loaded index. A first note too long for it is cut to fit, with a line saying to search for the rest; later ones that don't fit are left out |
 | `recall.alwaysLoaded` | the index, within 200 lines or 25 KB until measured (the limits Claude Code uses for `MEMORY.md`) | The small layer loaded every turn: the index of note titles the room may read, plus pinned notes |
-| `recall.k` | 20 until measured | How many notes search returns before the budget cut |
+| `recall.k` | 20 until measured | How many notes search returns before the budget cut, besides pinned ones. A turn with no words to search for gets the best-ranked ones, so the most recent |
 | `recall.rank` | built-in: relevance, then recency, pinned first, nearer scope first | A function, or `{ weights }` for the built-in ranker |
 | `recall.includeStale` | measured; until then `"flagged"` | `"exclude"`, `"flagged"` (shown with a stale marker), or `"include"` |
 | `recall.timeAware` | `true` when `models.assist` is set | Parse a time range from the query and filter by it. LongMemEval measured +11.3% recall from this |
