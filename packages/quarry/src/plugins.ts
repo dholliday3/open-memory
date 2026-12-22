@@ -4,7 +4,9 @@ import type {
   ChangeFeed,
   Person,
   Search,
+  SearchQuery,
   SourceReader,
+  Storage,
   TokensResolver,
 } from "@dholliday3/open-memory-core";
 import { roomKey } from "@dholliday3/open-memory-core";
@@ -110,35 +112,54 @@ export function quarryAudience(client: QuarryClient, options: QuarryAudienceOpti
 }
 
 export interface QuarrySearchOptions {
+  /** The storage given to `openMemory()`, searched on every query as well. It must have a `search` of its own. */
+  storage: Pick<Storage, "search">;
   /** The push source notes go to. Default `memory`. */
   source?: string;
-  /** Used when Quarry fails, for example the storage itself (`pgStorage(...)`). Without it, recall finds nothing by search while Quarry is down. */
-  fallback?: Search;
 }
 
+/** Reciprocal rank fusion's usual constant, the one Quarry's own hybrid search uses. */
+const RRF_K = 60;
+
 /**
- * Searches notes through Quarry (hybrid keyword and vector search) as the person asking. Quarry finds notes
- * `pushNotes` indexed; open-memory checks every hit against the room again, as with any search.
+ * Searches notes through Quarry (hybrid keyword and vector search) as the person asking, and through the
+ * storage's own search, and joins the two by rank. Quarry alone would miss notes it doesn't hold: ones whose
+ * push hasn't landed, ones only an `all:` token reads, and ones its limit of 50 left out. While either search
+ * fails, the other answers. open-memory checks every hit against the room again, as with any search.
  */
-export function quarrySearch(client: QuarryClient, options: QuarrySearchOptions = {}): Search {
-  const source = options.source ?? "memory";
+export function quarrySearch(client: QuarryClient, options: QuarrySearchOptions): Search {
+  const source = options?.source ?? "memory";
+  const storage = options?.storage;
+  if (typeof storage?.search !== "function")
+    throw new QuarryError(
+      "quarrySearch needs storage: a storage with its own search, for notes not in Quarry",
+    );
+
+  async function inQuarry(query: SearchQuery): Promise<string[]> {
+    if (!query.principal) throw new QuarryError("quarrySearch needs the asking principal");
+    const results = await client.search(
+      { query: query.text, limit: Math.min(Math.max(1, query.limit), 50), sources: [source] },
+      query.principal.email,
+    );
+    return results.flatMap((r) =>
+      r.url?.startsWith(NOTE_URL_PREFIX) ? [decodeURIComponent(r.url.slice(NOTE_URL_PREFIX.length))] : [],
+    );
+  }
+  const inStorage = async (query: SearchQuery) => ((await storage.search?.(query)) ?? []).map((h) => h.id);
+
   return {
     async search(query) {
-      try {
-        if (!query.principal) throw new Error("quarrySearch needs the asking principal");
-        const results = await client.search(
-          { query: query.text, limit: Math.min(Math.max(1, query.limit), 50), sources: [source] },
-          query.principal.email,
-        );
-        const hits = [];
-        for (const r of results)
-          if (r.url?.startsWith(NOTE_URL_PREFIX))
-            hits.push({ id: decodeURIComponent(r.url.slice(NOTE_URL_PREFIX.length)), score: r.score });
-        return hits;
-      } catch (error) {
-        if (options.fallback) return options.fallback.search(query);
-        throw error;
-      }
+      const answers = await Promise.allSettled([inQuarry(query), inStorage(query)]);
+      const lists = answers.flatMap((a) => (a.status === "fulfilled" ? [a.value] : []));
+      if (lists.length === 0) throw (answers[0] as PromiseRejectedResult).reason;
+      const scores = new Map<string, number>();
+      for (const ids of lists)
+        for (const [i, id] of [...new Set(ids)].entries())
+          scores.set(id, (scores.get(id) ?? 0) + 1 / (RRF_K + i + 1));
+      return [...scores]
+        .map(([id, score]) => ({ id, score }))
+        .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+        .slice(0, query.limit);
     },
   };
 }

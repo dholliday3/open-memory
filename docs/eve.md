@@ -56,7 +56,7 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `dir` | none | The small tier's folder of Markdown notes, instead of Postgres. Self-hosted only, on a persistent volume (see below) |
 | `storage` | none | Any other `Storage`, for tests |
 | `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. Left out while the token is unset |
-| `quarry` | none | `{ url, token, memoryToken, memorySourceId, companyDomains, timeoutMs }`. With url and token: audiences from document ACLs, Quarry search, the change feed and lint's source checks. With `memoryToken` and `memorySourceId` too: notes pushed into Quarry. Setting only one of url and token is a mistake and is refused |
+| `quarry` | none | `{ url, token, memoryToken, memorySourceId, companyDomains, timeoutMs }`. With url and token: audiences from document ACLs, the change feed and lint's source checks. With `memoryToken` and `memorySourceId` too: notes pushed into Quarry and searched there as well as in Postgres. Setting only one of url and token is a mistake and is refused |
 | `provider` | none | The memory slot's options: `recallLimit`, `confirmApprovals`, `untrustedSource`, `webChannels`, `principal`, `callerKind` (configuration.md, eve extension) |
 | `onReady` | none | `(built) => void`, called once open-memory is built, with `{ memory, cards, pusher, flush }` |
 

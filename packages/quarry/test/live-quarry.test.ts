@@ -83,7 +83,8 @@ describe.skipIf(!url || !admin)("against a real Quarry", () => {
     expect(await find("mallory@elsewhere.test")).toEqual([]);
 
     // Recall through Quarry as Bob finds the company note only.
-    const viaQuarry = openMemory({ storage: memory.config.storage, people, search: quarrySearch(client) });
+    const { storage } = memory.config;
+    const viaQuarry = openMemory({ storage, people, search: quarrySearch(client, { storage }) });
     const recalled = await viaQuarry.recall({
       principal: bob,
       room: { kind: "dm", principal: bob },

@@ -7,6 +7,7 @@ import {
   type Principal,
   type Room,
   type RoomMember,
+  type Storage,
   type WriteResult,
 } from "@dholliday3/open-memory-core";
 import { describe, expect, it, vi } from "vitest";
@@ -477,7 +478,7 @@ describe("pushNotes and quarrySearch: notes in Quarry, found only by their audie
     const memory = openMemory({
       storage: s.memory.config.storage,
       people,
-      search: quarrySearch(s.client),
+      search: quarrySearch(s.client, { storage: s.memory.config.storage }),
     });
     const recalled = (await memory.recall({ principal: bob, room: dm(bob), query: "Lisbon" })).notes.map(
       (r) => r.note.title,
@@ -591,17 +592,66 @@ describe("pushNotes and quarrySearch: notes in Quarry, found only by their audie
     pusher.stop();
   });
 
-  it("falls back to another search when Quarry fails", async () => {
+  /** The same notes, searched through Quarry and the storage together. */
+  const both = (s: ReturnType<typeof setup>) =>
+    openMemory({
+      storage: s.memory.config.storage,
+      people,
+      tokens: quarryTokens(s.client),
+      search: quarrySearch(s.client, { storage: s.memory.config.storage }),
+    });
+  const found = async (memory: ReturnType<typeof both>, who: Principal, room: Room, query: string) =>
+    (await memory.search({ principal: who, room, query })).map((h) => h.note.title);
+
+  it("finds a note Quarry doesn't hold: not pushed yet, or read only through an all-of token", async () => {
     const s = await pushed();
-    s.q.state.down = true;
-    const fallback = { search: async () => [{ id: "x", score: 1 }] };
-    const search = quarrySearch(s.client, { fallback });
-    expect(await search.search({ text: "Lisbon", limit: 5, principal: bob, readers: [] })).toEqual([
-      { id: "x", score: 1 },
+    s.q.groups.set("group:slack:C0ENG", new Set(["ana@acme.test"]));
+    s.q.put("slack://C0ENG/p1", ["group:slack:C0ENG"]);
+    s.advance(61_000); // past the token cache
+    const freeze = { principal: ana, room: dm(ana), body: "No deploys on Fridays." };
+    const note = written(
+      await s.memory.write({ ...freeze, title: "Deploy freeze", sources: [{ uri: "slack://C0ENG/p1" }] }),
+    );
+    expect(note.audience).toEqual(['all:["group:slack:C0ENG","user:ana@acme.test"]']);
+    s.pusher.stop();
+    await s.memory.write({ ...freeze, title: "Freeze exceptions" });
+    expect((await found(both(s), ana, dm(ana), "freeze")).sort()).toEqual([
+      "Deploy freeze",
+      "Freeze exceptions",
     ]);
-    await expect(
-      quarrySearch(s.client).search({ text: "Lisbon", limit: 5, principal: bob, readers: [] }),
-    ).rejects.toBeInstanceOf(QuarryError);
+  });
+
+  it("finds a channel's note when the asker's own notes fill Quarry's 50 results", async () => {
+    const s = await pushed();
+    for (let i = 0; i < 60; i++)
+      await s.memory.write({
+        principal: ana,
+        room: dm(ana),
+        title: `Lisbon pricing idea ${i}`,
+        body: "Mine.",
+      });
+    await s.memory.write({
+      principal: ana,
+      room: general,
+      title: "Decision",
+      body: "Pricing stays.",
+      scope: "company",
+      sources: [{ uri: "conversation:channel:C-general/m2" }],
+    });
+    await s.pusher.flush();
+    expect(await found(both(s), ana, general, "Lisbon pricing")).toContain("Decision");
+  });
+
+  it("answers from one search while the other fails, and fails only when both do", async () => {
+    const s = await pushed();
+    const query = { text: "offsite", limit: 5, principal: bob, readers: [["public"]] };
+    const down: Pick<Storage, "search"> = { search: () => Promise.reject(new Error("storage is down")) };
+    const inQuarry = await quarrySearch(s.client, { storage: down }).search(query);
+    expect(inQuarry).toHaveLength(1);
+    s.q.state.down = true;
+    const inStorage = await quarrySearch(s.client, { storage: s.memory.config.storage }).search(query);
+    expect(inStorage).toEqual(inQuarry);
+    await expect(quarrySearch(s.client, { storage: down }).search(query)).rejects.toBeInstanceOf(QuarryError);
   });
 });
 

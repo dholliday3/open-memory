@@ -5,7 +5,6 @@ import {
   openMemory,
   type Principal,
   type Room,
-  type Search,
   type Storage,
 } from "@dholliday3/open-memory";
 import { postgres } from "@dholliday3/open-memory/pg";
@@ -98,7 +97,7 @@ async function triageBot() {
     },
     audience: quarryAudience(client, { companyDomains: [DOMAIN], people }),
     tokens: quarryTokens(client, { ttlMs: 0 }),
-    search: quarrySearch(client, { fallback: store.search ? (store as Storage & Search) : undefined }),
+    search: quarrySearch(client, { storage: store }),
     changes: quarryChanges(client),
     sources: quarrySources(client),
     lint: { onFinding: slackFindings({ token: "xoxb-test", fetch: slack.fetch, people }) },

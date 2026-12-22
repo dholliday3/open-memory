@@ -179,6 +179,21 @@ describe("@dholliday3/open-memory-eve as an extension", () => {
     expect(pushes()).toBeGreaterThan(before);
   });
 
+  it("finds notes when Quarry is set up for access checks only, with nothing pushed there", async () => {
+    const q = fakeQuarry();
+    const { notesProvider } = await mount({
+      tier: "team",
+      storage: memoryStorage(),
+      people,
+      quarry: { url: "https://quarry.test", token: q.serviceToken, fetch: q.fetch },
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: a test double for eve's context
+    const tools = await notesProvider().tools?.(webContext("ana@acme.test") as any);
+    await call(tools?.write, { title: "Refund window", body: "30 days." });
+    expect((await call(tools?.search, { query: "refund window" })).notes).toHaveLength(1);
+    expect(q.requests.some((r) => r.path === "/v1/search")).toBe(false);
+  });
+
   it("refuses to build proposal cards without the Slack workspace id", async () => {
     const error = vi.fn();
     const { notesProvider } = await mount({

@@ -116,10 +116,9 @@ export async function buildMemory(
       people,
     });
     options.tokens ??= quarryTokens(client);
-    options.search ??= quarrySearch(
-      client,
-      storage.search ? { fallback: { search: storage.search.bind(storage) } } : {},
-    );
+    // Only once notes are pushed there: before that Quarry has none to find.
+    if (q?.memoryToken && q.memorySourceId && storage.search)
+      options.search ??= quarrySearch(client, { storage });
     options.changes ??= quarryChanges(client);
     options.sources ??= quarrySources(client);
   }

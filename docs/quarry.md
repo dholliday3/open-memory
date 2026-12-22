@@ -4,7 +4,7 @@ With Quarry, the team tier gets three things it can't work out alone:
 
 - **Who may read a cited document.** A note citing a Drive file, a Slack thread or a GitHub issue gets that document's audience from Quarry's ACL, as the writer sees it (`quarryAudience`). When the writer reads the document only through a token they hold today (a Slack channel, a Drive group), that token is checked again at every read, theirs too. Until Quarry has `GET /v1/me/acl` (or while it fails), Quarry can't say which token that is, so the writer keeps reading the note as of the day it was written, as with any source whose readers are unknown. Set `tokens: quarryTokens(client)` whenever you use `quarryAudience`: without it open-memory can't tell who holds those tokens, and writes citing group-shared documents are refused.
 - **When a cited document changes.** Quarry's change feed marks the notes citing it stale (`quarryChanges`, `quarrySources`).
-- **Search.** Notes are pushed into Quarry as documents of a push source, with their audience as the ACL, so Quarry's hybrid search finds them, filtered by the same rule (`pushNotes`, `quarrySearch`).
+- **Search.** Notes are pushed into Quarry as documents of a push source, with their audience as the ACL, so Quarry's hybrid search finds them, filtered by the same rule (`pushNotes`, `quarrySearch`). `quarrySearch` asks the storage's own search too and joins the two by rank, so a note Quarry doesn't hold is still found.
 
 ## What works with Quarry today, and what waits on Quarry
 
@@ -43,8 +43,8 @@ const memory = openMemory({
   departments: ["sales", "support"],
   audience: quarryAudience(client, { companyDomains: ["example.com"], people: access.people }),
   tokens: quarryTokens(client),
-  // Postgres storage has its own keyword search, used while Quarry is down.
-  search: quarrySearch(client, storage.search ? { fallback: { search: storage.search.bind(storage) } } : {}),
+  // Only with pushNotes below. Searches Quarry and the storage, and joins the results.
+  search: quarrySearch(client, { storage }),
   changes: quarryChanges(client),
   sources: quarrySources(client),
 });
@@ -75,7 +75,7 @@ The push source must be named `memory`: a connector token may only report member
 | `quarryClient({ url, token, connectorToken?, timeoutMs?, fetch? })` | 5 s timeout | Every call has the timeout and throws `QuarryError` on anything but a well-formed answer |
 | `quarryAudience(client, { companyDomains, people })` | none | What was said in the current room gets the room's audience. Every other source is looked up in Quarry as the writer. `domain:<d>` for a listed domain means every company member (`public`), so `companyDomains` needs `people` too, and it throws on start if any person there has an email outside the listed domains (a member outside them couldn't read the document, but would read the note). Leave a domain out if guests or contractors get company emails. Quarry not answering, a document Quarry doesn't index, or one the writer can't read: unknown, so the note stays personal. It never guesses from the room |
 | `quarryTokens(client, { ttlMs })` | a minute | For the core `tokens` option: the ACL tokens each person holds in Quarry (`group:slack:C0123`, `domain:acme.com`), so a person can be counted as a reader of a group-shared document. `public` and `group:memory:` are never taken from Quarry |
-| `quarrySearch(client, { source, fallback })` | source `memory` | Searches as the person asking. With `fallback` (for example the Postgres storage), recall keeps working while Quarry is down; without it, a Quarry failure fails the search. Every hit is checked against the room again |
+| `quarrySearch(client, { storage, source })` | source `memory` | Searches Quarry as the person asking, and `storage` (the one given to `openMemory()`; it needs a `search` of its own) on every query, and joins the two by reciprocal rank. Quarry alone would miss a note whose push hasn't landed, one only an `all:` token reads, and one past its 50 results. While either fails, the other answers. Every hit is checked against the room again |
 | `quarryChanges(client, { pageSize })` | 500 | The change feed behind `memory.pollChanges()` and lint's stale check |
 | `quarrySources(client)` | none | Lint re-reads a cited document as the note's owner: its Quarry version, or missing when it's gone or they lost access |
 | `pushNotes(memory, client, { sourceId, people, batch })` | batch 100 | Pushes every change as it happens; `sync()` sends the full state (groups, notes, then `retain`) |
@@ -83,7 +83,7 @@ The push source must be named `memory`: a connector token may only report member
 ### How notes look in Quarry
 
 - Each live approved, proposed or stale note is one document: `external_id` is the note id, `url` is `open-memory://notes/<id>`, `acl` is the note's audience.
-- Quarry's ACL is any-of, so an `all:` token (someone who reads the note only while they're in a group) is left out of the pushed ACL. That person still finds the note through open-memory's own recall, not through Quarry search. A note whose ACL would be empty is deleted from Quarry rather than pushed.
+- Quarry's ACL is any-of, so an `all:` token (someone who reads the note only while they're in a group) is left out of the pushed ACL. That person still finds the note through open-memory, because `quarrySearch` searches the storage too, but not through Quarry's own search. A note whose ACL would be empty is deleted from Quarry rather than pushed.
 - A company note's `public` goes to Quarry as `group:memory:everyone`, whose members `sync()` pushes from `people`. So only people in the access config find company notes in Quarry; a service token with no person behind it never does.
 - A forgotten, archived or superseded note is deleted from Quarry. A push that fails is tried again with the next change, and the next `sync()` catches up whatever is left.
 - `sync()` sends every group it has ever pushed, and every `group:memory:` group a note is shared with, so a group whose last member left is sent empty rather than keeping its old members in Quarry. It always ends with `retain`, even when a batch of notes failed (it then throws, naming how many). A note that changed while the sync ran (forgotten, replaced or archived by another instance) is sent again as it is now, and `retain` keeps only what is a note at the end, so a sync never puts back a removed note or an older, wider audience. `flush()` waits only for pushes of changes, never for a sync.
