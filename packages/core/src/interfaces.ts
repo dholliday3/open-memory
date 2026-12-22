@@ -124,6 +124,7 @@ export interface ChangeFeed {
   changes(cursor: string | undefined): Promise<{ changes: SourceChange[]; cursor: string; more?: boolean }>;
 }
 
+/** `missing` counts as gone only for a source that was found before: when the note cited it, or by an earlier read. */
 export type SourceReading = { version: string } | { missing: true };
 
 /** Re-reads a cited source for lint. Returns undefined for URIs it doesn't handle. */

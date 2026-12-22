@@ -280,8 +280,10 @@ async function staleCheck(
         continue;
       }
       if (reading === undefined || reading === null || typeof reading !== "object") continue;
-      if ("missing" in reading && reading.missing === true) changed.push({ uri: src.uri, gone: true });
-      else if ("version" in reading && typeof reading.version === "string") {
+      if ("missing" in reading && reading.missing === true) {
+        // Quarry answers a page it never indexed the same way, so only a source that was once found is gone.
+        if (src.seen !== undefined || Array.isArray(src.audience)) changed.push({ uri: src.uri, gone: true });
+      } else if ("version" in reading && typeof reading.version === "string") {
         if (src.seen === undefined) {
           sources[sources.length - 1] = { ...src, seen: reading.version };
           baseline = true;
@@ -306,9 +308,14 @@ async function settle(
 ): Promise<boolean> {
   const { config } = ctx;
   if (changed.length > 0) {
+    const gone = new Set(changed.filter((c) => c.gone).map((c) => c.uri));
     const next: Note = {
       ...note,
-      sources,
+      // A source that went counts as never found from now on, so an owner who keeps the note hears once.
+      sources: sources.map((s) => {
+        const { seen: _seen, ...rest } = s;
+        return gone.has(s.uri) ? { ...rest, audience: "unknown" } : s;
+      }),
       status: "stale",
       checkedAt: ctx.now(),
       version: note.version + 1,

@@ -77,7 +77,7 @@ The push source must be named `memory`: a connector token may only report member
 | `quarryTokens(client, { ttlMs })` | a minute | For the core `tokens` option: the ACL tokens each person holds in Quarry (`group:slack:C0123`, `domain:acme.com`), so a person can be counted as a reader of a group-shared document. `public` and `group:memory:` are never taken from Quarry |
 | `quarrySearch(client, { storage, source })` | source `memory` | Searches Quarry as the person asking, and `storage` (the one given to `openMemory()`; it needs a `search` of its own) on every query, and joins the two by reciprocal rank. Quarry alone would miss a note whose push hasn't landed, one only an `all:` token reads, and one past its 50 results. While either fails, the other answers. Every hit is checked against the room again |
 | `quarryChanges(client, { pageSize })` | 500 | The change feed behind `memory.pollChanges()` and lint's stale check |
-| `quarrySources(client)` | none | Lint re-reads a cited document as the note's owner: its Quarry version, or missing when it's gone or they lost access |
+| `quarrySources(client)` | none | Lint re-reads a cited document as the note's owner: its Quarry version, or missing when it's gone, they lost access or Quarry never indexed it. Lint counts missing only for a document that was found before, so citing a page outside Quarry is fine |
 | `pushNotes(memory, client, { sourceId, people, batch })` | batch 100 | Pushes every change as it happens; `sync()` sends the full state (groups, notes, then `retain`) |
 
 ### How notes look in Quarry

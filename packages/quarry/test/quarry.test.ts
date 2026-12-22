@@ -430,6 +430,31 @@ describe("quarrySources: lint re-reads cited documents as the note's owner", () 
     // The feed and the reader agree; either one marks it.
     expect((await memory.lint({ principal: app, checks: ["stale"] })).markedStale).toEqual([note.id]);
   });
+
+  it("flags a document that went once, and a page Quarry never indexed not at all", async () => {
+    const { q, client } = setup();
+    // No change feed, so only the re-read can tell.
+    const memory = openMemory({
+      storage: memoryStorage(),
+      people,
+      audience: quarryAudience(client),
+      sources: quarrySources(client),
+    });
+    const lint = async () => (await memory.lint({ principal: app, checks: ["stale"] })).markedStale;
+    q.put(PLAN, ["user:ana@acme.test"]);
+    const mine = { principal: ana, room: dm(ana) };
+    const vendor = [{ uri: "https://vendor.test/pricing" }];
+    await memory.write({ ...mine, title: "Vendor pricing", body: "$10 a seat.", sources: vendor });
+    const plan = written(
+      await memory.write({ ...mine, title: "Plan", body: "March.", sources: [{ uri: PLAN }] }),
+    );
+    expect(await lint()).toEqual([]);
+    q.remove(PLAN);
+    expect(await lint()).toEqual([plan.id]);
+    // Its owner checked the note and kept it.
+    await memory.edit({ ...mine, noteId: plan.id, body: "March, as agreed." });
+    expect(await lint()).toEqual([]);
+  });
 });
 
 describe("pushNotes and quarrySearch: notes in Quarry, found only by their audience", () => {
