@@ -6,6 +6,12 @@ import { migrate } from "../src/index.js";
 /** Set by CI; locally, point it at a throwaway database. The Postgres tests skip without it. */
 export const databaseUrl = process.env.OPEN_MEMORY_TEST_DATABASE_URL;
 
+/**
+ * False when the tests run through a pooler (CI does both), for the few that need Postgres itself: a pooler
+ * knows only the roles in its own list, and its connections aren't the ones Postgres ends.
+ */
+export const direct = databaseUrl !== undefined && databaseUrl !== process.env.OPEN_MEMORY_TEST_POOLER_URL;
+
 const pools: pg.Pool[] = [];
 const schemas: string[] = [];
 
