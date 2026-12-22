@@ -5,7 +5,7 @@ import { type MockModelRequest, mockModel } from "eve/evals";
  * A scripted model, so the example and its evals run without a model provider. It reads commands:
  *
  *   save: <title> | <body> [| company] [| source <uri>]
- *   edit: <note id> | <new body>
+ *   edit: <note id> | <version> | <new body>
  *   propose: <note id> | company
  *   search: <words>
  *
@@ -37,7 +37,11 @@ function script(request: MockModelRequest) {
       };
     }
     case "edit":
-      return { toolCalls: [{ name: "notes__edit", input: { noteId: parts[0], body: parts[1] } }] };
+      return {
+        toolCalls: [
+          { name: "notes__edit", input: { noteId: parts[0], version: Number(parts[1]), body: parts[2] } },
+        ],
+      };
     case "propose":
       return { toolCalls: [{ name: "notes__propose", input: { noteId: parts[0], scope: parts[1] } }] };
     case "search":

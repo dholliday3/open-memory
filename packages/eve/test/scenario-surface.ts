@@ -182,9 +182,12 @@ export function eveSurface() {
           }
           stats.viaEve++;
           const tools = await toolsFor(e);
+          const version =
+            input.expectedVersion ?? (await memory.config.storage.get(input.noteId))?.version ?? 1;
           const out = await tools.edit.execute(
             {
               noteId: input.noteId,
+              version,
               ...(input.title ? { title: input.title } : {}),
               ...(input.body !== undefined ? { body: input.body } : {}),
               sources: sourcesFor(input.sources),
@@ -215,7 +218,7 @@ export function eveSurface() {
           if (messages.length !== 1 || messages[0]?.id !== RECALL_ID)
             throw new Error("eve's recall isn't one record under the recall id");
           const content = messages[0].content;
-          const shown = [...content.matchAll(/<note id="([^"]+)">\n([\s\S]*?)\n<\/note>/g)];
+          const shown = [...content.matchAll(/<note id="([^"]+)" version="\d+">\n([\s\S]*?)\n<\/note>/g)];
           sameIds(
             shown.map((m) => m[1] as string),
             r.notes.map((n) => n.note.id),

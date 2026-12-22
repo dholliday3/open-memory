@@ -59,7 +59,7 @@ function recalled(result: MemoryRecallResult) {
   expect(m?.id).toBe(RECALL_ID);
   const content = m?.content ?? "";
   const notes = new Map(
-    [...content.matchAll(/<note id="([^"]+)">\n([\s\S]*?)\n<\/note>/g)].map((x) => [
+    [...content.matchAll(/<note id="([^"]+)" version="\d+">\n([\s\S]*?)\n<\/note>/g)].map((x) => [
       x[1] as string,
       x[2] as string,
     ]),
@@ -307,7 +307,11 @@ describe("eve provider: tools", () => {
     const anaTools = await toolsFor(provider, ana, slackDm());
     const saved = await call(anaTools.write, { title: "Ana only", body: "Ana's private note." });
     const bobTools = await toolsFor(provider, bob, slackDm("D0BOB"));
-    const edit = await call(bobTools.edit, { noteId: saved.note.id, body: "Bob was here." });
+    const edit = await call(bobTools.edit, {
+      noteId: saved.note.id,
+      version: saved.note.version,
+      body: "Bob was here.",
+    });
     expect(edit).toMatchObject({ refused: expect.any(String), message: expect.any(String) });
     const bad = await call(anaTools.write, { title: "", body: "" });
     expect(bad).toMatchObject({ refused: "bad_request" });
@@ -342,6 +346,31 @@ describe("eve provider: tools", () => {
     expect(forced.written).toBe(true);
   });
 
+  it("refuses an edit made from text that has changed since, and answers a retried edit the same", async () => {
+    const { provider } = setup({ C0STAFF: ["U0ANA", "U0BOB"] });
+    const room = slackChannel("C0STAFF", "public");
+    const anas = await toolsFor(provider, ana, room);
+    const bobs = await toolsFor(provider, bob, room);
+    const close = { title: "Month-end close", body: "1. export", scope: "company" };
+    const { note } = await call(anas.write, close);
+    const recalledText = await provider.recall["turn.started"](recallContext(bob, room, "month-end close"));
+    expect(recalledText?.messages?.[0]?.content).toContain(`<note id="${note.id}" version="1">`);
+
+    const read = { noteId: note.id, version: 1 };
+    expect(await call(bobs.edit, { noteId: note.id, body: "x" })).toMatchObject({ refused: "bad_request" });
+    await call(anas.edit, { ...read, body: "1. export\n2. reconcile" }, "ana-1");
+    expect(await call(bobs.edit, { ...read, body: "1. export\n2. email" }, "bob-1")).toMatchObject({
+      refused: "stale_version",
+    });
+    const found = (await call(bobs.search, { query: "close" })).notes[0];
+    expect(found).toMatchObject({ version: 2, body: "1. export\n2. reconcile" });
+
+    const fact = { noteId: note.id, version: 2, body: "Finance does it now.", change: "fact" };
+    const first = await call(bobs.edit, fact, "bob-2");
+    expect(first).toMatchObject({ replaced: note.id });
+    expect(await call(bobs.edit, fact, "bob-2")).toEqual(first);
+  });
+
   it("asks a person before approving a proposal, and lets an approver decide one", async () => {
     const memory = smallMemory({ tier: "team", grants: { "notes.edit:company": ["admins"] } });
     const provider = openMemoryProvider({ memory, people });
@@ -355,11 +384,23 @@ describe("eve provider: tools", () => {
     const anaTools = await toolsFor(provider, ana, slackDm());
     const listed = await call(anaTools.proposals, {});
     expect(listed.toDecide.map((p: { proposalId: string }) => p.proposalId)).toContain(proposed.proposal.id);
-    const decided = await call(anaTools.approve, { proposalId: proposed.proposal.id, decision: "approve" });
+    const approval = { proposalId: proposed.proposal.id, decision: "approve" };
+    const { version } = listed.toDecide[0].note;
+    // Bob changes the text and proposes it again, under the same proposal, before Ana decides.
+    const changed = { noteId: saved.note.id, version, body: "Page anyone." };
+    await call(bobTools.edit, changed, "edit-1");
+    await call(bobTools.propose, { noteId: saved.note.id, scope: "company" });
+    expect(await call(anaTools.approve, { ...approval, noteVersion: version })).toMatchObject({
+      refused: "stale_version",
+    });
+    expect(await call(anaTools.approve, approval)).toMatchObject({ refused: "bad_request" });
+    const [now] = (await call(anaTools.proposals, {})).toDecide;
+    expect(now.note.body).toBe("Page anyone.");
+    expect(await call(bobTools.approve, { ...approval, noteVersion: now.note.version })).toMatchObject({
+      refused: "not_granted",
+    });
+    const decided = await call(anaTools.approve, { ...approval, noteVersion: now.note.version });
     expect(decided).toMatchObject({ decision: "approve", note: { scope: "company" } });
-
-    const denied = await call(bobTools.approve, { proposalId: proposed.proposal.id, decision: "approve" });
-    expect(denied.refused).toBeDefined();
   });
 
   it("lists proposals only in a direct message", async () => {
