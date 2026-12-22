@@ -205,11 +205,14 @@ describe("files: people editing files", () => {
 });
 
 describe("files: git", () => {
-  it("commits each logged change in its own repository, never the lock", async () => {
+  it("commits each logged change in its own repository, never the lock or people's cached profiles", async () => {
     const dir = await temp();
     await writeFile(join(dir, ".gitignore"), "notes-draft/\n");
+    const storage = files({ dir, git: true });
+    const profiles = ["open-memory:cache:slack-users", "eve@vendor.test"] as const;
+    await storage.putOperation(...profiles);
     const memory = openMemory({
-      storage: files({ dir, git: true }),
+      storage,
       tier: "small",
       groups: () => ["everyone"],
     });
@@ -227,6 +230,9 @@ describe("files: git", () => {
     const { stdout: tree } = await git("git", ["ls-files"], { cwd: dir });
     expect(tree).not.toContain(`${r.note.id}.md`);
     expect(tree).not.toMatch(/lock|tmp/);
+    const { stdout: history } = await git("git", ["log", "-p"], { cwd: dir });
+    expect(history).not.toContain(profiles[1]);
+    expect(await files({ dir }).getOperation(profiles[0])).toBe(profiles[1]);
     expect(await read(dir, ".gitignore")).toContain("notes-draft/");
     const { stdout: dirty } = await git("git", ["status", "--porcelain"], { cwd: dir });
     expect(dirty.trim()).toBe("");

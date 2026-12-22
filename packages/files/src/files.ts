@@ -107,7 +107,7 @@ export function files(options: FilesOptions): FilesStorage {
       await mkdir(join(state_dir, "proposals"), { recursive: true });
       await mkdir(join(state_dir, "operations"), { recursive: true });
       await mkdir(join(state_dir, "tmp"), { recursive: true });
-      // The lock and temporary files never belong in git, whatever else the folder's .gitignore says.
+      // The lock, temporary files and caches never belong in git, whatever else the folder's .gitignore says.
       const ignore = join(dir, ".gitignore");
       let current = "";
       try {
@@ -116,7 +116,9 @@ export function files(options: FilesOptions): FilesStorage {
         // None yet.
       }
       const lines = current.split(/\r?\n/);
-      const missing = [`${STATE_DIR}/lock*`, `${STATE_DIR}/tmp/`].filter((l) => !lines.includes(l));
+      const missing = [`${STATE_DIR}/lock*`, `${STATE_DIR}/tmp/`, `${STATE_DIR}/cache/`].filter(
+        (l) => !lines.includes(l),
+      );
       if (missing.length)
         await writeFile(
           ignore,
@@ -481,7 +483,11 @@ export function files(options: FilesOptions): FilesStorage {
   };
 
   const operationPath = (key: string) =>
-    join(state_dir, "operations", `${createHash("sha256").update(key).digest("hex")}.json`);
+    join(
+      state_dir,
+      key.startsWith("open-memory:cache:") ? "cache" : "operations",
+      `${createHash("sha256").update(key).digest("hex")}.json`,
+    );
   const writeOperation = (o: Operation) => atomic(operationPath(o.key), `${JSON.stringify(o)}\n`);
 
   return storage;

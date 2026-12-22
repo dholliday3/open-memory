@@ -64,7 +64,7 @@ memory/
   personal/<email>/<id>.md
   <each folder>/index.md        generated list of live notes; don't edit it
   log.md                        append-only log, one JSON entry per line
-  .open-memory/                 state, earlier versions, proposals; ignored by people
+  .open-memory/                 state, earlier versions, proposals; ignored by people. Its cache/ is never committed
 ```
 
 | Option | Default | What it does |

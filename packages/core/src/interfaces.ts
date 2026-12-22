@@ -77,7 +77,10 @@ export interface Storage {
   updateProposal(proposal: Proposal): Promise<void>;
   appendLog(entry: LogEntry): Promise<void>;
   readLog(): Promise<LogEntry[]>;
-  /** The result recorded for an idempotency key, if any. */
+  /**
+   * The result recorded for an idempotency key, if any. A key starting `open-memory:cache:` holds a copy of
+   * something looked up elsewhere, such as Slack profiles: it may be dropped, and never belongs in a history.
+   */
   getOperation(key: string): Promise<string | undefined>;
   putOperation(key: string, result: string): Promise<void>;
   /** The storage's own search, used when no `search` option is given. */

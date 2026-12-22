@@ -10,7 +10,7 @@ export interface GitAuthor {
 }
 
 /** Paths that must never be committed, whatever `.gitignore` says: they're taken back out after `add`. */
-const NEVER = [".open-memory/lock", ".open-memory/lock.*", ".open-memory/tmp"];
+const NEVER = [".open-memory/lock", ".open-memory/lock.*", ".open-memory/tmp", ".open-memory/cache"];
 
 /**
  * Commits the memory folder after each logged change. Only paths inside the folder are added and

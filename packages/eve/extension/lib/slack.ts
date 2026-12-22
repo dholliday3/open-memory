@@ -42,7 +42,7 @@ export const SLACK_TIMEOUT_MS = 5_000;
 /** unmeasured: `users.info` calls at once, to look a big channel up quickly without a burst Slack refuses. */
 const LOOKUPS_AT_ONCE = 8;
 /** Where Slack profiles are shared, kept with the idempotency keys. */
-const USERS_KEY = "open-memory:slack-users";
+const USERS_KEY = "open-memory:cache:slack-users";
 
 export class SlackApi {
   private readonly url: string;
