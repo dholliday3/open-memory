@@ -128,5 +128,7 @@ export const slackUsers: FakeUser[] = [
   { id: "U0ANA", team_id: TEAM, profile: { email: "ana@acme.test" } },
   { id: "U0BOB", team_id: TEAM, profile: { email: "bob@acme.test" } },
   { id: "U0GUS", team_id: TEAM, is_restricted: true, profile: { email: "gus@partner.test" } },
+  { id: "U0LINEAR", team_id: TEAM, is_bot: true, profile: {} },
+  { id: "U0EXTBOT", team_id: "T0OTHER", is_bot: true, profile: {} },
   { id: "U0EXT", team_id: "T0OTHER", is_stranger: true, profile: { email: "eve@vendor.test" } },
 ];

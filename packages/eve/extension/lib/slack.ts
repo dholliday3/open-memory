@@ -8,8 +8,11 @@ export interface SlackOptions {
   people?: Readonly<Record<string, Person>>;
   /** The agent's own Slack user id, left out of every room. Looked up with `auth.test` when omitted. */
   botUserId?: string;
-  /** How another workspace bot in a channel counts. Default `"member"`; `"outside"` is stricter. */
-  bots?: "member" | "outside";
+  /**
+   * Other bots of the room's own workspace, such as the Linear or GitHub app. Default `"ignore"`: they don't
+   * count as readers. `"outside"` counts each as an outsider, which keeps company notes out of its channels.
+   */
+  bots?: "ignore" | "outside";
   /** How long a person's Slack profile is kept, in ms. Default 10 minutes. */
   cacheMs?: number;
   /** For tests: Slack's API root and a fetch. */
@@ -83,11 +86,7 @@ function slackDirectory(options: SlackOptions) {
   const kindOf = (user: SlackUser, team: string): { kind: RoomMember["kind"]; email: string | undefined } => {
     const email = options.people?.[user.id]?.email ?? user.profile?.email;
     const outside =
-      user.is_stranger === true ||
-      user.team_id === undefined ||
-      user.team_id !== team ||
-      email === undefined ||
-      (user.is_bot === true && options.bots === "outside");
+      user.is_stranger === true || user.team_id === undefined || user.team_id !== team || email === undefined;
     const kind: RoomMember["kind"] = outside
       ? "outside"
       : user.is_restricted || user.is_ultra_restricted
@@ -103,7 +102,7 @@ function slackDirectory(options: SlackOptions) {
  * open-memory's `members` resolver for Slack channels, keyed by eve's space id (`slack:T…:C…`).
  * Guests (single- and multi-channel) and people from other workspaces (Slack Connect) are guests and
  * outside members, so they hold only their own `user:` token and company notes stay out of the room.
- * Anyone without an email is outside. If Slack can't answer, the members are unknown and recall
+ * Anyone without an email is outside, except the workspace's own bots, which are left out. If Slack can't answer, the members are unknown and recall
  * narrows to nothing.
  */
 export function slackMembers(options: SlackOptions): MembersResolver {
@@ -142,7 +141,11 @@ export function slackMembers(options: SlackOptions): MembersResolver {
       if (id === me) continue;
       const user = await userInfo(id);
       if (user.deleted) continue;
-      const { kind, email } = kindOf(user, team);
+      const ownBot = user.is_bot === true && user.team_id === team;
+      if (ownBot && options.bots !== "outside") continue;
+      const found = kindOf(user, team);
+      const { email } = found;
+      const kind = ownBot ? "outside" : found.kind;
       members.push({ principal: { id, email: email ?? `${id}@slack.invalid`, kind: "user" }, kind });
     }
     return members;

@@ -23,6 +23,17 @@ describe("slackMembers", () => {
     expect(slack.calls.filter((c) => c.method === "auth.test")).toHaveLength(1);
   });
 
+  it("counts the workspace's own bots as outsiders when asked to", async () => {
+    const slack = fakeSlack({ channels: { C0APPS: ["U0ANA", "U0LINEAR"] }, users: slackUsers });
+    const members = await slackMembers({ token: "x", fetch: slack.fetch, people, bots: "outside" })(
+      room("slack:T0ACME:C0APPS"),
+    );
+    expect(members?.map((m) => [m.principal.id, m.kind])).toEqual([
+      ["U0ANA", "member"],
+      ["U0LINEAR", "outside"],
+    ]);
+  });
+
   it("pages through a big channel and caches profiles", async () => {
     const ids = ["U0ANA", "U0BOB"];
     const slack = fakeSlack({ channels: { C0BIG: ids }, users: slackUsers });

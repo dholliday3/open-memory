@@ -92,6 +92,8 @@ describe("eve provider: recall", () => {
       C0STAFF: ["U0ANA", "U0BOB", "U0AGENT"],
       C0GUEST: ["U0ANA", "U0GUS", "U0AGENT"],
       C0SHARED: ["U0ANA", "U0EXT", "U0AGENT"],
+      C0APPS: ["U0ANA", "U0BOB", "U0AGENT", "U0LINEAR"],
+      C0EXTAPP: ["U0ANA", "U0AGENT", "U0EXTBOT"],
     });
     const tools = await toolsFor(provider, ana, slackChannel("C0STAFF", "public"));
     const saved = await call(tools.write, {
@@ -101,12 +103,15 @@ describe("eve provider: recall", () => {
     });
     expect(saved).toMatchObject({ written: true, note: { scope: "company" } });
 
-    const staff = recalled(
-      await provider.recall["turn.started"](recallContext(bob, slackChannel("C0STAFF", "public"), "refund")),
-    );
-    expect(staff.notes.has(saved.note.id)).toBe(true);
+    // The workspace's own apps (Linear, GitHub) are in most channels and don't narrow them.
+    for (const room of ["C0STAFF", "C0APPS"]) {
+      const staff = recalled(
+        await provider.recall["turn.started"](recallContext(bob, slackChannel(room, "public"), "refund")),
+      );
+      expect(staff.notes.has(saved.note.id)).toBe(true);
+    }
 
-    for (const room of ["C0GUEST", "C0SHARED"]) {
+    for (const room of ["C0GUEST", "C0SHARED", "C0EXTAPP"]) {
       const r = recalled(
         await provider.recall["turn.started"](recallContext(ana, slackChannel(room, "public"), "refund")),
       );
