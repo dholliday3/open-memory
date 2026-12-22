@@ -330,6 +330,43 @@ describe("lint: consolidation and hygiene", () => {
     expect(r.archived).toEqual([]);
   });
 
+  it("tells an owner about a finding once, until one of its notes is edited or it didn't get through", async () => {
+    const heard: string[] = [];
+    let failing = true;
+    const { memory, storage } = await setup(
+      [
+        note({ id: "e1", title: "Acme plan", entity: "Acme" }),
+        note({ id: "e2", title: "Acme contact", entity: "Acme" }),
+      ],
+      {
+        lint: {
+          onFinding: (f) => {
+            if (failing) throw new Error("chat is down");
+            heard.push(`${f.check} ${f.noteIds}`);
+          },
+        },
+      },
+    );
+    const lint = () => memory.lint({ principal: app });
+    await lint();
+    failing = false;
+    // A run with nobody to tell, such as the CLI's, doesn't count as telling them.
+    await openMemory({ storage, people }).lint({ principal: app });
+    await lint();
+    // Still true, so the caller still sees it; the owner has it.
+    expect((await lint()).findings).toHaveLength(1);
+    expect(heard).toEqual(["entity-split e1,e2"]);
+    await memory.edit({
+      principal: ana,
+      room: { kind: "dm", principal: ana },
+      noteId: "e2",
+      body: "Sam at Acme.",
+    });
+    await lint();
+    await lint();
+    expect(heard).toEqual(["entity-split e1,e2", "entity-split e1,e2"]);
+  });
+
   it("archives an exact copy only when lint.autoApply asks, and never a proposed one", async () => {
     const cited = [{ uri: "doc:refunds", citedAt: "2026-12-01T00:00:00.000Z" }];
     const notes = [

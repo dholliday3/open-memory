@@ -19,6 +19,7 @@ export interface LintInput {
 }
 
 export interface LintResult {
+  /** Everything found, including what an owner already heard and `lint.onFinding` wasn't called for again. */
   findings: Finding[];
   /** Notes marked `stale` because a cited source changed or vanished. */
   markedStale: string[];
@@ -177,8 +178,12 @@ async function deliver(
   }
   result.findings = deliverable;
 
+  const sent = deliverable.some((f) => f.check !== "stale") ? alreadySent(await ctx.readLog()) : new Set();
   for (const f of result.findings) {
-    let delivered = true;
+    // A stale note keeps its own count (staleReminders); anything else is sent once until its notes change.
+    if (f.check !== "stale" && sent.has(sentKey(f.check, f.noteIds, f.owner))) continue;
+    // With nobody to tell, it was only returned to the caller.
+    let delivered = config.lint.onFinding !== undefined;
     if (config.lint.onFinding)
       try {
         await config.lint.onFinding(f);
@@ -222,6 +227,25 @@ async function deliver(
       detail: { check: "duplicates", applied: "archived" },
     });
   return result;
+}
+
+const sentKey = (check: unknown, noteIds: readonly string[], owner: unknown) =>
+  JSON.stringify([check, [...noteIds].sort(), owner]);
+
+/** The findings that reached their owner and whose notes nobody has edited or moved since. */
+function alreadySent(log: readonly LogEntry[]): Set<string> {
+  const byNote = new Map<string, Set<string>>();
+  const sent = new Set<string>();
+  for (const { action, noteId, detail } of log) {
+    if (action === "lint" && detail?.delivered === true && typeof detail.noteIds === "string") {
+      const ids = detail.noteIds.split(",");
+      const key = sentKey(detail.check, ids, detail.owner);
+      sent.add(key);
+      for (const id of ids) byNote.set(id, (byNote.get(id) ?? new Set()).add(key));
+    } else if ((action === "edit" || action === "decide") && noteId !== undefined)
+      for (const key of byNote.get(noteId) ?? []) sent.delete(key);
+  }
+  return sent;
 }
 
 function add(result: LintResult, finding: Finding): void {
