@@ -1,4 +1,4 @@
-import type { Finding } from "@dholliday3/open-memory";
+import { type Finding, memoryStorage } from "@dholliday3/open-memory";
 import { describe, expect, it, vi } from "vitest";
 import { slackChannelId, slackFindings, slackMembers } from "../extension/lib/runtime.js";
 import { SLACK_TIMEOUT_MS } from "../extension/lib/slack.js";
@@ -57,6 +57,49 @@ describe("slackMembers", () => {
     ]);
     await resolve(room("slack:T0ACME:C0BIG"));
     expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(2);
+  });
+
+  it("looks a big channel up a few people at a time, once for all processes sharing a storage", async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `U0P${i}`);
+    const slack = fakeSlack({
+      channels: { C0BIG: ids },
+      users: ids.map((id) => ({ id, team_id: "T0ACME", profile: { email: `${id}@acme.test` } })),
+    });
+    let running = 0;
+    let most = 0;
+    const slow: typeof fetch = async (url, init) => {
+      most = Math.max(most, ++running);
+      await new Promise((r) => setTimeout(r, 2));
+      running--;
+      return slack.fetch(url, init);
+    };
+    const options = { token: "x", fetch: slow, botUserId: "U0AGENT", store: memoryStorage() };
+    const first = await slackMembers(options)(room("slack:T0ACME:C0BIG"));
+    expect(first?.map((m) => m.principal.id)).toEqual(ids);
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(8);
+    expect(await slackMembers(options)(room("slack:T0ACME:C0BIG"))).toEqual(first);
+    expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(40);
+  });
+
+  it("waits and tries again once when Slack says to slow down, unless the wait is too long", async () => {
+    const slack = fakeSlack({ channels: { C0TWO: ["U0ANA", "U0BOB"] }, users: slackUsers });
+    const limited = (retryAfter: string): typeof fetch => {
+      let first = true;
+      return async (url, init) => {
+        if (first && String(url).endsWith("/users.info")) {
+          first = false;
+          return new Response("", { status: 429, headers: { "retry-after": retryAfter } });
+        }
+        return slack.fetch(url, init);
+      };
+    };
+    const members = (retryAfter: string) =>
+      slackMembers({ token: "x", fetch: limited(retryAfter), botUserId: "U0AGENT" })(
+        room("slack:T0ACME:C0TWO"),
+      );
+    expect(await members("0")).toHaveLength(2);
+    await expect(members("30")).rejects.toThrow(/429/);
   });
 
   it("throws when Slack is down, so open-memory treats the members as unknown", async () => {

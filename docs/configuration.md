@@ -198,7 +198,7 @@ export default lintSchedule({ memory, timezone: "America/Los_Angeles" });
 
 Build `memory` lazily (on the first call, not at module load) so `eve build` needs no secrets; the extension does this for you.
 
-For Slack rooms, give `openMemory()` the members resolver: `members: slackMembers({ token: process.env.SLACK_BOT_TOKEN, people })`.
+For Slack rooms, give `openMemory()` the members resolver: `members: slackMembers({ token: process.env.SLACK_BOT_TOKEN, people, store: storage })`. It looks profiles up eight at a time and keeps them ten minutes (`cacheMs`). With `store`, the notes' storage, every process shares them, so a new instance doesn't look a big channel up again. When Slack answers 429 it waits as long as Slack asks and tries once more, within five seconds in all.
 
 `openMemoryProvider` options:
 

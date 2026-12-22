@@ -19,6 +19,7 @@ export const actorOf = (p: Principal): string =>
 export class Access {
   private readonly cache = new Map<string, Promise<Set<AudienceToken>>>();
   private readonly groupCache = new Map<string, Promise<string[]>>();
+  private readonly members = new Map<string, Promise<RoomMember[] | undefined>>();
   /** Emails a room marked as guests or outside members: they hold their user token only, whatever groups say. */
   private readonly guests = new Set<string>();
 
@@ -223,7 +224,17 @@ export class Access {
     }
   }
 
-  private async membersOf(room: Extract<Room, { kind: "channel" }>): Promise<RoomMember[] | undefined> {
+  /** A room's members, looked up once per request. */
+  private membersOf(room: Extract<Room, { kind: "channel" }>): Promise<RoomMember[] | undefined> {
+    let found = this.members.get(room.id);
+    if (!found) {
+      found = this.lookUpMembers(room);
+      this.members.set(room.id, found);
+    }
+    return found;
+  }
+
+  private async lookUpMembers(room: Extract<Room, { kind: "channel" }>): Promise<RoomMember[] | undefined> {
     if (room.members) return room.members;
     if (!this.config.members) return undefined;
     try {

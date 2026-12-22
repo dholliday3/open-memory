@@ -86,6 +86,7 @@ export async function buildMemory(
     options.members ??= slackMembers({
       ...api,
       people,
+      store: storage,
       ...(slack.botUserId ? { botUserId: slack.botUserId } : {}),
     });
     if (own.people) options.lint = { onFinding: slackFindings({ ...api, people }), ...own.lint };
