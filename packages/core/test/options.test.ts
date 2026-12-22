@@ -48,17 +48,9 @@ describe("openMemory options", () => {
     expect(e.fields).toEqual(["storage", "people"]);
   });
 
-  it("refuses departments in the small tier and model-assisted options without a model", () => {
-    const e = errorOf(() =>
-      openMemory({
-        storage: stubStorage(),
-        people,
-        departments: ["sales"],
-        recall: { timeAware: true },
-        index: { contextualPrefix: true },
-      }),
-    );
-    expect(e.fields).toEqual(["departments", "recall.timeAware", "index.contextualPrefix"]);
+  it("refuses departments in the small tier", () => {
+    const e = errorOf(() => openMemory({ storage: stubStorage(), people, departments: ["sales"] }));
+    expect(e.fields).toEqual(["departments"]);
   });
 
   it("applies the tier preset, and explicit options win", () => {
@@ -160,7 +152,7 @@ describe("openMemory options", () => {
     const m = openMemory({ storage: stubStorage(), people });
     expect(await m.config.groupsOf({ id: "U1", email: "mallory@evil.test", kind: "user" })).toEqual([]);
     expect(await m.config.groupsOf({ id: "constructor", email: "x@acme.test", kind: "user" })).toEqual([]);
-    expect(() => m.config.personByEmail("ana@acme.test")?.groups.push("ops")).toThrow(TypeError);
+    expect(() => m.config.peopleList[0]?.[1].groups.push("ops")).toThrow(TypeError);
     expect(await m.config.groupsOf({ id: "W9", email: "Ana@Acme.test", kind: "user" })).toEqual([
       "everyone",
       "admins",

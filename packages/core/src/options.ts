@@ -93,8 +93,7 @@ export interface OpenMemoryOptions {
     alwaysLoaded?: { lines: number; bytes: number };
     k?: number;
     rank?: Ranker | { weights: Partial<RankWeights> };
-    includeStale?: "exclude" | "flagged" | "include";
-    timeAware?: boolean;
+    includeStale?: "exclude" | "flagged";
     format?: Formatter;
     /** May only drop notes; anything else it returns is ignored and logged. */
     filter?: (note: Note, room: Room) => boolean;
@@ -108,7 +107,6 @@ export interface OpenMemoryOptions {
   };
   index?: {
     keys?: (note: Note) => string[] | Promise<string[]>;
-    contextualPrefix?: boolean;
   };
 }
 
@@ -126,12 +124,8 @@ export interface ResolvedOptions {
   storage: Storage;
   groupsOf: GroupsResolver;
   tokens: TokensResolver | undefined;
-  /** Looks a person up by email in `people`, when given. */
-  personByEmail: (email: string) => Person | undefined;
   /** The `people` key of the person with this email, when `people` is given. */
   personIdByEmail: (email: string) => string | undefined;
-  /** Whether `people` was given (rather than a `groups` function). */
-  hasPeople: boolean;
   /** Everyone in `people`, as `[key, person]`; empty with a `groups` function. */
   peopleList: ReadonlyArray<readonly [string, Readonly<Person>]>;
   grants: Grants;
@@ -160,8 +154,7 @@ export interface ResolvedOptions {
     alwaysLoaded: { lines: number; bytes: number };
     k: number;
     rank: Ranker | { weights: RankWeights };
-    includeStale: "exclude" | "flagged" | "include";
-    timeAware: boolean;
+    includeStale: "exclude" | "flagged";
     format: Formatter | undefined;
     filter: ((note: Note, room: Room) => boolean) | undefined;
   };
@@ -174,7 +167,6 @@ export interface ResolvedOptions {
   };
   index: {
     keys: ((note: Note) => string[] | Promise<string[]>) | undefined;
-    contextualPrefix: boolean;
   };
 }
 
@@ -213,9 +205,9 @@ const TOP_KEYS = [
 const SECTION_KEYS: Record<string, string[]> = {
   models: ["assist"],
   write: ["requireSources", "dedupe", "dedupeThreshold", "maxNoteChars", "directScopes", "beforeWrite"],
-  recall: ["budget", "alwaysLoaded", "k", "rank", "includeStale", "timeAware", "format", "filter"],
+  recall: ["budget", "alwaysLoaded", "k", "rank", "includeStale", "format", "filter"],
   lint: ["checks", "consolidate", "autoApply", "contradictions", "onFinding"],
-  index: ["keys", "contextualPrefix"],
+  index: ["keys"],
 };
 
 function presetGrants(tier: Tier): Grants {
@@ -440,12 +432,8 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
             `must be a number, and one of ${Object.keys(DEFAULTS.weights).join(", ")}`,
           );
   }
-  if (r.includeStale !== undefined && !["exclude", "flagged", "include"].includes(r.includeStale))
-    fail("recall.includeStale", 'must be "exclude", "flagged" or "include"');
-  if (r.timeAware !== undefined && typeof r.timeAware !== "boolean")
-    fail("recall.timeAware", "must be true or false");
-  if (r.timeAware === true && o.models?.assist === undefined)
-    fail("recall.timeAware", "needs models.assist to parse time ranges");
+  if (r.includeStale !== undefined && !["exclude", "flagged"].includes(r.includeStale))
+    fail("recall.includeStale", 'must be "exclude" or "flagged"');
   if (r.format !== undefined && !isFn(r.format)) fail("recall.format", "must be a function");
   if (r.filter !== undefined && !isFn(r.filter)) fail("recall.filter", "must be a function");
 
@@ -467,10 +455,6 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
   const ix = (o.index ?? {}) as NonNullable<OpenMemoryOptions["index"]>;
   if (!isObj(o.index ?? {})) fail("index", "must be an object");
   if (ix.keys !== undefined && !isFn(ix.keys)) fail("index.keys", "must be a function");
-  if (ix.contextualPrefix !== undefined && typeof ix.contextualPrefix !== "boolean")
-    fail("index.contextualPrefix", "must be true or false");
-  if (ix.contextualPrefix === true && o.models?.assist === undefined)
-    fail("index.contextualPrefix", "needs models.assist to write the prefix");
 
   if (bad.length > 0) {
     throw new OpenMemoryError(
@@ -510,9 +494,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     storage: o.storage,
     groupsOf,
     tokens: o.tokens,
-    personByEmail: (email) => byEmail.get(email.toLowerCase()),
     personIdByEmail: (email) => idByEmail.get(email.toLowerCase()),
-    hasPeople: o.people !== undefined,
     peopleList: Object.freeze(
       [...idByEmail].map(([email, id]) => [id, byEmail.get(email) as Readonly<Person>] as const),
     ),
@@ -546,7 +528,6 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
       k: r.k ?? DEFAULTS.k,
       rank: isFn(r.rank) ? (r.rank as Ranker) : deepFreeze({ weights }),
       includeStale: r.includeStale ?? "flagged",
-      timeAware: r.timeAware ?? o.models?.assist !== undefined,
       format: r.format,
       filter: r.filter,
     }),
@@ -557,7 +538,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
       contradictions: l.contradictions,
       onFinding: l.onFinding,
     }),
-    index: Object.freeze({ keys: ix.keys, contextualPrefix: ix.contextualPrefix ?? false }),
+    index: Object.freeze({ keys: ix.keys }),
   });
 }
 
