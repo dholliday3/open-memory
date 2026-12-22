@@ -14,7 +14,7 @@ open-memory owns only the rules that keep memory safe.
   - Two `openMemory()` instances in one process never share anything.
   - Storage, search, the clock, ids, the logger and every model come in as options.
 - **No network in `core`.** Only a plug-in the app passes in talks to the outside world.
-- **Works with no model at all.** Storage, permissions, recall, search and the log are deterministic. Models are optional and only for model-assisted steps: contradiction checks, merge proposals, contextual index keys, time-range parsing and embeddings. Core takes a model as an `Assistant` (`complete({ system, prompt })`), so it has no AI SDK dependency and any provider works. There is no ready-made adapter package yet: write the few lines that call your model and return its text.
+- **Works with no model at all.** Storage, permissions, recall, search and the log are deterministic. A model is optional and used only by lint, to look for contradictions between notes. Core takes a model as an `Assistant` (`complete({ system, prompt })`), so it has no AI SDK dependency and any provider works. There is no ready-made adapter package yet: write the few lines that call your model and return its text.
 - **Options are checked at construction.** `openMemory()` validates its options and throws one clear error naming every bad field, instead of failing on the first request.
 - **Presets are bundles of defaults.** `tier: "small" | "team"` fills in defaults, and any option set explicitly wins.
 - **Every option is documented** in this file, with its default and where the default came from (`docs/defaults.md` for measured ones).
@@ -135,8 +135,7 @@ Groups are read again on every call, so taking someone out of `dept-sales` takes
 | `recall.alwaysLoaded` | the index, within 200 lines or 25 KB until measured (the limits Claude Code uses for `MEMORY.md`) | The small layer loaded every turn: the index of note titles the room may read, plus pinned notes |
 | `recall.k` | 20 until measured | How many notes search returns before the budget cut, besides pinned ones. A turn with no words to search for gets the best-ranked ones, so the most recent |
 | `recall.rank` | built-in: relevance, then recency, pinned first, nearer scope first | A function, or `{ weights }` for the built-in ranker |
-| `recall.includeStale` | measured; until then `"flagged"` | `"exclude"`, `"flagged"` (shown with a stale marker), or `"include"` |
-| `recall.timeAware` | `true` when `models.assist` is set | Parse a time range from the query and filter by it. LongMemEval measured +11.3% recall from this |
+| `recall.includeStale` | measured; until then `"flagged"` | `"exclude"`, or `"flagged"` (shown with a stale marker) |
 | `recall.format` | built-in | `(note) → string` for how a note reads to the model. The default shows title, body, sources, `checked_at` and status |
 | `recall.filter` | none | `(note, room) → boolean`. May only drop notes. Applies to recall, the index and search |
 
@@ -170,8 +169,7 @@ Everything else (contradictions, duplicates to merge, several notes about one en
 
 | Option | Default | What it does |
 |---|---|---|
-| `index.keys` | title, tags and entities from the front matter | Extra text indexed with each note. With `models.assist`, key facts are added to the index entry (LongMemEval's fact-augmented keys, +9.4% recall@k), without changing the note |
-| `index.contextualPrefix` | `false` until measured | Prepend a short line of context to each indexed note (Anthropic's contextual retrieval) |
+| `index.keys` | none | `(note) → string[]`: extra words to find a note by, without changing it. Used by the built-in keyword search, so only when neither `search` nor the storage has a search of its own |
 
 ### Quarry plug-ins (`@dholliday3/open-memory/quarry`)
 
@@ -234,23 +232,23 @@ In an eve agent with the extension, pass `onInteraction: (action, ctx) => handle
 
 ## 4. Extension points
 
-Each is a small TypeScript interface in `core`, with a conformance test any implementation can run:
+Each is a small TypeScript interface in `core`. `Storage` has a conformance suite any implementation can run (`testing/conformance`):
 
 | Interface | Built-ins | Write your own when… |
 |---|---|---|
 | `Storage` | memory, files, Postgres | your notes live in Notion, S3, or another database |
-| `Search` | grep, Postgres full-text, Quarry, hybrid | you have a search service already |
+| `Search` | keyword search, Postgres full-text, Quarry joined with either | you have a search service already |
 | `AudienceResolver` | `fromRoom()`, Quarry | sources live in a system Quarry doesn't index |
 | `ChangeFeed` | Quarry | you get change events from elsewhere |
 | `MembersResolver` | Slack | your chat isn't Slack |
 | `SourceReader` | open-connect-backed readers (later), Quarry | lint must re-read a source we don't support |
-| `Ranker`, `Formatter`, `ContradictionChecker`, `Embedder` | built-in | you want different behaviour and will measure it |
+| `Ranker`, `Formatter`, `ContradictionChecker` | built-in | you want different behaviour and will measure it |
 
 **Events:** `memory.on("write" | "change" | "recall" | "refusal" | "lint", handler)` for telemetry. `change` fires when a note is forgotten, archived, proposed, decided or marked stale, and when a proposal is closed without a decision (`{ noteId, action }`, with `proposalId` for `propose`, `decide` and `close`); `pushNotes` listens to it. OpenTelemetry spans are emitted when the app passes a tracer.
 
 ## 5. Optional plug-ins
 
-These are kept out of `core` and added only if a benchmark shows they pay:
+Not built. They'd be kept out of `core`, and added only if a benchmark shows they pay:
 - **`open-memory/embeddings`:** hybrid search, meaning Postgres full-text plus pgvector, fused by reciprocal rank. Anthropic measured 49% fewer failed retrievals for contextual embeddings plus BM25, and 67% with reranking.
 - **`open-memory/rerank`:** a reranking step taking a reranker model.
 

@@ -109,7 +109,7 @@ Make the `memory` push source and two tokens once, as in [quarry.md](quarry.md#s
 | `QUARRY_MEMORY_TOKEN` | a connector token for the `memory` source, for pushing notes |
 | `QUARRY_MEMORY_SOURCE_ID` | the `memory` source's id |
 
-Three Quarry routes open-memory uses (`/v1/lookup`, `/v1/changes`, `/v1/me/acl`) are newer than Quarry v0.1.0. Against an older Quarry, a note can cite only the conversation it came from, and changed documents aren't flagged. See [quarry.md](quarry.md#what-works-with-quarry-today-and-what-waits-on-quarry).
+It needs a Quarry newer than v0.1.0. Against v0.1.0, a note can cite only the conversation it came from, and changed documents aren't flagged. See [quarry.md](quarry.md#which-quarry-you-need).
 
 ## 6. Schedules and the skill
 
@@ -151,7 +151,7 @@ In a test workspace, with temporary groups if the team has no departments yet: A
 
 1. **A proposal reaches the lead.** Ana, in a DM with the agent: "Note that annual plans get 15% off when a customer asks about price, and share it with Sales." The agent writes a personal note and proposes it to `department:sales`. Ben gets a DM card: "Ana asks to share a note with sales", the note, its source, and Approve / Reject. Ana gets no card.
 2. **Approving shares it with Sales and nobody else.** Ben presses Approve and confirms. The card changes to "Shared with sales, decided by Ben." Ask the agent about annual discounts in a DM from each of them: both see it. Then take `dept-sales` off Ana, redeploy, and ask again: Ana no longer sees it. Put the group back afterwards.
-3. **A changed source flags the note.** Needs Quarry's `/v1/changes` route. Write a note citing a Google Doc Quarry indexes, edit the doc, wait for `memory__changes`. The note's owner gets a DM saying the note may be out of date, and recall shows it as stale.
+3. **A changed source flags the note.** Needs Quarry. Write a note citing a Google Doc Quarry indexes, edit the doc, wait for `memory__changes`. The note's owner gets a DM saying the note may be out of date, and recall shows it as stale.
 4. **An edit reaches the card.** Ana proposes another note, then asks the agent to correct it and propose it again. Ben's card changes to the corrected text, with no second card.
 5. **A press that isn't allowed.** Take `sales-leads` off Ben, redeploy, and have him press Approve on a waiting card. A reply under the card says he needs the grant, and the note stays Ana's. Put the group back afterwards.
 

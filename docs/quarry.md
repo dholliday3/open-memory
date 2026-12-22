@@ -2,20 +2,20 @@
 
 With Quarry, the team tier gets three things it can't work out alone:
 
-- **Who may read a cited document.** A note citing a Drive file, a Slack thread or a GitHub issue gets that document's audience from Quarry's ACL, as the writer sees it (`quarryAudience`). When the writer reads the document only through a token they hold today (a Slack channel, a Drive group), that token is checked again at every read, theirs too. Until Quarry has `GET /v1/me/acl` (or while it fails), Quarry can't say which token that is, so the writer keeps reading the note as of the day it was written, as with any source whose readers are unknown. Set `tokens: quarryTokens(client)` whenever you use `quarryAudience`: without it open-memory can't tell who holds those tokens, and writes citing group-shared documents are refused.
+- **Who may read a cited document.** A note citing a Drive file, a Slack thread or a GitHub issue gets that document's audience from Quarry's ACL, as the writer sees it (`quarryAudience`). When the writer reads the document only through a token they hold today (a Slack channel, a Drive group), that token is checked again at every read, theirs too. While `GET /v1/me/acl` fails, Quarry can't say which token that is, so the writer keeps reading the note as of the day it was written, as with any source whose readers are unknown. Set `tokens: quarryTokens(client)` whenever you use `quarryAudience`: without it open-memory can't tell who holds those tokens, and writes citing group-shared documents are refused.
 - **When a cited document changes.** Quarry's change feed marks the notes citing it stale (`quarryChanges`, `quarrySources`).
 - **Search.** Notes are pushed into Quarry as documents of a push source, with their audience as the ACL, so Quarry's hybrid search finds them, filtered by the same rule (`pushNotes`, `quarrySearch`). `quarrySearch` asks the storage's own search too and joins the two by rank, so a note Quarry doesn't hold is still found.
 
-## What works with Quarry today, and what waits on Quarry
+## Which Quarry you need
 
-| Plug-in | Quarry routes | Status |
+The first release after v0.1.0, or a build of its `main`: `/v1/lookup`, `/v1/changes` and `/v1/me/acl` are newer than v0.1.0. CI runs `packages/quarry/test/live-quarry.test.ts` against a Quarry built from `main`, on SQLite.
+
+| Plug-in | Quarry routes | Against v0.1.0 |
 |---|---|---|
-| `pushNotes`, `quarrySearch` | `POST /v1/sources/{id}/documents`, `POST /v1/search` | Work with Quarry as it is |
-| `quarryAudience`, `quarrySources` | `POST /v1/lookup` | Work with Quarry from the release after v0.1.0 (Quarry PR #32). Against an older Quarry every lookup fails, so every cited document is unknown and notes citing one stay personal |
-| `quarryChanges` | `GET /v1/changes` | Works with Quarry from the release after v0.1.0. Against an older Quarry `pollChanges` reports the error in `feed.error` and marks nothing |
-| `quarryTokens` | `GET /v1/me/acl` | Works with Quarry from the release after v0.1.0. Against an older Quarry people hold no Quarry tokens, which narrows notes based on group-shared documents to the writer |
-
-All of them are checked against a local Quarry on SQLite (`packages/quarry/test/live-quarry.test.ts`).
+| `pushNotes`, `quarrySearch` | `POST /v1/sources/{id}/documents`, `POST /v1/search` | Work |
+| `quarryAudience`, `quarrySources` | `POST /v1/lookup` | Every lookup fails, so every cited document is unknown and notes citing one stay personal |
+| `quarryChanges` | `GET /v1/changes` | `pollChanges` reports the error in `feed.error` and marks nothing; the extension's schedule fails |
+| `quarryTokens` | `GET /v1/me/acl` | People hold no Quarry tokens, which narrows notes based on group-shared documents to the writer |
 
 Everything here fails closed: a Quarry outage, a missing route or a malformed answer makes notes narrower, never wider.
 
@@ -99,7 +99,7 @@ Quarry's [API reference](https://github.com/dholliday3/quarry/blob/main/docs/api
 - **An expired cursor** (`410`, code `cursor_expired`): the log no longer holds everything after it, because entries past `changes.keep_days` were deleted or the database was restored. open-memory drops the cursor, reads again from the start of what Quarry keeps, and, with `sources` set, re-reads every cited source through `/v1/lookup`, since changes in the gap are gone. `feed.restarted` in the poll's result says it happened. Poll more often than `changes.keep_days` (30 days by default) and this only follows a restore.
 - **`GET /v1/me/acl`** (service token, `X-Quarry-Principal`): the tokens a person holds.
 
-### Already in Quarry
+### Behaviour open-memory relies on
 
 - The push source accepts `group:memory:…` members and ACLs, and `retain` with every note id. Confirmed against a local Quarry.
 - `POST /v1/search` with `"sources": ["memory"]` answers 400 ("no source with the id, name or kind") when the person can read nothing in that source. The client reads that as no results.

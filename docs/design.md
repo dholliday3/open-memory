@@ -50,7 +50,7 @@ The shape is Karpathy's LLM wiki: sources come in, the agent compiles notes, an 
 | Storage | markdown files in a git repository | Postgres (with the same markdown body and front matter) |
 | Search | the index plus grep or full-text search | Quarry, or Postgres full-text search |
 | Audience of sources | from the room: a DM → personal, a private channel → its members, public → company | Quarry's ACLs for each cited document |
-| Stale notes | a weekly lint re-reads the sources | Quarry's sync events flag them when a source changes, plus a nightly lint |
+| Stale notes | a daily lint re-reads the sources | Quarry's change feed flags them when a source changes, plus a daily lint |
 | Needs Quarry | no | recommended |
 
 The tier is configuration (`tier: "small" | "team"`), not a different product. A small company can move to Postgres and Quarry later without rewriting its notes.
@@ -170,8 +170,8 @@ Read eve's own docs first: `node_modules/eve/docs/memory/index.mdx` and `custom-
   - If the recall context doesn't carry the channel, recall falls back to the caller's personal notes. Check eve's `SessionContext` type in `node_modules` before building.
 - **Recall:**
   - Notes the room may read, most relevant first, within a budget taken from the model's context window.
-  - Each note goes in as one message with a stable `id` (the note id), so an updated note replaces its earlier copy instead of piling up. eve's default `supersede: "hide"` does this.
-- **Tools:** `notes__search`, `notes__write`, `notes__propose`, and `notes__approve` for people who hold the grant. Writes use `operationId` as an idempotency key, because eve may retry a step.
+  - Everything goes in as one message, always under the same `id`: the index, then each note with its id and version. eve keeps a message until a later one replaces its id, so with an id per note, one recalled in a DM would stay in the model's context after the conversation moved to a room that may not read it. eve's default `supersede: "hide"` does the replacing.
+- **Tools:** `notes__search`, `notes__write`, `notes__edit`, `notes__propose`, `notes__proposals` and `notes__approve`. An edit names the version the model read and an approval the one the approver saw, so neither acts on text nobody looked at. Writes and edits use `operationId` as an idempotency key, because eve may retry a step.
 - **Capture:** does nothing. open-memory never extracts memories from transcripts (section 11).
 - **Skill:** a short instruction on what's worth a note (decisions and why, preferences, corrections, procedures, ownership), what isn't (anything a system of record holds), and to always cite the source.
 - **Schedule:** the lint routine, run as the notes' owners, with findings sent to them in Slack.
@@ -235,8 +235,8 @@ Each choice below comes from a measured result elsewhere. [docs/evaluation.md](e
 | Say what memory is for, not rigid rules; rigid rules can hurt strong models | Anthropic | The default skill is short and about purpose. Its wording is benchmarked like any default |
 | Invalidate instead of overwriting, and keep validity windows | Zep / Graphiti's bitemporal edges | `valid_from`, `invalid_at` and `superseded_by` on notes |
 | Check new memories against similar ones at write time (add, update, delete or nothing) | Mem0; MERIT's structured store with update-on-write did best | `write.dedupe: "update-on-write"` |
-| Hybrid keyword and vector search, with context prefixes and reranking, cuts retrieval failures 49–67% | Anthropic, contextual retrieval | Optional embeddings and rerank plug-ins; Quarry is already hybrid |
-| Index extracted key facts with each item (+9.4% recall@k), and filter time-bound questions by a parsed time range (+11.3% recall) | LongMemEval | `index.keys` and `recall.timeAware` |
+| Hybrid keyword and vector search, with context prefixes and reranking, cuts retrieval failures 49–67% | Anthropic, contextual retrieval | Quarry is already hybrid; `quarrySearch` joins it with the storage's own search. Embeddings and reranking without Quarry aren't built |
+| Index extracted key facts with each item (+9.4% recall@k), and filter time-bound questions by a parsed time range (+11.3% recall) | LongMemEval | `index.keys`; filtering by time isn't built |
 | Keep model judgement out of the read path. Leaks in multi-user systems come from wrong judgement calls | Eywa; PiSAs | Retrieval and permission checks are deterministic code; models only assist writing and lint |
 | Being recalled isn't being used: agents act on a correctly recalled value only 55% of the time, and stale memory causes confidently wrong actions | MERIT | Recall shows dates, sources and stale markers; the benchmarks measure use and stale-memory harm, not only recall |
 

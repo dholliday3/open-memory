@@ -31,10 +31,10 @@ export default notesMemory();
 
 That's all an agent writes. The extension brings the notes tools and skill, and schedules for lint and catch-up; it creates its tables on first use, and `eve build` needs no env vars. It runs on self-hosted eve and on eve on Vercel. Quarry, Slack proposal cards and the small tier's folder of notes: see [docs/eve.md](docs/eve.md).
 
-**Status:** being built, milestone by milestone (see PLAN.md). Done so far: the note format and options (M0), the core operations (M1), the scenario runner with its leak suite (M1e), file storage with git history and `open-memory check` (M2), the team tier with departments, proposals and grants (M3), Postgres storage with full-text search and `open-memory migrate` (M4), lint with `open-memory lint` (M5), the eve plug-in (M6), the Quarry plug-ins (M7; see [docs/quarry.md](docs/quarry.md) for the Quarry routes they need), the team tier with proposals as Slack cards (M8), and the eve extension. Not on npm yet.
+**Status:** everything described here works and is tested: both tiers, files and Postgres (direct and through a transaction-mode pooler), lint, the Quarry plug-ins against a real Quarry, and the eve extension on self-hosted eve 1.0.0, 1.20.0 and the newest release. Not proven yet: eve on Vercel, a real Slack workspace (tests use a fake one), and answers from a live model. The defaults marked "unmeasured" in [docs/defaults.md](docs/defaults.md) haven't been benchmarked. Not on npm yet.
 
 - [docs/design.md](docs/design.md): what it is, how it works, and why.
-- [PLAN.md](PLAN.md): the public API, and milestones M0–M10, each with how it's proven.
+- [PLAN.md](PLAN.md): what was built in what order, how each step is proven, and what's left.
 - [docs/configuration.md](docs/configuration.md): every option, hook and extension point.
 - [docs/evaluation.md](docs/evaluation.md): how it's tested end to end and benchmarked against the best-known systems.
 - [docs/context.md](docs/context.md): facts about eve, Quarry and open-connect, and the decisions behind the design.
