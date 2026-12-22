@@ -116,6 +116,8 @@ export interface RecalledNote {
   text: string;
   stale: boolean;
   untrusted: boolean;
+  /** Set when `text` holds only the start of the note, which was too long for `recall.budget`. */
+  cut?: true;
 }
 
 export interface RecallResult {
@@ -1584,10 +1586,12 @@ export class Operations {
         let text = format(structuredClone(original));
         // The first note is cut to fit rather than dropped: one near write.maxNoteChars never fits whole.
         const over = text.length - this.config.recall.budget;
+        let cut = false;
         if (notes.length === 0 && over > 0) {
           const body = original.body.trim();
           const kept = body.length - over - CUT_SHORT.length;
-          if (kept > 0) text = format({ ...structuredClone(original), body: cutTo(body, kept) });
+          cut = kept > 0;
+          if (cut) text = format({ ...structuredClone(original), body: cutTo(body, kept) });
         }
         if (used + text.length > this.config.recall.budget) {
           omitted++;
@@ -1599,6 +1603,7 @@ export class Operations {
           text,
           stale: original.status === "stale",
           untrusted: original.sources.some((s) => s.untrusted === true),
+          ...(cut ? { cut } : {}),
         });
       }
       const index = renderIndex(buildIndex(c.visible), this.config.recall.alwaysLoaded);

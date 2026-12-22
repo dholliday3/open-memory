@@ -228,7 +228,8 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
           );
         for (const n of result.notes)
           parts.push(
-            `<note id="${n.note.id}" version="${n.note.version}">\n${n.text.replaceAll(/<\/note/gi, "<\\/note")}\n</note>`,
+            // An edit replaces the whole text, so the version it needs comes only with the whole text.
+            `<note id="${n.note.id}"${n.cut ? "" : ` version="${n.note.version}"`}>\n${n.text.replaceAll(/<\/note/gi, "<\\/note")}\n</note>`,
           );
         return record(parts.join("\n\n"));
       },
