@@ -118,6 +118,37 @@ describe("team tier: departments", () => {
     expect(await titles(memory, riley)).toContain("Pricing discount rules");
   });
 
+  it("sends every shared scope left out of write.directScopes through a proposal, whatever the grants", async () => {
+    const shared = {
+      room: channel("C-general", "public"),
+      body: "Ten percent.",
+      sources: [{ uri: "doc:public/pricing" }],
+    };
+    const sales = { ...shared, principal: sam, title: "Sales discount", scope: "department:sales" as const };
+    const company = { ...shared, principal: ola, title: "Company discount", scope: "company" as const };
+
+    const open = teamMemory().memory;
+    expect(written(await open.write(sales)).scope).toBe("department:sales");
+    expect(written(await open.write(company)).scope).toBe("company");
+
+    const some = teamMemory({ write: { directScopes: ["department"] } }).memory;
+    expect(written(await some.write(sales)).scope).toBe("department:sales");
+    expect(await refusal(some.write(company))).toBe("not_granted");
+    const own = await personalNote(some, ola, "Company discount");
+    expect((await some.propose({ principal: ola, noteId: own.id, scope: "company" })).targetScope).toBe(
+      "company",
+    );
+
+    // The small tier's preset lets everyone write and edit company notes; the gate still comes first.
+    const none = openMemory({
+      storage: memoryStorage(),
+      groups: () => ["everyone"],
+      audience: fromRoom({ known: () => ["public"] }),
+      write: { directScopes: ["personal"] },
+    });
+    expect(await refusal(none.write(company))).toBe("not_granted");
+  });
+
   it("refuses a direct department write and suggests proposing it", async () => {
     const { memory } = teamMemory();
     let message = "";

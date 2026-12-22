@@ -192,21 +192,24 @@ export class Operations {
     return allowed.some((g) => groups.includes(g));
   }
 
-  /** Whether the principal may write straight into a scope, without a proposal. */
+  /** Whether the principal holds a grant to write notes in a scope. */
+  private async holdsWriteGrant(principal: Principal, access: Access, scope: Scope): Promise<boolean> {
+    const dept = departmentOf(scope);
+    const capabilities =
+      dept !== undefined
+        ? [`notes.approve:dept:${dept}`, `notes.edit:dept:${dept}`]
+        : scope === "company"
+          ? ["notes.edit:company", "notes.write:company"]
+          : ["notes.write:personal"];
+    for (const c of capabilities) if (await this.holds(principal, access, c)) return true;
+    return false;
+  }
+
+  /** Whether the principal may write straight into a scope: a shared one must be in `write.directScopes` too. */
   private async mayWriteDirect(principal: Principal, access: Access, scope: Scope): Promise<boolean> {
-    if (scope === "personal") return this.holds(principal, access, "notes.write:personal");
-    if (scope === "company") {
-      if (await this.holds(principal, access, "notes.edit:company")) return true;
-      return (
-        this.config.write.directScopes.includes("company") &&
-        this.holds(principal, access, "notes.write:company")
-      );
-    }
-    const dept = departmentOf(scope) as string;
-    return (
-      (await this.holds(principal, access, `notes.approve:dept:${dept}`)) ||
-      this.holds(principal, access, `notes.edit:dept:${dept}`)
-    );
+    const kind = scope === "company" ? "company" : "department";
+    if (scope !== "personal" && !this.config.write.directScopes.includes(kind)) return false;
+    return this.holdsWriteGrant(principal, access, scope);
   }
 
   private async requireGrant(principal: Principal, access: Access, scope: Scope): Promise<void> {
@@ -867,7 +870,7 @@ export class Operations {
 
   /** Whether the principal may propose notes for a scope. */
   private async mayPropose(principal: Principal, access: Access, scope: Scope): Promise<boolean> {
-    if (await this.mayWriteDirect(principal, access, scope)) return true;
+    if (await this.holdsWriteGrant(principal, access, scope)) return true;
     if (scope === "company") return this.holds(principal, access, "notes.propose:company");
     const dept = departmentOf(scope) as string;
     if (await this.holds(principal, access, `notes.propose:dept:${dept}`)) return true;

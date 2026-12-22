@@ -110,7 +110,7 @@ or from code, `await migrate(pool, { schema })`. The eve extension does this on 
 | `write.dedupe` | `"update-on-write"` | Before adding a note, look for similar notes the writer can see and return them, so the agent updates one instead of adding a duplicate. Mem0's update step, and the best performer in MERIT. `"off"` to disable |
 | `write.dedupeThreshold` | unset until measured: only the same `entity` or the same title counts | Title-word overlap (0–1) that also counts as similar. A write that finds similar notes returns them instead of writing (`{ written: false, duplicates }`); write again with `duplicateOk: true` to add it anyway |
 | `write.maxNoteChars` | 25,000 until measured | Long notes are refused with a hint to split them by topic |
-| `write.directScopes` | preset | Scopes written without a proposal: personal and company in small, personal only in team |
+| `write.directScopes` | every scope the tier has | The shared scopes (`company`, `department`) a person with the grant may write into without a proposal. It's checked before the grants: `["personal"]` sends every shared note through a proposal, whoever writes it, and someone with the write grant may still propose. Personal notes need only `notes.write:personal`, listed or not. Correcting a note that's already shared needs its edit grant, not this |
 | `write.beforeWrite` | none | `(note, ctx) → note or Refusal`. Redact, classify, or refuse. It may narrow scope and may not widen it |
 
 **Proposals (team tier).** `propose({ principal, noteId, scope })` asks for a note to be read by a department or the company; `decide({ principal, proposalId, decision, reason, noteVersion })` approves or rejects it (with `noteVersion`, the version the decider was shown, an approval of any other version is refused with `stale_version`); `proposals({ principal })` lists those the principal may decide and their own. Who may do what:
@@ -120,8 +120,10 @@ or from code, `await migrate(pool, { schema })`. The eve extension does this on 
 | `notes.propose:dept` | propose into departments they're in (`dept-<name>`) |
 | `notes.propose:dept:<name>` | propose into that department |
 | `notes.propose:company` | propose for the company |
-| `notes.approve:dept:<name>` | decide that department's proposals, and write and edit its notes directly |
-| `notes.edit:company` | decide company proposals, and write and edit company notes directly |
+| `notes.approve:dept:<name>` | decide that department's proposals, and write (with `write.directScopes`) and edit its notes directly |
+| `notes.edit:dept:<name>` | write (with `write.directScopes`) and edit that department's notes directly. Give it to `dept-<name>` to let the whole department |
+| `notes.write:company` | write company notes directly, with `write.directScopes` |
+| `notes.edit:company` | decide company proposals, and write (with `write.directScopes`) and edit company notes directly |
 
 Groups are read again on every call, so taking someone out of `dept-sales` takes away their access to sales notes on their next request.
 

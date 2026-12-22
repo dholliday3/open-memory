@@ -80,6 +80,10 @@ export interface OpenMemoryOptions {
     /** Title-word overlap (0–1) that counts as a duplicate. Unset: same entity or same title only. */
     dedupeThreshold?: number;
     maxNoteChars?: number;
+    /**
+     * Shared scopes a grant holder may write into without a proposal. A scope left out always needs one,
+     * whatever the grants say. Personal notes need only their grant, listed or not.
+     */
     directScopes?: DirectScope[];
     beforeWrite?: BeforeWrite;
   };
@@ -532,7 +536,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
       dedupeThreshold: w.dedupeThreshold,
       maxNoteChars: w.maxNoteChars ?? DEFAULTS.maxNoteChars,
       directScopes: Object.freeze([
-        ...(w.directScopes ?? (t === "small" ? ["personal", "company"] : ["personal"])),
+        ...(w.directScopes ?? ["personal", "company", ...(t === "team" ? ["department" as const] : [])]),
       ]) as DirectScope[],
       beforeWrite: w.beforeWrite,
     }),
