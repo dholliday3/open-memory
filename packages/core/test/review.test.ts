@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { isRefusal, type Note, OpenMemoryError, type Principal, type WriteResult } from "../src/index.js";
+import {
+  isRefusal,
+  memoryStorage,
+  type Note,
+  OpenMemoryError,
+  type Principal,
+  type WriteResult,
+} from "../src/index.js";
 import { ana, bob, channel, dm, guest, member, smallMemory, user } from "./fixtures.js";
 
 // Regression tests for the M1 adversarial review: each names the finding it covers.
@@ -225,6 +232,23 @@ describe("forget takes the replaced versions with it (L2)", () => {
     await memory.forget({ principal: ana, noteId: r.note.id });
     const forgotten = (await memory.log()).filter((e) => e.action === "forget").map((e) => e.noteId);
     expect(forgotten.sort()).toEqual([old.id, r.note.id].sort());
+  });
+
+  it("can be tried again when it stops half way, leaving nothing behind", async () => {
+    const storage = memoryStorage();
+    const { memory } = smallMemory({ storage });
+    const mine = { principal: ana, room: dm(ana) };
+    const old = written(await memory.write({ ...mine, title: "Code", body: "old secret" }));
+    const { note } = await memory.edit({ ...mine, noteId: old.id, body: "new", change: "fact" });
+    const remove = storage.delete;
+    let calls = 0;
+    storage.delete = async (id) => {
+      if (++calls === 2) throw new Error("connection lost");
+      return remove(id);
+    };
+    await expect(memory.forget({ principal: ana, noteId: note.id })).rejects.toThrow("connection lost");
+    await memory.forget({ principal: ana, noteId: note.id });
+    expect(await storage.list()).toEqual([]);
   });
 });
 

@@ -1136,7 +1136,11 @@ export class Operations {
         );
       if (input.noteVersion !== undefined && !Number.isInteger(input.noteVersion))
         throw new OpenMemoryError("bad_request", "noteVersion must be a whole number.", ["noteVersion"]);
+      // An approval that stopped after saving the note: it's shared, and only the record of it is missing.
+      const shared =
+        input.decision === "approve" && note.status !== "proposed" && note.scope === proposal.targetScope;
       if (
+        !shared &&
         input.decision === "approve" &&
         input.noteVersion !== undefined &&
         note.version !== input.noteVersion
@@ -1146,6 +1150,7 @@ export class Operations {
           "The note changed since you saw it. Read the proposal again and decide again.",
         );
       if (
+        !shared &&
         input.decision === "approve" &&
         proposal.noteVersion !== undefined &&
         note.version !== proposal.noteVersion
@@ -1156,7 +1161,8 @@ export class Operations {
         );
       const now = this.now();
       let next: Note;
-      if (input.decision === "approve") {
+      if (shared) next = note;
+      else if (input.decision === "approve") {
         const ceiling = await this.ceiling(access, principal, room, note);
         if (
           ceiling === "unknown" ||
@@ -1188,7 +1194,7 @@ export class Operations {
           status: note.status === "proposed" ? "approved" : note.status,
           version: note.version + 1,
         };
-      if (!(await this.config.storage.update(next, note.version)))
+      if (!shared && !(await this.config.storage.update(next, note.version)))
         throw new Refusal(
           "stale_version",
           "The note changed just now. Read the proposal again and decide again.",
@@ -1394,7 +1400,8 @@ export class Operations {
           )
             gone.push(older);
       }
-      for (const n of gone) {
+      // Oldest first: if it stops half way, the current note is still there to forget again.
+      for (const n of gone.reverse()) {
         await this.closeProposals(n.id, principal, "The note was forgotten.");
         await this.config.storage.delete(n.id);
         await this.log({
