@@ -710,9 +710,12 @@ export class Operations {
         );
       const {
         audience: fromSources,
-        refs,
+        refs: cited,
         roomAudience,
       } = await this.sourceAudience(access, principal, room, sources);
+      // A source once marked untrusted stays so, however it's cited again.
+      const untrusted = new Set(old.sources.filter((s) => s.untrusted).map((s) => s.uri));
+      const refs = cited.map((r) => (untrusted.has(r.uri) ? { ...r, untrusted: true } : r));
       const origin = await this.joinOrigin(access, principal, old.origin, roomAudience);
       const now = this.now();
       if (input.change === "fact") this.requireSources(old.scope, sources);
@@ -787,11 +790,18 @@ export class Operations {
         return { note: fresh, superseded: retired };
       }
 
+      // A document cited again takes the new citation: its version, excerpt and time.
+      const again = new Map(
+        refs.filter((r) => !r.uri.startsWith("conversation:")).map((r) => [r.uri, r] as const),
+      );
       let next: Note = {
         ...structuredClone(old),
         title: (input.title ?? old.title).trim(),
         body: input.body ?? old.body,
-        sources: [...old.sources, ...refs.filter((r) => !old.sources.some((s) => s.uri === r.uri))],
+        sources: [
+          ...old.sources.map((s) => again.get(s.uri) ?? s),
+          ...refs.filter((r) => !old.sources.some((s) => s.uri === r.uri)),
+        ],
         tags: input.tags ?? old.tags,
         pinned: input.pinned ?? old.pinned,
         checkedAt: now,
@@ -807,7 +817,9 @@ export class Operations {
           roomAudience,
           next.sources.map((s) => ({ uri: s.uri, citedAt: s.citedAt })),
         );
-        next.sources = next.sources.map(({ seen: _seen, ...rest }, i) => {
+        next.sources = next.sources.map((s, i) => {
+          if (again.has(s.uri)) return s;
+          const { seen: _seen, ...rest } = s;
           const v = current[i]?.version;
           return typeof v === "string" && v.length > 0 && !rest.uri.startsWith("conversation:")
             ? { ...rest, seen: v }
