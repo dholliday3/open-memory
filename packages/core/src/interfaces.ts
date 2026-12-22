@@ -18,7 +18,10 @@ export interface Proposal {
   id: string;
   noteId: string;
   targetScope: Scope;
+  /** Who acted, as the log names them: `user:<email>`, or `agent:<id>` for an agent acting for someone. */
   proposedBy: string;
+  /** The person it was proposed for, `user:<email>`, who may withdraw it. Missing on older proposals. */
+  proposedFor?: string;
   proposedAt: string;
   /** The note's version when it was proposed. An edit after that makes the proposal stale. */
   noteVersion?: number;

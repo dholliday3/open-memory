@@ -169,6 +169,23 @@ describe("team tier: departments", () => {
     expect(await refusal(none.write(company))).toBe("not_granted");
   });
 
+  it("lets an agent withdraw a proposal only for the person it was made for", async () => {
+    const { memory } = teamMemory();
+    const agentFor = (p: Principal): Principal => ({ id: "triage-bot", email: p.email, kind: "agent" });
+    const note = await personalNote(memory, riley, "Annual pricing discount");
+    const proposal = await memory.propose({
+      principal: agentFor(riley),
+      noteId: note.id,
+      scope: "department:sales",
+    });
+    const withdraw = { proposalId: proposal.id, decision: "reject" as const };
+    expect(await refusal(memory.decide({ ...withdraw, principal: agentFor(casey) }))).toBe("not_granted");
+    expect((await memory.proposals({ principal: agentFor(casey) })).mine).toEqual([]);
+    expect((await memory.decide({ ...withdraw, principal: agentFor(riley) })).proposal.decision).toBe(
+      "reject",
+    );
+  });
+
   it("refuses a direct department write and suggests proposing it", async () => {
     const { memory } = teamMemory();
     let message = "";

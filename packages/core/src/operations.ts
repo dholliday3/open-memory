@@ -1026,7 +1026,7 @@ export class Operations {
         await this.closeProposals(note.id, principal, "Left pending after the note was decided.");
         pending = [];
       }
-      const same = pending.find((p) => p.targetScope === target && p.proposedBy === actorOf(principal));
+      const same = pending.find((p) => p.targetScope === target && proposedBy(p, principal));
       if (same && same.noteVersion === note.version) return same;
       if (pending.length > 0 && !same)
         throw new OpenMemoryError(
@@ -1063,6 +1063,7 @@ export class Operations {
             noteId: note.id,
             targetScope: target,
             proposedBy: actorOf(principal),
+            proposedFor: userToken(principal.email),
             proposedAt: now,
             noteVersion: note.version + (note.status === "proposed" ? 0 : 1),
           };
@@ -1111,7 +1112,8 @@ export class Operations {
         typeof input.proposalId === "string"
           ? await this.config.storage.getProposal(input.proposalId)
           : undefined;
-      const withdrawing = input.decision === "reject" && proposal?.proposedBy === actorOf(principal);
+      const withdrawing =
+        input.decision === "reject" && proposal !== undefined && proposedBy(proposal, principal);
       if (!proposal || !(withdrawing || (await this.mayDecide(principal, access, proposal.targetScope))))
         throw new Refusal(
           proposal ? "not_granted" : "not_found",
@@ -1237,14 +1239,13 @@ export class Operations {
     return this.run("proposals", principal, async () => {
       const access = new Access(this.config);
       const room: Room = { kind: "dm", principal };
-      const me = actorOf(principal);
       const toDecide: PendingProposal[] = [];
       const mine: PendingProposal[] = [];
       for (const proposal of await this.config.storage.listProposals()) {
         if (proposal.decision !== undefined) continue;
         const note = await this.config.storage.get(proposal.noteId);
         if (note?.status !== "proposed" || note.supersededBy) continue;
-        if (proposal.proposedBy === me && canRead(note.audience, [await access.tokensOf(principal)]))
+        if (proposedBy(proposal, principal) && canRead(note.audience, [await access.tokensOf(principal)]))
           mine.push({ proposal, note });
         else if (await this.mayDecide(principal, access, proposal.targetScope)) {
           const ceiling = await this.ceiling(access, principal, room, note);
@@ -1321,7 +1322,7 @@ export class Operations {
       const deciders: Principal[] = [];
       for (const [id, person] of this.config.peopleList) {
         const who: Principal = { id, email: person.email, kind: "user" };
-        if (actorOf(who) === proposal.proposedBy) continue;
+        if (proposedBy(proposal, who)) continue;
         if (!(await this.mayDecide(who, access, proposal.targetScope))) continue;
         const ceiling = await this.ceiling(access, who, { kind: "dm", principal: who }, note);
         if (ceiling !== "unknown" && (await this.within(access, ceiling, [userToken(who.email)], true)))
@@ -1627,6 +1628,13 @@ function citedAgain(old: SourceRef, next: SourceRef | undefined): SourceRef {
   const changed = old.seen !== undefined && next.seen !== undefined && old.seen !== next.seen;
   if (old.excerpt === undefined || next.excerpt !== undefined || changed) return next;
   return { ...next, excerpt: old.excerpt };
+}
+
+/** Whether this person proposed it. An agent's name is the same for everyone it acts for, so it isn't enough. */
+function proposedBy(p: Proposal, principal: Principal): boolean {
+  return p.proposedFor !== undefined
+    ? p.proposedFor === userToken(principal.email)
+    : p.proposedBy === actorOf(principal);
 }
 
 function safeFilter(filter: (note: Note, room: Room) => boolean, note: Note, room: Room): boolean {

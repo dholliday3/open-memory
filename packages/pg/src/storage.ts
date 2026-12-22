@@ -116,6 +116,7 @@ function toProposal(row: Record<string, unknown>): Proposal {
     proposedBy: row.proposed_by as string,
     proposedAt: row.proposed_at as string,
   };
+  if (row.proposed_for !== null) p.proposedFor = row.proposed_for as string;
   if (row.note_version !== null) p.noteVersion = row.note_version as number;
   if (row.decision !== null) p.decision = row.decision as Proposal["decision"];
   if (row.decided_by !== null) p.decidedBy = row.decided_by as string;
@@ -136,6 +137,7 @@ function proposalParams(p: Proposal): unknown[] {
     p.decidedBy ?? null,
     p.decidedAt ?? null,
     p.reason ?? null,
+    p.proposedFor ?? null,
   ];
 }
 
@@ -306,8 +308,8 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
 
     async createProposal(p) {
       await pool.query(
-        `insert into ${s}.proposals (id, note_id, target_scope, proposed_by, proposed_at, note_version, decision, decided_by, decided_at, reason)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        `insert into ${s}.proposals (id, note_id, target_scope, proposed_by, proposed_at, note_version, decision, decided_by, decided_at, reason, proposed_for)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         proposalParams(p),
       );
     },
@@ -324,12 +326,12 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
 
     async updateProposal(p) {
       await pool.query(
-        `insert into ${s}.proposals (id, note_id, target_scope, proposed_by, proposed_at, note_version, decision, decided_by, decided_at, reason)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        `insert into ${s}.proposals (id, note_id, target_scope, proposed_by, proposed_at, note_version, decision, decided_by, decided_at, reason, proposed_for)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          on conflict (id) do update set note_id = excluded.note_id, target_scope = excluded.target_scope,
            proposed_by = excluded.proposed_by, proposed_at = excluded.proposed_at, note_version = excluded.note_version,
            decision = excluded.decision, decided_by = excluded.decided_by, decided_at = excluded.decided_at,
-           reason = excluded.reason`,
+           reason = excluded.reason, proposed_for = excluded.proposed_for`,
         proposalParams(p),
       );
     },
