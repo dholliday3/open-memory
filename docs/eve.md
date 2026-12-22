@@ -60,7 +60,7 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `provider` | none | The memory slot's options: `recallLimit`, `confirmApprovals`, `untrustedSource`, `webChannels`, `principal`, `callerKind` (configuration.md, eve extension) |
 | `onReady` | none | `(built) => void`, called once open-memory is built, with `{ memory, cards, pusher, flush }` |
 
-A config mistake, such as no `databaseUrl`, `dir` or `pool`, is found on first use and logged. Memory is then off for the turn (recall says notes are unavailable, and there are no notes tools), never a failed turn, and the schedules skip with a warning.
+A config mistake, such as no `databaseUrl`, `dir` or `pool`, is found on first use and logged. Memory is then off for the turn (recall says notes are unavailable, and there are no notes tools), never a failed turn, and the schedules skip with a warning. The same goes for a turn the database fails: it's logged, and the next turn tries again. The pool made from `databaseUrl` gives up on a connection after 5 seconds and on a query after 10, so a database that stops answering can't hang a turn. A `pool` you pass keeps its own limits: set `connectionTimeoutMillis` and `query_timeout` on it.
 
 ## 3. The memory file
 

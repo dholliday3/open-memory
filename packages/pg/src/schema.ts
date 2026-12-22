@@ -1,4 +1,4 @@
-import pg, { type Pool } from "pg";
+import pg, { type Pool, type QueryConfig } from "pg";
 import { transaction } from "./transaction.js";
 
 /** A schema name open-memory accepts: lowercase letters, digits and underscores. */
@@ -149,6 +149,9 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
   },
 ];
 
+/** unmeasured: how long one migration may run. */
+const MIGRATION_TIMEOUT_MS = 10 * 60_000;
+
 const quote = (schema: string) => `"${checkSchemaName(schema)}"`;
 
 export interface MigrateOptions {
@@ -210,7 +213,11 @@ export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise
       );
     for (const m of migrations) {
       if (done.has(m.version)) continue;
-      await client.query(m.sql.replaceAll("$s", s));
+      // Rewriting a big table may take longer than the pool's query_timeout allows.
+      await client.query({
+        text: m.sql.replaceAll("$s", s),
+        query_timeout: MIGRATION_TIMEOUT_MS,
+      } as QueryConfig);
       await client.query(`insert into ${s}.schema_migrations (version, name) values ($1, $2)`, [
         m.version,
         m.name,

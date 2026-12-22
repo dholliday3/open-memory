@@ -23,6 +23,10 @@ import { slackFindings, slackMembers } from "./slack.js";
 
 /** unmeasured: a turn's recall or tool call, one schedule and a card press, each holding one connection briefly. */
 export const POOL_MAX = 3;
+/** unmeasured: the same limit as a Slack or Quarry call, for connecting to Postgres or waiting for a free connection. */
+export const CONNECT_TIMEOUT_MS = 5_000;
+/** unmeasured: far above any query open-memory makes, so only a database that has stopped answering reaches it. */
+export const QUERY_TIMEOUT_MS = 10_000;
 
 /** The mount's keys that aren't `openMemory()` options. */
 const OWN_KEYS = new Set([
@@ -156,7 +160,12 @@ export function poolKeeper() {
       if (c.pool) return c.pool;
       if (!c.databaseUrl) return undefined;
       if (own) return own;
-      own = new pg.Pool({ connectionString: c.databaseUrl, max: c.poolMax ?? POOL_MAX });
+      own = new pg.Pool({
+        connectionString: c.databaseUrl,
+        max: c.poolMax ?? POOL_MAX,
+        connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+        query_timeout: QUERY_TIMEOUT_MS,
+      });
       own.on("error", (error) =>
         c.logger?.warn?.("open-memory lost an idle database connection", { error: error.message }),
       );

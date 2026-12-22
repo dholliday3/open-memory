@@ -19,7 +19,9 @@ export async function transaction<T>(
     await client.query("commit");
     return result;
   } catch (error) {
-    await client.query("rollback").catch(lost);
+    // After pg's query_timeout the query is still running, and a rollback would only wait behind it.
+    if (error instanceof Error && error.message === "Query read timeout") lost(error);
+    else await client.query("rollback").catch(lost);
     throw error;
   } finally {
     client.off("error", lost);
