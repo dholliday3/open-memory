@@ -97,12 +97,24 @@ const cut = (t: string, max: number) => {
   }
   return `${out}…`;
 };
+/** The whole text in pieces of at most `max`, broken after a line where there is one, never inside an emoji. */
+const pieces = (t: string, max: number): string[] => {
+  const out: string[] = [];
+  let rest = t;
+  while (rest.length > max) {
+    let end = rest.lastIndexOf("\n", max - 1) + 1;
+    if (end === 0) end = /[\uD800-\uDBFF]/.test(rest[max - 1] ?? "") ? max - 1 : max;
+    out.push(rest.slice(0, end));
+    rest = rest.slice(end);
+  }
+  return [...out, rest].filter((piece) => piece.trim() !== "");
+};
 /** A conversation's address means nothing to a reader and isn't for them. */
 const hideConversations = (t: string) => t.replace(/conversation:\S+/g, "a conversation");
 /** How many times a card that won't update is tried before it's left as it is. */
 const MAX_TRIES = 5;
 const TITLE_MAX = 200;
-/** Slack refuses a section over 3000 characters; title, gap and body stay under it. */
+/** Slack refuses a section over 3000 characters, so a long note takes several. */
 const SECTION_MAX = 2900;
 
 /**
@@ -169,7 +181,6 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
   function render(proposal: Proposal, note: Note) {
     const scope = scopeName(proposal.targetScope);
     const title = cut(note.title, TITLE_MAX);
-    const body = cut(note.body, SECTION_MAX - title.length - 2);
     const sources = note.sources
       .map((s) => cut(s.uri, 200))
       .filter((u) => !u.startsWith("conversation:"))
@@ -182,7 +193,7 @@ export function slackProposals(options: SlackProposalsOptions): SlackProposals {
           text: `${nameOf(proposal.proposedBy)} asks to share a note with ${scope}.`,
         },
       },
-      { type: "section", text: { type: "plain_text", text: `${title}\n\n${body}` } },
+      ...pieces(`${note.title}\n\n${note.body}`, SECTION_MAX).flatMap(plain),
       {
         type: "context",
         elements: [

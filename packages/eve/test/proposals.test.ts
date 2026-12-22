@@ -207,14 +207,17 @@ describe("slackProposals, after review", () => {
     expect(posts(s)[0]?.params.mrkdwn).toBe("false");
   });
 
-  it("cuts a long title and body to fit Slack's limit, without splitting an emoji", async () => {
+  it("shows a long note whole, in pieces Slack takes, without splitting an emoji", async () => {
     const s = setup();
-    await proposed(s, "T".repeat(800), `${"b".repeat(2894)}😀😀😀😀😀😀😀😀`);
-    const blocks = JSON.parse(posts(s)[0]?.params.blocks ?? "[]");
-    const text: string = blocks[1].text.text;
-    expect(Array.from(text).length).toBeLessThanOrEqual(2900);
-    expect(text.length).toBeLessThanOrEqual(3000);
-    expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    const body = `${"b".repeat(2894)}${"😀".repeat(3000)}\nthe last line`;
+    await proposed(s, "T".repeat(150), body);
+    const blocks: { type: string; text: { text: string } }[] = JSON.parse(posts(s)[0]?.params.blocks ?? "[]");
+    const texts = blocks.filter((b) => b.type === "section").map((b) => b.text.text);
+    expect(texts.slice(1).join("")).toBe(`${"T".repeat(150)}\n\n${body}`);
+    for (const text of texts) {
+      expect(text.length).toBeLessThanOrEqual(3000);
+      expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    }
   });
 
   it("a card that fails for one lead still reaches the others", async () => {
