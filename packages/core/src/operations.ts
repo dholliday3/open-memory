@@ -815,7 +815,7 @@ export class Operations {
         title: (input.title ?? old.title).trim(),
         body: input.body ?? old.body,
         sources: [
-          ...old.sources.map((s) => again.get(s.uri) ?? s),
+          ...old.sources.map((s) => citedAgain(s, again.get(s.uri))),
           ...refs.filter((r) => !old.sources.some((s) => s.uri === r.uri)),
         ],
         tags: input.tags ?? old.tags,
@@ -1609,6 +1609,17 @@ export class Operations {
   async readLog(): Promise<LogEntry[]> {
     return this.config.storage.readLog();
   }
+}
+
+/**
+ * The new citation of a source, with the old quote when it brings none and the source isn't known to have
+ * changed: the note keeps the evidence it rests on.
+ */
+function citedAgain(old: SourceRef, next: SourceRef | undefined): SourceRef {
+  if (next === undefined) return old;
+  const changed = old.seen !== undefined && next.seen !== undefined && old.seen !== next.seen;
+  if (old.excerpt === undefined || next.excerpt !== undefined || changed) return next;
+  return { ...next, excerpt: old.excerpt };
 }
 
 function safeFilter(filter: (note: Note, room: Room) => boolean, note: Note, room: Room): boolean {

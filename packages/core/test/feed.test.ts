@@ -282,9 +282,13 @@ describe("pollChanges with the version a note was based on", () => {
       body: "Late April.",
       sources: [{ uri: "doc:plan" }],
     });
+    // Cited without a quote: the one from the same version is still its evidence, until the document changes.
     expect(again.sources).toEqual([
-      expect.objectContaining({ uri: "doc:plan", seen: "v2", untrusted: true }),
+      expect.objectContaining({ uri: "doc:plan", seen: "v2", untrusted: true, excerpt: "April" }),
     ]);
+    versions.set("doc:plan", "v3");
+    const may = { ...mine, noteId: note.id, body: "May.", sources: [{ uri: "doc:plan" }] };
+    expect((await memory.edit(may)).note.sources[0]).not.toHaveProperty("excerpt");
   });
 
   it("ignores a change dated after the citation that holds the version the note was based on", async () => {
