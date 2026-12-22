@@ -156,10 +156,10 @@ export function quarrySearch(client: QuarryClient, options: QuarrySearchOptions)
       for (const ids of lists)
         for (const [i, id] of [...new Set(ids)].entries())
           scores.set(id, (scores.get(id) ?? 0) + 1 / (RRF_K + i + 1));
+      // Not cut to query.limit: a forgotten note still in Quarry would take a place from one that's there.
       return [...scores]
         .map(([id, score]) => ({ id, score }))
-        .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
-        .slice(0, query.limit);
+        .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
     },
   };
 }

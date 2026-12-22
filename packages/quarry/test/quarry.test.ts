@@ -667,6 +667,20 @@ describe("pushNotes and quarrySearch: notes in Quarry, found only by their audie
     expect(await found(both(s), ana, general, "Lisbon pricing")).toContain("Decision");
   });
 
+  it("finds every note there is while Quarry still holds forgotten ones", async () => {
+    const s = await pushed();
+    const mine = { principal: ana, room: dm(ana), body: "Budget." };
+    const forgotten: string[] = [];
+    for (let i = 0; i < 5; i++)
+      forgotten.push(written(await s.memory.write({ ...mine, title: `Budget budget ${i}` })).id);
+    for (let i = 0; i < 5; i++) await s.memory.write({ ...mine, title: `Plan ${i}` });
+    await s.pusher.flush();
+    s.pusher.stop();
+    for (const noteId of forgotten) await s.memory.forget({ principal: ana, noteId });
+    const hits = await both(s).search({ principal: ana, room: dm(ana), query: "budget", limit: 5 });
+    expect(hits).toHaveLength(5);
+  });
+
   it("answers from one search while the other fails, and fails only when both do", async () => {
     const s = await pushed();
     const query = { text: "offsite", limit: 5, principal: bob, readers: [["public"]] };
