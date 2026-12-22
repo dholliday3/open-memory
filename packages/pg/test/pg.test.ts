@@ -1,4 +1,7 @@
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { fromRoom, isRefusal, openMemory, type Storage } from "@dholliday3/open-memory-core";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
@@ -28,6 +31,52 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     expect([...a, ...b].sort()).toEqual([1, 2]);
     expect(await migrate(db, { schema })).toEqual([]);
     await db.query(`drop schema "${schema}" cascade`);
+  });
+
+  it("migrates a schema made for a role that can't create schemas, and starts on it again", async () => {
+    const schema = `om_test_${randomBytes(5).toString("hex")}`;
+    const role = `om_own_${randomBytes(4).toString("hex")}`;
+    const url = new URL(databaseUrl as string);
+    url.username = role;
+    url.password = randomBytes(12).toString("hex");
+    await db.query(`create role ${role} login password '${url.password}'`);
+    await db.query(`create schema "${schema}" authorization ${role}`);
+    const own = new pg.Pool({ connectionString: url.toString(), max: 1 });
+    try {
+      expect(await migrate(own, { schema })).toContain(1);
+      expect(await migrate(own, { schema })).toEqual([]);
+      await expect(migrate(own, { schema: `${schema}_x` })).rejects.toThrow(/can't create it/);
+      // A role that may only use the tables starts on a schema that is already up to date.
+      await db.query(`alter schema "${schema}" owner to current_user`);
+      await db.query(`grant usage on schema "${schema}" to ${role}`);
+      expect(await migrate(own, { schema })).toEqual([]);
+    } finally {
+      await own.end();
+      await db.query(`drop schema "${schema}" cascade`);
+      await db.query(`drop owned by ${role}`);
+      await db.query(`drop role ${role}`);
+    }
+  });
+
+  it("fails the call, not the process, when Postgres drops a connection in use", async () => {
+    const schema = await freshSchema(db);
+    const script = fileURLToPath(new URL("fixtures/lost-connection.mjs", import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      "--experimental-transform-types",
+      "--no-warnings",
+      "--conditions=@dholliday3/open-memory-source",
+      script,
+      databaseUrl as string,
+      schema,
+    ]);
+    expect(JSON.parse(stdout)).toEqual({
+      read: "rejected",
+      "after read": 0,
+      write: "rejected",
+      "after write": 0,
+      migrate: "rejected",
+      "after migrate": 0,
+    });
   });
 
   it("refuses a schema another app already keeps tables in", async () => {

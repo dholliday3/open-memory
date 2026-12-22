@@ -52,7 +52,7 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `pool` | none | A `pg` `Pool` you already have, instead of `databaseUrl` |
 | `poolMax` | 3 | Connections in the pool made from `databaseUrl`, per process |
 | `schema` | `open_memory` | The Postgres schema |
-| `migrate` | `true` | Create or upgrade the tables on first use. Set `false` when the database role can't create schemas, and run `npx @dholliday3/open-memory migrate` as a deploy step instead |
+| `migrate` | `true` | Create or upgrade the tables on first use. A role that can't create schemas needs its schema made once (`create schema open_memory authorization <role>`). Set `false` to run `npx @dholliday3/open-memory migrate` as a deploy step instead |
 | `dir` | none | The small tier's folder of Markdown notes, instead of Postgres. Self-hosted only, on a persistent volume (see below) |
 | `storage` | none | Any other `Storage`, for tests |
 | `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. Left out while the token is unset |

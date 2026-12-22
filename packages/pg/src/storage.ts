@@ -11,6 +11,7 @@ import {
 } from "@dholliday3/open-memory-core";
 import type { Pool, PoolClient } from "pg";
 import { checkSchemaName } from "./schema.js";
+import { transaction } from "./transaction.js";
 
 export interface PostgresOptions {
   /** The schema holding open-memory's tables. Default `open_memory`. Create it with `migrate`. */
@@ -213,36 +214,11 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
       );
   }
 
-  async function inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await pool.connect();
-    try {
-      await client.query("begin");
-      const result = await fn(client);
-      await client.query("commit");
-      return result;
-    } catch (error) {
-      await client.query("rollback").catch(() => {});
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
+  const inTransaction = <T>(fn: (client: PoolClient) => Promise<T>) => transaction(pool, fn);
 
   /** Runs reads in one snapshot, so a note and its sources come from the same moment. */
-  async function inSnapshot<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await pool.connect();
-    try {
-      await client.query("begin isolation level repeatable read read only");
-      const result = await fn(client);
-      await client.query("commit");
-      return result;
-    } catch (error) {
-      await client.query("rollback").catch(() => {});
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
+  const inSnapshot = <T>(fn: (client: PoolClient) => Promise<T>) =>
+    transaction(pool, fn, "begin isolation level repeatable read read only");
 
   const insertNote = `insert into ${s}.notes (${NOTE_COLUMNS}) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`;
 

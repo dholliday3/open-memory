@@ -1,4 +1,5 @@
-import pg, { type Pool, type PoolClient } from "pg";
+import pg, { type Pool } from "pg";
+import { transaction } from "./transaction.js";
 
 /** A schema name open-memory accepts: lowercase letters, digits and underscores. */
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
@@ -167,28 +168,35 @@ export interface MigrateOptions {
 export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise<number[]> {
   const schema = checkSchemaName(options.schema ?? "open_memory");
   const s = quote(schema);
-  const client: PoolClient = await pool.connect();
-  const applied: number[] = [];
-  try {
-    await client.query("begin");
+  return transaction(pool, async (client) => {
+    const applied: number[] = [];
     // One key per schema, so migrating two schemas in one database doesn't serialise them.
     await client.query("select pg_advisory_xact_lock(hashtext($1))", [`open-memory:${schema}`]);
     // Refuse a schema some other app already uses: migrate revokes PUBLIC's access to it below.
-    const existing = await client.query<{ tables: string }>(
+    const existing = await client.query<{ tables: string; ours: string; made: boolean }>(
       `select (select count(*) from pg_tables where schemaname = $1) as tables,
-              (select count(*) from pg_tables where schemaname = $1 and tablename = 'schema_migrations') as ours`,
+              (select count(*) from pg_tables where schemaname = $1 and tablename = 'schema_migrations') as ours,
+              exists (select 1 from pg_namespace where nspname = $1) as made`,
       [schema],
     );
-    const row = existing.rows[0] as unknown as { tables: string; ours: string };
+    const row = existing.rows[0] as { tables: string; ours: string; made: boolean };
     if (Number(row.tables) > 0 && Number(row.ours) === 0)
       throw new Error(
         `schema ${schema} already has tables that open-memory didn't make; pick a schema of its own`,
       );
-    await client.query(`create schema if not exists ${s}`);
+    // "if not exists" still needs the right to create, so ask only for what is missing.
+    if (!row.made)
+      await client.query(`create schema if not exists ${s}`).catch((error: unknown) => {
+        if ((error as { code?: string }).code !== "42501") throw error;
+        throw new Error(
+          `schema ${schema} doesn't exist and this database role can't create it; grant the role CREATE on the database, or create the schema for it (create schema ${schema} authorization <role>)`,
+        );
+      });
     await client.query(`revoke all on schema ${s} from public`);
-    await client.query(
-      `create table if not exists ${s}.schema_migrations (version integer primary key, name text not null, applied_at timestamptz not null default now())`,
-    );
+    if (Number(row.ours) === 0)
+      await client.query(
+        `create table ${s}.schema_migrations (version integer primary key, name text not null, applied_at timestamptz not null default now())`,
+      );
     const done = new Set(
       (await client.query<{ version: number }>(`select version from ${s}.schema_migrations`)).rows.map(
         (r) => r.version,
@@ -209,14 +217,8 @@ export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise
       ]);
       applied.push(m.version);
     }
-    await client.query("commit");
     return applied;
-  } catch (error) {
-    await client.query("rollback").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 /** `migrate` over a connection string, with its own short-lived pool. What `open-memory migrate` runs. */

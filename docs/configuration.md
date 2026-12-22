@@ -91,7 +91,7 @@ DATABASE_URL=postgres://... npx @dholliday3/open-memory migrate            # sch
 DATABASE_URL=postgres://... npx @dholliday3/open-memory migrate --schema team_memory
 ```
 
-or from code, `await migrate(pool, { schema })`. The eve extension does this on first use, so it needs no deploy step. Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows unless `allowNewer: true` (the extension sets it, so a rolled-back deploy keeps working; migrations only add). Run it again after every upgrade: version 2 adds what search needs for `all:` audience tokens, and search fails on a schema without it.
+or from code, `await migrate(pool, { schema })`. The eve extension does this on first use, so it needs no deploy step. A role without `CREATE` on the database can migrate a schema made for it (`create schema open_memory authorization <role>`). Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows unless `allowNewer: true` (the extension sets it, so a rolled-back deploy keeps working; migrations only add). Run it again after every upgrade: version 2 adds what search needs for `all:` audience tokens, and search fails on a schema without it.
 
 | Option | Default | What it does |
 |---|---|---|
@@ -99,6 +99,7 @@ or from code, `await migrate(pool, { schema })`. The eve extension does this on 
 
 - **Search** is Postgres full-text search (`simple` configuration; title, entity and tags weighted above the body; common words like "the" and "what" dropped; words of three or more letters also matched by prefix), filtered in the query to live notes every reader may read, comparing audiences exactly as the library does. The library checks every hit again either way. It doesn't use `index.keys`; those only feed the built-in keyword search.
 - **Concurrent edits:** an update locks the note's row and checks its version, so of two edits from the same version one wins and the other gets `stale_version`.
+- **A dropped connection** (a restart, a failover) fails the call it was serving and nothing else; the next call gets a new connection. Give a pool you pass in its own `pool.on("error", …)` listener, as `pg` asks, for connections dropped while idle.
 - **Who can read it:** migrating revokes the schema from `PUBLIC`, so a role that can connect to the database still can't read memory. Give your app's role what it needs: `grant usage on schema open_memory to app; grant select, insert, update, delete on all tables in schema open_memory to app; grant usage on all sequences in schema open_memory to app;`. Anyone with direct access to these tables can read every note, whatever its audience; the audience is enforced by the library, not by the database.
 
 ### Writing
