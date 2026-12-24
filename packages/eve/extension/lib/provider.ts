@@ -219,7 +219,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
   const where = async (
     caller: Caller | null | undefined,
     conversation: Conversation | undefined,
-  ): Promise<{ principal: Principal; room: Room } | undefined> => {
+  ): Promise<{ principal: Principal; room: Room; unsure?: boolean } | undefined> => {
     const principal = principalOf(caller, options);
     if (!principal || !caller) return undefined;
     const room = roomOf(principal, conversation, options);
@@ -239,9 +239,14 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
         const kind = await Promise.resolve()
           .then(() => options.callerKind?.(caller))
           .catch(() => "unknown" as const);
-        // Slack can't say: only what that channel itself holds is theirs to see for now.
+        // Slack can't say: only what that channel itself holds is theirs to see for now, and nothing is saved,
+        // since it would belong to an address nobody has.
         if (kind === "outside" || kind === "unknown")
-          return { principal: { ...principal, email: outsideEmail(principal.id) }, room };
+          return {
+            principal: { ...principal, email: outsideEmail(principal.id) },
+            room,
+            ...(kind === "unknown" ? { unsure: true } : {}),
+          };
       }
     }
     return { principal, room };
@@ -269,7 +274,8 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
         if (!here) return record(NOTHING);
         const memory = checked(await memoryFor(ctx.memory.scope), here.principal);
         const result = await memory.recall({
-          ...here,
+          principal: here.principal,
+          room: here.room,
           query: inputText(ctx.turn.input),
           ...(options.recallLimit !== undefined ? { limit: options.recallLimit } : {}),
         });
@@ -580,6 +586,19 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
       // A run with no person decides nothing, and is never in a DM with anyone who does.
       if (!person)
         for (const name of ["proposals", "approve"]) delete (tools as Record<string, unknown>)[name];
+      if (here.unsure) {
+        const later = {
+          refused: "try_later",
+          message:
+            "Nothing was saved: Slack can't say right now who is asking. Tell them, and try again in a few minutes.",
+        };
+        const { search, write, edit } = tools;
+        return {
+          search,
+          write: { ...write, execute: async () => later },
+          edit: { ...edit, execute: async () => later },
+        } as MemoryToolSet;
+      }
       return tools;
     },
   });

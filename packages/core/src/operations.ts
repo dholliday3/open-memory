@@ -935,7 +935,7 @@ export class Operations {
           owner: scope === "personal" ? userToken(principal.email) : old.owner,
           // Text it keeps still rests on the old sources, from now on in the version they have now.
           sources:
-            title === old.title || body === old.body
+            title === old.title || sameWords(body, old.body)
               ? [
                   ...refs,
                   ...old.sources
@@ -1892,6 +1892,7 @@ const lastRoom = (room: Room): Room =>
   room.kind === "scheduled" && room.destination ? lastRoom(room.destination) : room;
 
 const oneLine = (title: string) => title.replace(/\s+/g, " ").trim();
+const sameWords = (a: string, b: string) => oneLine(a) === oneLine(b);
 
 /** Whether this person proposed it. An agent's name is the same for everyone it acts for, so it isn't enough. */
 function proposedBy(p: Proposal, principal: Principal): boolean {

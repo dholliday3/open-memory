@@ -440,7 +440,7 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
              from word
          )
          select n.id, ${rank("written", "AB")} + ${rank("stems", "CD")}
-                        + ${BESIDE_THE_WORD} * (${rank("longer", "AB")} + ${rank("forms", "CD")}) as score
+                        + ${BESIDE_THE_WORD} * (least(${rank("longer", "AB")}, 1) + ${rank("forms", "CD")}) as score
            from ${s}.notes n, q
           where n.search @@ (to_tsquery('simple', array_to_string($3::text[], ' | ')) ||
                              to_tsquery('pg_catalog.english', array_to_string($1::text[], ':CD | ') || ':CD'))

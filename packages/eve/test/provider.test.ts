@@ -400,7 +400,14 @@ describe("eve provider: someone from another company", () => {
     // Ana is in `people` by her Slack id, though her account is another workspace's.
     expect(await seen(ana)).toBe(1);
     tables.down = true;
-    expect(await seen(caller("U0NEW", { email: "new@acme.test" }))).toBe(1);
+    const someone = caller("U0NEW", { email: "new@acme.test" });
+    expect(await seen(someone)).toBe(1);
+    // A note saved now would belong to nobody, and be lost once Slack is back.
+    const theirs = await toolsFor(provider, someone, where);
+    expect(Object.keys(theirs)).toEqual(["search", "write", "edit"]);
+    const note = { title: "My style", body: "Explain simply.", inChannels: true };
+    expect(await call(theirs.write, note)).toMatchObject({ refused: "try_later" });
+    expect(await memory.config.storage.list()).toHaveLength(1);
   });
 });
 

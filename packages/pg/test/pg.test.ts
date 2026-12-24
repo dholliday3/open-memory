@@ -193,6 +193,12 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
       (await s.search?.({ text, readers: [["public"]], limit: 1 }))?.map((h) => h.id);
     expect(await first("billing")).toEqual(["billing"]);
     expect(await first("stripe")).toEqual(["stripe"]);
+    // Nor does a note with many longer words that start with it.
+    const starts =
+      "project product process problem profit promise proof proper protect provide prove prompt program";
+    await add("starts", "Processes", `${starts} progress proceed produce profile prototype.`);
+    await add("pro", "Plans", "The Pro tier has audit logs.");
+    expect(await first("What does Pro include?")).toEqual(["pro"]);
   });
 
   it("refuses a schema newer than it knows, unless told a rollback is fine", async () => {

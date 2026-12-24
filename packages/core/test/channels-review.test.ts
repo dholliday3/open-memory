@@ -219,7 +219,13 @@ describe("a personal note allowed in channels", () => {
   it("stays tied to a document for named people, however a new fact repeats its text", async () => {
     const memos = [`user:${ana.email}`, `user:${bob.email}`];
     for (const readers of [memos, [`user:${ana.email}`]])
-      for (const repeat of [{}, { body: "same" }, { title: "same" }, { title: "same", body: "same" }]) {
+      for (const repeat of [
+        {},
+        { body: "same" },
+        { body: "spaced" },
+        { title: "same" },
+        { title: "same", body: "same" },
+      ]) {
         const { memory } = smallMemory({
           audience: fromRoom({ known: (uri) => (uri === "doc:memo" ? readers : undefined) }),
         });
@@ -234,7 +240,9 @@ describe("a personal note allowed in channels", () => {
           change: "fact",
           sources: saidInDm,
           ...("title" in repeat ? { title: note.title } : { title: "Explain another" }),
-          ...("body" in repeat || !("title" in repeat) ? { body: note.body } : { body: "New text." }),
+          ...("body" in repeat || !("title" in repeat)
+            ? { body: repeat.body === "spaced" ? `${note.body} \n` : note.body }
+            : { body: "New text." }),
           inChannels: true,
         });
         expect(await titles(memory, ana, general, "explain")).toEqual([]);
