@@ -26,6 +26,9 @@ export function notesProvider(): MemoryProvider {
                 callerKind: slackCallerKind({
                   ...slack,
                   ...(c.people ? { people: c.people } : {}),
+                  store: built.memory.config.storage,
+                  ...(c.slack?.directory ? { directory: c.slack.directory } : {}),
+                  ...(c.logger ? { logger: c.logger } : {}),
                   ...(c.slack?.apiUrl ? { apiUrl: c.slack.apiUrl } : {}),
                   ...(c.slack?.fetch ? { fetch: c.slack.fetch } : {}),
                 }),

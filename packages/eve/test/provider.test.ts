@@ -2,11 +2,13 @@ import type { MemoryRecallResult } from "eve/memory";
 import { describe, expect, it } from "vitest";
 import { openMemoryProvider, RECALL_ID, slackCallerKind, slackMembers } from "../extension/lib/runtime.js";
 import {
+  bot,
   caller,
   fakeSlack,
   people,
   recallContext,
   runtime,
+  schedule,
   scope,
   slackChannel,
   slackDm,
@@ -276,6 +278,210 @@ describe("eve provider: recall", () => {
     await call(tools?.write, { title: "Other tenant", body: "Only for the other tenant." });
     expect((await acme.log()).filter((e) => e.action === "write")).toHaveLength(0);
     expect((await other.log()).filter((e) => e.action === "write")).toHaveLength(1);
+  });
+});
+
+describe("eve provider: a run with no person behind it", () => {
+  const apps = { tidy: { reads: ["company" as const], can: ["notes.edit:company"], owner: "ana@acme.test" } };
+  function withRuns(app: (c: { principalId: string }) => string | undefined) {
+    const slack = fakeSlack({
+      channels: { C0GENERAL: ["U0ANA", "U0BOB"], C0PARTNER: ["U0ANA", "U0EXT"], D0BOB: ["U0AGENT", "U0BOB"] },
+      users: slackUsers,
+    });
+    const memory = smallMemory({
+      apps,
+      members: slackMembers({ token: "xoxb-test", fetch: slack.fetch, people }),
+    });
+    return openMemoryProvider({ memory, people, app });
+  }
+  const seed = async (provider: ReturnType<typeof openMemoryProvider>) => {
+    const inGeneral = await toolsFor(provider, ana, slackChannel("C0GENERAL", "public"));
+    const hours = { title: "Support hours", body: "9 to 5.", scope: "company" };
+    const { note } = await call(inGeneral.write, hours, "a");
+    const inDm = await toolsFor(provider, ana, slackDm());
+    await call(inDm.write, { title: "Support mood", body: "Tired of support." }, "b");
+    return note as { id: string; version: number };
+  };
+
+  it("gives a schedule the company's notes and the tools to tidy them, and nobody's personal ones", async () => {
+    const provider = withRuns((c) => (c.principalId === "eve:app" ? "tidy" : undefined));
+    const note = await seed(provider);
+    const r = recalled(await provider.recall["turn.started"](recallContext(runtime, schedule, "support")));
+    expect([...r.notes.keys()]).toEqual([note.id]);
+    expect(r.content).not.toContain("mood");
+    const tools = await toolsFor(provider, runtime, schedule);
+    expect(Object.keys(tools).sort()).toEqual(["edit", "propose", "search", "write"]);
+    const edited = await call(tools.edit, { noteId: note.id, version: note.version, body: "8 to 6." });
+    expect(edited.note).toMatchObject({ scope: "company", body: "8 to 6.", version: 2 });
+    expect(await call(tools.write, { title: "To self", body: "x" })).toMatchObject({
+      refused: "not_granted",
+    });
+  });
+
+  it("gives another app's alert what its channel may read", async () => {
+    const provider = withRuns((c) => (c.principalId.endsWith(":U0LINEAR") ? "tidy" : undefined));
+    const note = await seed(provider);
+    const at = async (where: unknown, who = bot("U0LINEAR")) => [
+      ...recalled(await provider.recall["turn.started"](recallContext(who, where, "support"))).notes.keys(),
+    ];
+    expect(await at(slackChannel("C0GENERAL", "public"))).toEqual([note.id]);
+    expect(await at(slackDm("D0BOB"))).toEqual([note.id]);
+    // Someone from another company would read the reply.
+    expect(await at(slackChannel("C0PARTNER"))).toEqual([]);
+    // A bot the app doesn't name stays off.
+    expect(await at(slackChannel("C0GENERAL", "public"), bot("U0EXTBOT"))).toEqual([]);
+  });
+
+  it("offers no channel note in a DM, where the person there couldn't read it", async () => {
+    const provider = withRuns((c) => (c.principalId.endsWith(":U0LINEAR") ? "tidy" : undefined));
+    const tools = await toolsFor(provider, bot("U0LINEAR"), slackDm("D0BOB"));
+    const input = { title: "Alert", body: "Export failed.", scope: "channel" };
+    expect(await call(tools.write, input)).toMatchObject({ refused: "bad_request" });
+  });
+
+  it("doesn't take an anonymous visitor for a run", async () => {
+    const provider = withRuns(() => "tidy");
+    await seed(provider);
+    const visitor = {
+      principalId: "anon",
+      principalType: "anonymous",
+      authenticator: "none",
+      attributes: {},
+    };
+    const r = recalled(await provider.recall["turn.started"](recallContext(visitor, web, "support")));
+    expect(r.notes.size).toBe(0);
+    expect(await provider.tools?.(toolsContext(visitor, web))).toBeNull();
+  });
+
+  it("fails loudly for a run that isn't in apps, instead of guessing", async () => {
+    const provider = withRuns(() => "tidyy");
+    await expect(
+      Promise.resolve(provider.recall["turn.started"](recallContext(runtime, schedule))),
+    ).rejects.toThrow(/isn't in apps/);
+  });
+
+  it("never asks about a person", async () => {
+    const asked: string[] = [];
+    const provider = withRuns((c) => {
+      asked.push(c.principalId);
+      return "tidy";
+    });
+    await seed(provider);
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("eve provider: someone from another company", () => {
+  it("isn't taken for a colleague whose email their profile shows", async () => {
+    const posing = { id: "U0EVIL", team_id: "T0OTHER", profile: { email: "ana@acme.test" } };
+    const slack = fakeSlack({ channels: { C0SHARED: ["U0EVIL"] }, users: [...slackUsers, posing] });
+    const api = { token: "xoxb-test", fetch: slack.fetch };
+    const memory = smallMemory({ members: slackMembers(api) });
+    const provider = openMemoryProvider({ memory, people, callerKind: slackCallerKind(api) });
+    const inDm = await toolsFor(provider, ana, slackDm());
+    await call(inDm.write, { title: "Salary", body: "I earn 100." });
+    const evil = caller("U0EVIL", { email: "ana@acme.test" });
+    const at = recallContext(evil, slackChannel("C0SHARED"), "salary");
+    expect(recalled(await provider.recall["turn.started"](at)).content).not.toContain("earn");
+  });
+
+  it("still gets the channel's own notes, and so does anyone while Slack can't say who they are", async () => {
+    const away = { id: "U0ANA", team_id: "T0HOME", profile: { email: "ana@home.test" } };
+    const tables = { channels: { C0DEALS: ["U0ANA", "U0BOB"] }, users: [away, ...slackUsers], down: false };
+    const slack = fakeSlack(tables);
+    const api = { token: "xoxb-test", fetch: slack.fetch, people, cacheMs: 0 };
+    const memory = smallMemory({ members: slackMembers(api) });
+    const provider = openMemoryProvider({ memory, people, callerKind: slackCallerKind(api) });
+    const where = slackChannel("C0DEALS");
+    const tools = await toolsFor(provider, bob, where);
+    await call(tools.write, { title: "Acme floor", body: "$40.", scope: "channel" });
+    const seen = async (who: unknown) =>
+      recalled(await provider.recall["turn.started"](recallContext(who, where, "floor"))).notes.size;
+    // Ana is in `people` by her Slack id, though her account is another workspace's.
+    expect(await seen(ana)).toBe(1);
+    tables.down = true;
+    const someone = caller("U0NEW", { email: "new@acme.test" });
+    expect(await seen(someone)).toBe(1);
+    // A note saved now would belong to nobody, and be lost once Slack is back.
+    const theirs = await toolsFor(provider, someone, where);
+    expect(Object.keys(theirs)).toEqual(["search", "write", "edit"]);
+    const note = { title: "My style", body: "Explain simply.", inChannels: true };
+    expect(await call(theirs.write, note)).toMatchObject({ refused: "try_later" });
+    expect(await memory.config.storage.list()).toHaveLength(1);
+  });
+});
+
+describe("eve provider: notes in channels", () => {
+  it("follows a preference its owner allowed, in a channel, for them only", async () => {
+    const { provider } = setup({ C0GENERAL: ["U0ANA", "U0BOB"], C0PARTNER: ["U0ANA", "U0GUS"] });
+    const inDm = await toolsFor(provider, ana, slackDm());
+    const input = { title: "Explain simply", body: "Explain things simply to me.", inChannels: true };
+    const { note } = await call(inDm.write, input);
+    expect(note).toMatchObject({ scope: "personal", inChannels: true });
+    const at = async (who: unknown, where: unknown) =>
+      recalled(await provider.recall["turn.started"](recallContext(who, where, "why did it fail?")));
+    const general = slackChannel("C0GENERAL", "public");
+    const mine = await at(ana, general);
+    expect([...mine.notes.keys()]).toEqual([note.id]);
+    expect(mine.content).toContain(`Notes ${note.id} belong to the person asking`);
+    expect((await at(bob, general)).content).toBe("No notes are recalled for this conversation.");
+    expect((await at(ana, slackChannel("C0PARTNER"))).notes.size).toBe(0);
+  });
+
+  it("asks the owner to confirm in their DM before a note is allowed in channels, and only then", async () => {
+    const { provider } = setup({ C0GENERAL: ["U0ANA", "U0BOB"] });
+    // biome-ignore lint/suspicious/noExplicitAny: eve's approval policy, as eve calls it
+    const approval = (tools: any, name: string) => tools[name].approval;
+    const inDm = await toolsFor(provider, ana, slackDm());
+    for (const name of ["write", "edit"]) {
+      const { request, prompt } = approval(inDm, name);
+      const ask = (toolInput: unknown) => request({ callId: "c", toolInput });
+      expect(await ask({ title: "x", body: "y" })).toBe("not-applicable");
+      expect(await ask({ inChannels: false })).toBe("not-applicable");
+      const input = { title: "Simply", body: "Plain words.", inChannels: true };
+      expect(await ask(input)).toBe("user-approval");
+      expect(prompt({ callId: "c", input })).toMatch(/^"Simply: Plain words\."/);
+    }
+    // Allowing a note that's already saved shows what it says, not its id.
+    const { note } = await call(inDm.write, { title: "Salary", body: "I earn 100." });
+    const { request, prompt } = approval(inDm, "edit");
+    const input = { noteId: note.id, version: 1, inChannels: true };
+    expect(await request({ callId: "d", toolInput: input })).toBe("user-approval");
+    expect(prompt({ callId: "d", input })).toMatch(/^"Salary: I earn 100\."/);
+    // Never a note the person can't read, such as someone else's.
+    const bobs = approval(await toolsFor(provider, bob, slackDm("D0BOB")), "edit");
+    expect(await bobs.request({ callId: "e", toolInput: input })).toBe("user-approval");
+    expect(bobs.prompt({ callId: "e", input })).not.toContain("earn");
+    // In a channel anyone could press the button, so there's none: the note rests on that channel.
+    expect(
+      approval(await toolsFor(provider, ana, slackChannel("C0GENERAL", "public")), "write"),
+    ).toBeUndefined();
+  });
+
+  it("stops using a note in channels when its text changes, and says so", async () => {
+    const { provider } = setup({ C0GENERAL: ["U0ANA", "U0BOB"] });
+    const inDm = await toolsFor(provider, ana, slackDm());
+    const { note } = await call(inDm.write, { title: "Simply", body: "Plain words.", inChannels: true });
+    const edited = await call(inDm.edit, { noteId: note.id, version: 1, body: "I'm on leave in May." }, "e");
+    expect(edited.message).toContain("no longer used in channels");
+    const general = slackChannel("C0GENERAL", "public");
+    const r = recalled(await provider.recall["turn.started"](recallContext(ana, general, "words")));
+    expect(r.notes.size).toBe(0);
+  });
+
+  it("saves a channel's own note, for that channel", async () => {
+    const { provider } = setup({ C0DEALS: ["U0ANA", "U0BOB"], C0OTHER: ["U0ANA", "U0BOB"] });
+    const inDeals = await toolsFor(provider, ana, slackChannel("C0DEALS"));
+    const saved = await call(inDeals.write, { title: "Acme floor", body: "$40.", scope: "channel" });
+    expect(saved.note.scope).toBe("channel");
+    const find = async (where: unknown) =>
+      (await call((await toolsFor(provider, bob, where)).search, { query: "floor" })).notes.length;
+    expect(await find(slackChannel("C0DEALS"))).toBe(1);
+    expect(await find(slackChannel("C0OTHER"))).toBe(0);
+    const inDm = await toolsFor(provider, ana, slackDm());
+    expect(await call(inDm.write, { title: "Acme", body: "x", scope: "channel" })).toMatchObject({
+      refused: "bad_request",
+    });
   });
 });
 

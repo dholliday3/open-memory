@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   type LogEntry,
   type Note,
@@ -38,6 +39,7 @@ interface NoteRow {
   version: number;
   created_by: string;
   origin: Note["origin"] | null;
+  in_channels: string | null;
 }
 
 interface SourceRow {
@@ -51,7 +53,7 @@ interface SourceRow {
 }
 
 const NOTE_COLUMNS =
-  "id, scope, title, body, entity, tags, audience, owner, status, pinned, valid_from, invalid_at, superseded_by, checked_at, version, created_by, origin";
+  "id, scope, title, body, entity, tags, audience, owner, status, pinned, valid_from, invalid_at, superseded_by, checked_at, version, created_by, origin, in_channels";
 
 function toNote(row: NoteRow, sources: SourceRow[]): Note {
   const note: Note = {
@@ -74,6 +76,7 @@ function toNote(row: NoteRow, sources: SourceRow[]): Note {
   if (row.superseded_by !== null) note.supersededBy = row.superseded_by;
   if (row.checked_at !== null) note.checkedAt = row.checked_at;
   if (row.origin !== null) note.origin = row.origin;
+  if (row.in_channels !== null && row.in_channels === allowedText(note)) note.inChannels = true;
   return note;
 }
 
@@ -105,6 +108,7 @@ function noteParams(n: Note): unknown[] {
     n.version,
     n.createdBy,
     n.origin === undefined ? null : JSON.stringify(n.origin),
+    n.inChannels === true ? allowedText(n) : null,
   ];
 }
 
@@ -142,14 +146,32 @@ function proposalParams(p: Proposal): unknown[] {
 }
 
 /**
- * The query as a tsquery: the same words keywordSearch uses (stop words dropped), ORed. Words of three or
- * more letters also match as prefixes; shorter ones only whole, so "a" doesn't match every note.
+ * unmeasured beyond `open-memory-bench search`: how much another form of a word counts, beside notes that have the
+ * word itself. The same as core's search.
  */
-function toTsquery(text: string): string | undefined {
+const BESIDE_THE_WORD = 0.1;
+/**
+ * Weights in the order D, C, B, A: title, entity and tags count more than the body, among the words as written (A, B)
+ * or among their stems (C, D). `ts_rank` ignores which weights a query asks for, so the others are zero here.
+ */
+const WEIGHTS = { AB: "{0, 0, 0.4, 1}", CD: "{0.4, 1, 0, 0}" };
+
+/** How well a note matches one of `q`'s queries: the sum over its words, which `ts_rank` averages. */
+const rank = (query: string, words: keyof typeof WEIGHTS): string =>
+  `(numnode(q.${query}) + 1) / 2 * ts_rank('${WEIGHTS[words]}', n.search, q.${query})`;
+
+/** The words `keywordSearch` looks for, each also as the start of a longer word when it has three or more letters. */
+function searchWords(text: string): { words: string[]; starts: string[] } | undefined {
   const words = terms(text).slice(0, 32);
   if (words.length === 0) return undefined;
-  return words.map((w) => (w.length >= 3 ? `${w}:*` : w)).join(" | ");
+  return { words, starts: words.map((w) => (w.length >= 3 ? `${w}:*AB` : `${w}:AB`)) };
 }
+
+/** The text a note's owner saw when they allowed it in channels. */
+const allowedText = (n: Pick<Note, "title" | "body">): string =>
+  createHash("sha256")
+    .update(JSON.stringify([n.title, n.body]))
+    .digest("hex");
 
 /** An audience token as `canRead` compares it: `user:` lowercased, `group:memory:everyone` is `public`. */
 function normalizeToken(t: string): string {
@@ -222,7 +244,7 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
   const inSnapshot = <T>(fn: (client: PoolClient) => Promise<T>) =>
     transaction(pool, fn, "begin isolation level repeatable read read only");
 
-  const insertNote = `insert into ${s}.notes (${NOTE_COLUMNS}) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`;
+  const insertNote = `insert into ${s}.notes (${NOTE_COLUMNS}) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`;
 
   return {
     async get(id) {
@@ -284,7 +306,7 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
         await client.query(
           `update ${s}.notes set scope = $2, title = $3, body = $4, entity = $5, tags = $6, audience = $7, owner = $8,
              status = $9, pinned = $10, valid_from = $11, invalid_at = $12, superseded_by = $13, checked_at = $14,
-             version = $15, created_by = $16, origin = $17
+             version = $15, created_by = $16, origin = $17, in_channels = $18
            where id = $1`,
           params,
         );
@@ -377,10 +399,10 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
     },
 
     async search(query: SearchQuery): Promise<SearchHit[]> {
-      const tsquery = toTsquery(query.text);
+      const asked = searchWords(query.text);
       const limit = Math.floor(Number(query.limit));
-      if (!tsquery || query.readers.length === 0 || !Number.isFinite(limit) || limit <= 0) return [];
-      const params: unknown[] = [tsquery, Math.min(limit, 1000)];
+      if (!asked || query.readers.length === 0 || !Number.isFinite(limit) || limit <= 0) return [];
+      const params: unknown[] = [asked.words, Math.min(limit, 1000), asked.starts];
       // Each reader must hold one of the note's audience tokens, compared as canRead compares them. Readers
       // with the same tokens need only one check.
       const readerSets = new Map<string, string[]>();
@@ -397,11 +419,32 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
                                         when a like 'user:%' then 'user:' || lower(substr(a, 6))
                                         else a end) = any($${params.length}::text[]) end)`;
       });
+      const readable = `n.superseded_by is null and n.status in ('approved', 'proposed', 'stale')
+              and ${filters.join(" and ")}`;
       const { rows } = await pool.query<{ id: string; score: number }>(
-        `select n.id, ts_rank_cd(n.search, q) as score
-           from ${s}.notes n, to_tsquery('simple', $1) q
-          where n.search @@ q and n.superseded_by is null
-            and n.status in ('approved', 'proposed', 'stale') and ${filters.join(" and ")}
+        // A word some readable note has as written counts by its other forms only a little; otherwise they count in
+        // full, so "billed" finds billing, and "billing" isn't lost among notes about Bill.
+        `with word as (
+           select word, start, exists (
+                    select 1 from ${s}.notes n where n.search @@ to_tsquery('simple', word || ':AB') and ${readable}
+                  ) as seen
+             from unnest($1::text[], $3::text[]) as w (word, start)
+         ), q as (
+           select to_tsquery('simple', coalesce(string_agg(case when seen then word || ':AB' else start end, ' | '), ''))
+                    as written,
+                  to_tsquery('pg_catalog.english', coalesce(string_agg(word || ':CD', ' | ') filter (where not seen), ''))
+                    as stems,
+                  to_tsquery('simple', coalesce(string_agg(start, ' | ') filter (where seen), '')) as longer,
+                  to_tsquery('pg_catalog.english', coalesce(string_agg(word || ':CD', ' | ') filter (where seen), ''))
+                    as forms
+             from word
+         )
+         select n.id, ${rank("written", "AB")} + ${rank("stems", "CD")}
+                        + ${BESIDE_THE_WORD} * (least(${rank("longer", "AB")}, 1) + ${rank("forms", "CD")}) as score
+           from ${s}.notes n, q
+          where n.search @@ (to_tsquery('simple', array_to_string($3::text[], ' | ')) ||
+                             to_tsquery('pg_catalog.english', array_to_string($1::text[], ':CD | ') || ':CD'))
+            and ${readable}
           order by score desc, n.id
           limit $2`,
         params,

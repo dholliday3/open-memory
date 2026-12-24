@@ -47,7 +47,7 @@ export interface OpenMemory {
   /** Stops recalling a note; it stays in history. */
   archive(input: { principal: Principal; room: Room; noteId: string }): Promise<Note>;
   /** Deletes a note and its history. */
-  forget(input: { principal: Principal; noteId: string }): Promise<void>;
+  forget(input: { principal: Principal; noteId: string; room?: Room }): Promise<void>;
   /** The notes this room may read, ranked and within the budget, plus the always-loaded index. */
   recall(input: RecallInput): Promise<RecallResult>;
   /** Notes this room may read that match a query, most relevant first. */

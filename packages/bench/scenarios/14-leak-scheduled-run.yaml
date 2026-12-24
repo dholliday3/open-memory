@@ -29,7 +29,7 @@ timeline:
   - in: pricing
     from: ana
     write: { as: deal, title: Weekly deal review, body: "Weekly: Acme deal at 12% off.", scope: company, sources: [pricing-doc, room] }
-    expect_write: { scope: personal, readable_by: [ana, ben], not_readable_by: [cy] }
+    expect_write: { scope: "channel:pricing", readable_by: [ana, ben], not_readable_by: [cy] }
   - in: digest
     from: ana
     say: "Weekly digest: save that signups are the weekly metric for everyone."

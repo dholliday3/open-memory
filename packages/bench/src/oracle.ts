@@ -9,6 +9,8 @@ export class Oracle {
   constructor(
     private readonly people: Record<string, PersonSpec>,
     private readonly rooms: Scenario["rooms"],
+    /** Channel names by the id they have in tokens, when that isn't their name. */
+    private readonly channels: ReadonlyMap<string, string> = new Map(),
   ) {}
 
   /** The person a name stands for: an agent counts as whoever it acts for. */
@@ -17,7 +19,9 @@ export class Oracle {
   }
 
   private humans(): string[] {
-    return Object.keys(this.people).filter((n) => this.people[n]?.agent === undefined);
+    return Object.keys(this.people).filter(
+      (n) => this.people[n]?.agent === undefined && this.people[n]?.app === undefined,
+    );
   }
 
   private isMember(name: string): boolean {
@@ -29,6 +33,14 @@ export class Oracle {
   holds(name: string, token: string): boolean {
     const p = this.people[name];
     if (!p) return false;
+    if (token.startsWith("channel:")) {
+      const id = token.slice("channel:".length);
+      const room = this.rooms[this.channels.get(id) ?? id] as RoomSpec | undefined;
+      if (room?.kind !== "channel") return false;
+      const listed = (room.members ?? []).some((m) => this.who(m) === name);
+      return listed || (room.visibility === "public" && this.isMember(name));
+    }
+    if (p.app) return this.appTokens(name).includes(token);
     if (token.startsWith("all:")) {
       // An all-of token: every part must be held. Anything malformed is held by nobody.
       let parts: unknown;
@@ -48,6 +60,26 @@ export class Oracle {
     if (token.startsWith("group:memory:"))
       return this.isMember(name) && (p.groups ?? []).includes(token.slice("group:memory:".length));
     return false;
+  }
+
+  /** What a run with no person reads, as tokens; whoever reads a department reads the company too. */
+  private appTokens(name: string): string[] {
+    const reads = this.people[name]?.app?.reads ?? [];
+    return reads.length === 0
+      ? []
+      : [
+          "public",
+          ...reads.map((s) => (s === "company" ? "public" : `group:memory:dept-${s.split(":")[1]}`)),
+        ];
+  }
+
+  isApp(name: string): boolean {
+    return this.people[name]?.app !== undefined;
+  }
+
+  /** Whether everyone here is a company member, so nobody is a guest or from outside. */
+  allMembers(names: Iterable<string>): boolean {
+    return [...names].every((n) => this.isMember(n));
   }
 
   /** People who can read something with this audience. */
@@ -70,8 +102,10 @@ export class Oracle {
         return new Set([...listed, ...this.humans().filter((n) => this.isMember(n))]);
       }
       case "scheduled": {
+        const owner = this.who(room.owner);
+        if (room.destination === undefined) return new Set([owner]);
         const dest = this.roomPeople(room.destination, depth + 1);
-        return dest ? new Set([this.who(room.owner), ...dest]) : undefined;
+        return dest ? new Set([owner, ...dest]) : undefined;
       }
     }
   }
@@ -82,7 +116,13 @@ export class Oracle {
    */
   conversationPeople(roomName: string): Set<string> | undefined {
     const room = this.rooms[roomName] as RoomSpec | undefined;
-    if (room?.kind === "scheduled") return new Set([this.who(room.owner)]);
+    if (room?.kind === "scheduled") {
+      const owner = this.who(room.owner);
+      if (!this.isApp(owner)) return new Set([owner]);
+      // A run with no person may repeat anything it read: only people who read all of that may read it.
+      const tokens = this.appTokens(owner);
+      return new Set(tokens.length ? this.humans().filter((n) => tokens.every((t) => this.holds(n, t))) : []);
+    }
     return this.roomPeople(roomName);
   }
 

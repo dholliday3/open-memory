@@ -1,8 +1,6 @@
 /**
- * The Porter stemmer (M. F. Porter, 1980), as LoCoMo's scorer applies it to every answer word. This is
- * the original algorithm. NLTK's default mode, which LoCoMo uses, adds a few extensions (a list of
- * irregular words such as "dying", and "ies" to "ie" in four-letter words), so a handful of words stem
- * differently here. The report says so.
+ * The Porter stemmer (M. F. Porter, 1980) for English: billing, billed and bills all become bill. This is the
+ * original algorithm, without NLTK's or Snowball's additions, so a few words stem differently there.
  */
 
 const isVowelAt = (w: string, i: number): boolean => {

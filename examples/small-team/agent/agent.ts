@@ -4,7 +4,7 @@ import { type MockModelRequest, mockModel } from "eve/evals";
 /**
  * A scripted model, so the example and its evals run without a model provider. It reads commands:
  *
- *   save: <title> | <body> [| company] [| source <uri>]
+ *   save: <title> | <body> [| company] [| in channels] [| source <uri>]
  *   edit: <note id> | <version> | <new body>
  *   propose: <note id> | company
  *   search: <words>
@@ -30,6 +30,7 @@ function script(request: MockModelRequest) {
               title,
               body,
               ...(flags.includes("company") ? { scope: "company" } : {}),
+              ...(flags.includes("in channels") ? { inChannels: true } : {}),
               ...(source ? { sources: [{ uri: source }] } : {}),
             },
           },

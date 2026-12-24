@@ -172,6 +172,34 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
     name: "the person a proposal was made for",
     sql: `alter table $s.proposals add column proposed_for text;`,
   },
+  {
+    version: 5,
+    name: "search finds a word's other English forms",
+    sql: `
+      -- Every word as it's written, and its English stem beside it: "billed" finds "billing", and a name, a code
+      -- or a word in another language still matches as it did. Words as written are weighted A
+      -- (title, entity, tags) and B (body), stems C and D, so a query can ask for one or the other.
+      alter table $s.notes drop column search;
+      alter table $s.notes add column search tsvector generated always as (
+        setweight(to_tsvector('simple', $s.om_words(title)), 'A') ||
+        setweight(to_tsvector('simple', $s.om_words(entity)), 'A') ||
+        setweight(to_tsvector('simple', $s.om_words($s.tags_text(tags))), 'A') ||
+        setweight(to_tsvector('simple', $s.om_words(left(body, 200000))), 'B') ||
+        setweight(to_tsvector('pg_catalog.english', $s.om_words(title)), 'C') ||
+        setweight(to_tsvector('pg_catalog.english', $s.om_words(entity)), 'C') ||
+        setweight(to_tsvector('pg_catalog.english', $s.om_words($s.tags_text(tags))), 'C') ||
+        setweight(to_tsvector('pg_catalog.english', $s.om_words(left(body, 200000))), 'D')
+      ) stored;
+      create index notes_search on $s.notes using gin (search);
+    `,
+  },
+  {
+    version: 6,
+    name: "personal notes their owner allows in channels",
+    // What the owner allowed, as a digest of the text: a version from before this one leaves the column alone when it
+    // edits a note, and the new text wasn't allowed.
+    sql: `alter table $s.notes add column in_channels text;`,
+  },
 ];
 
 /** unmeasured: how long one migration may run. */

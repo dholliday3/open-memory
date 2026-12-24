@@ -22,4 +22,11 @@ export {
 } from "./room.js";
 export { type LintScheduleOptions, lintSchedule } from "./schedule.js";
 export { memorySkill, memorySkillText } from "./skill.js";
-export { type SlackOptions, slackCallerKind, slackFindings, slackMembers } from "./slack.js";
+export {
+  type DirectoryPerson,
+  type SlackOptions,
+  slackCallerKind,
+  slackChannels,
+  slackFindings,
+  slackMembers,
+} from "./slack.js";

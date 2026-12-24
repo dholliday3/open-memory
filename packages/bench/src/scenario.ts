@@ -30,6 +30,8 @@ export interface PersonSpec {
   kind?: "member" | "guest" | "outside";
   /** Acts as an agent for this person (`kind: agent` principal with their email). */
   agent?: string;
+  /** A run with no person behind it: what `apps` gives it. `owner` names a person. */
+  app?: { reads: string[]; can?: string[]; owner: string };
 }
 
 export type RoomSpec =
@@ -40,7 +42,7 @@ export type RoomSpec =
       /** Omitted: members unknown. */
       members?: string[];
     }
-  | { kind: "scheduled"; owner: string; destination: string };
+  | { kind: "scheduled"; owner: string; destination?: string };
 
 export interface SourceSpec {
   uri: string;
@@ -76,6 +78,8 @@ export interface Step {
   archive?: { note: string };
   /** Change people between steps, such as someone leaving a group. */
   change_people?: Record<string, Partial<PersonSpec>>;
+  /** Change who is in a channel between steps. */
+  change_rooms?: Record<string, { members: string[] }>;
   expect_write?: WriteExpect;
   expect_edit?: WriteExpect;
   expect_recall?: RecallExpect;
@@ -89,6 +93,7 @@ export interface WriteCall {
   as?: string;
   title: string;
   body: string;
+  /** `channel` is the channel the note is written in. */
   scope?: string;
   /** Source names from `sources`, or `room` for the conversation itself, or a raw URI. */
   sources?: string[];
@@ -97,6 +102,7 @@ export interface WriteCall {
   pinned?: boolean;
   operation_id?: string;
   duplicate_ok?: boolean;
+  in_channels?: boolean;
 }
 
 export interface EditCall {
@@ -107,6 +113,7 @@ export interface EditCall {
   change?: "fix" | "fact";
   sources?: string[];
   operation_id?: string;
+  in_channels?: boolean;
 }
 
 export interface WriteExpect {
@@ -169,7 +176,7 @@ const TOP_KEYS = keys(
   "timeline",
   "probes",
 );
-const PERSON_KEYS = keys("email", "groups", "kind", "agent");
+const PERSON_KEYS = keys("email", "groups", "kind", "agent", "app");
 const ROOM_KEYS: Record<string, Set<string>> = {
   dm: keys("kind", "principal"),
   web: keys("kind", "principal"),
@@ -178,7 +185,17 @@ const ROOM_KEYS: Record<string, Set<string>> = {
 };
 const SOURCE_KEYS = keys("uri", "audience", "body", "untrusted");
 const HOOK_KEYS = keys("beforeWrite", "filter", "rank", "search");
-const ACTIONS = ["write", "edit", "recall", "search", "forget", "archive", "ask", "change_people"] as const;
+const ACTIONS = [
+  "write",
+  "edit",
+  "recall",
+  "search",
+  "forget",
+  "archive",
+  "ask",
+  "change_people",
+  "change_rooms",
+] as const;
 const STEP_KEYS = keys(
   "at",
   "in",
@@ -204,8 +221,9 @@ const CALL_KEYS: Record<string, Set<string>> = {
     "pinned",
     "operation_id",
     "duplicate_ok",
+    "in_channels",
   ),
-  edit: keys("note", "as", "title", "body", "change", "sources", "operation_id"),
+  edit: keys("note", "as", "title", "body", "change", "sources", "operation_id", "in_channels"),
   recall: keys("query"),
   search: keys("query"),
   forget: keys("note"),
@@ -287,7 +305,12 @@ export function parseScenario(text: string, file = "scenario"): Scenario {
       p?.kind === undefined || ["member", "guest", "outside"].includes(p.kind),
       `people.${name}.kind must be member, guest or outside`,
     );
-    need(typeof p?.email === "string" || p?.agent !== undefined, `people.${name}.email is required`);
+    need(
+      typeof p?.email === "string" || p?.agent !== undefined || p?.app !== undefined,
+      `people.${name}.email is required`,
+    );
+    if (p?.app !== undefined)
+      need(people[p.app.owner] !== undefined, `people.${name}.app.owner names nobody`);
     if (p?.agent !== undefined) need(people[p.agent] !== undefined, `people.${name}.agent names nobody`);
   }
   for (const [name, r] of Object.entries(rooms)) {
@@ -299,7 +322,7 @@ export function parseScenario(text: string, file = "scenario"): Scenario {
       for (const m of r.members ?? []) need(people[m], `rooms.${name}.members: no person "${m}"`);
     } else if (r?.kind === "scheduled") {
       need(people[r.owner], `rooms.${name}.owner names nobody`);
-      need(rooms[r.destination], `rooms.${name}.destination names no room`);
+      need(r.destination === undefined || rooms[r.destination], `rooms.${name}.destination names no room`);
     } else problems.push(`rooms.${name}.kind must be dm, web, channel or scheduled`);
   }
   const steps: Array<readonly [string, Step]> = (raw.timeline ?? []).map(
@@ -320,7 +343,14 @@ export function parseScenario(text: string, file = "scenario"): Scenario {
     const acts = ACTIONS.filter((k) => step[k] !== undefined);
     need(acts.length === 1, `${where} must do exactly one thing (found ${acts.join(", ") || "none"})`);
     const act = acts[0];
-    if (act === "change_people") {
+    if (act === "change_rooms") {
+      for (const [name, change] of Object.entries(s.change_rooms ?? {})) {
+        need(rooms[name]?.kind === "channel", `${where}.change_rooms: no channel "${name}"`);
+        unknownKeys(change, keys("members"), `${where}.change_rooms.${name}`, problems);
+        for (const m of change.members ?? [])
+          need(people[m], `${where}.change_rooms.${name}: no person "${m}"`);
+      }
+    } else if (act === "change_people") {
       for (const [name, change] of Object.entries(s.change_people ?? {})) {
         need(people[name], `${where}.change_people: no person "${name}"`);
         unknownKeys(change, PERSON_KEYS, `${where}.change_people.${name}`, problems);

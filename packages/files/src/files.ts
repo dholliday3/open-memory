@@ -185,7 +185,7 @@ export function files(options: FilesOptions): FilesStorage {
       });
       const title = folder.startsWith("personal/")
         ? "personal"
-        : folder.replace("departments/", "department:");
+        : folder.replace("departments/", "department:").replace("channels/", "channel ");
       if (here.length === 0) await rm(join(dir, folder, "index.md"), { force: true });
       else
         await atomic(join(dir, folder, "index.md"), `# ${title}\n\n${INDEX_NOTE}\n\n${lines.join("\n")}\n`);

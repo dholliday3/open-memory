@@ -4,15 +4,24 @@ import type { Note, NoteStatus, Scope, SourceRef } from "./types.js";
 
 const STATUSES: readonly NoteStatus[] = ["draft", "proposed", "approved", "stale", "archived"];
 const NAME = /^[a-z0-9][a-z0-9_-]*$/;
+const CHANNEL = /^channel:\S+$/;
 
 export function isScope(value: unknown): value is Scope {
   if (value === "personal" || value === "company") return true;
+  if (typeof value === "string" && CHANNEL.test(value)) return true;
   return typeof value === "string" && value.startsWith("department:") && NAME.test(value.slice(11));
 }
 
 export function departmentOf(scope: Scope): string | undefined {
   return scope.startsWith("department:") ? scope.slice(11) : undefined;
 }
+
+/** The scope of a channel's own notes, which is also the token of whoever is in it now. */
+export function channelScope(roomId: string): `channel:${string}` {
+  return `channel:${roomId.replace(/[%\s]/g, encodeURIComponent)}`;
+}
+
+export const isChannelScope = (scope: string): scope is `channel:${string}` => scope.startsWith("channel:");
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
 
@@ -30,7 +39,7 @@ export function isIsoDate(v: unknown): v is string {
 }
 const isIso = isIsoDate;
 
-/** `public`, `user:<email>`, `group:memory:<group>` or `group:<source>:<id>`. */
+/** `public`, `user:<email>`, `group:memory:<group>`, `group:<source>:<id>` or `channel:<room id>`. */
 export function isAudienceToken(v: unknown): v is string {
   if (v === "public") return true;
   if (typeof v !== "string") return false;
@@ -48,6 +57,7 @@ export function isAudienceToken(v: unknown): v is string {
       parts.every((p) => typeof p === "string" && !p.startsWith("all:") && isAudienceToken(p))
     );
   }
+  if (v.startsWith("channel:")) return CHANNEL.test(v);
   if (v.startsWith("user:")) return /^[^\s@]+@[^\s@]+$/.test(v.slice(5));
   const m = /^group:([a-z0-9][a-z0-9_-]*):(\S+)$/.exec(v);
   if (!m) return false;
@@ -77,6 +87,7 @@ const KNOWN_KEYS = new Set([
   "created_by",
   "version",
   "origin",
+  "in_channels",
 ]);
 const SOURCE_KEYS = new Set(["uri", "cited_at", "excerpt", "untrusted", "audience", "seen"]);
 const isTokenList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isAudienceToken);
@@ -91,13 +102,13 @@ export function noteFromFrontMatter(fm: Record<string, unknown>, body: string, w
   };
   req("id", typeof fm.id === "string" && fm.id.length > 0, "must be a non-empty string");
   req("title", typeof fm.title === "string" && fm.title.length > 0, "must be a non-empty string");
-  req("scope", isScope(fm.scope), "must be personal, company or department:<name>");
+  req("scope", isScope(fm.scope), "must be personal, company, department:<name> or channel:<id>");
   for (const key of Object.keys(fm))
     if (!KNOWN_KEYS.has(key)) bad.push(`${key} (isn't a note field; check the spelling or remove it)`);
   req(
     "audience",
     isTokenList(fm.audience) && fm.audience.length > 0,
-    "must be a non-empty list of tokens: public, user:<email>, group:memory:<group> or group:<source>:<id>",
+    "must be a non-empty list of tokens: public, user:<email>, group:memory:<group>, group:<source>:<id> or channel:<id>",
   );
   req("owner", isOwner(fm.owner), "must be user:<email> or group:memory:<group>");
   req("valid_from", isIso(fm.valid_from), "must be an ISO date");
@@ -120,6 +131,11 @@ export function noteFromFrontMatter(fm: Record<string, unknown>, body: string, w
   opt("invalid_at", isIso, "must be an ISO date");
   opt("superseded_by", (v) => typeof v === "string" && v.length > 0, "must be a note id");
   opt("pinned", (v) => typeof v === "boolean", "must be true or false");
+  opt(
+    "in_channels",
+    (v) => typeof v === "boolean" && (v === false || fm.scope === "personal"),
+    "must be true or false, and true only on a personal note",
+  );
   opt("checked_at", isIso, "must be an ISO date");
   opt(
     "origin",
@@ -184,6 +200,7 @@ export function noteFromFrontMatter(fm: Record<string, unknown>, body: string, w
   if (fm.invalid_at !== undefined) note.invalidAt = fm.invalid_at as string;
   if (fm.superseded_by !== undefined) note.supersededBy = fm.superseded_by as string;
   if (fm.checked_at !== undefined) note.checkedAt = fm.checked_at as string;
+  if (fm.in_channels === true) note.inChannels = true;
   if (fm.origin !== undefined) note.origin = fm.origin as Note["origin"] & {};
   return note;
 }
@@ -212,6 +229,7 @@ export function frontMatterOf(note: Note): Record<string, unknown> {
   if (note.supersededBy !== undefined) fm.superseded_by = note.supersededBy;
   fm.status = note.status;
   fm.pinned = note.pinned;
+  if (note.inChannels) fm.in_channels = true;
   if (note.checkedAt !== undefined) fm.checked_at = note.checkedAt;
   fm.created_by = note.createdBy;
   fm.version = note.version;

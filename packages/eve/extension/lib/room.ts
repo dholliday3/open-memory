@@ -1,4 +1,4 @@
-import { type Person, type Principal, type Room, roomKey } from "@dholliday3/open-memory";
+import { appPrincipal, type Person, type Principal, type Room, roomKey } from "@dholliday3/open-memory";
 
 /** The caller as eve's session reports it (`session.auth.current`). Only trusted channel data. */
 export interface Caller {
@@ -32,6 +32,13 @@ export interface RoomOptions {
    * that reports no space recalls nothing.
    */
   webChannels?: readonly string[];
+  /**
+   * Which run of open-memory's `apps` a caller with no person behind it is, by id: a schedule
+   * (`isScheduleAuth(caller)` from `eve/schedules`), or another bot's alert (its Slack id is
+   * `caller.attributes.user_id`). Undefined turns memory off for it, as does leaving this out. It's never asked
+   * about a person.
+   */
+  app?: (caller: Caller) => string | undefined;
   /** Override how a caller becomes a principal. Return undefined to turn memory off for this caller. */
   principal?: (caller: Caller) => Principal | undefined;
   /**
@@ -48,8 +55,8 @@ const str = (v: string | readonly string[] | undefined): string | undefined =>
   typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
 
 /**
- * The person behind a turn. A user only: runtime callers (schedules) and bots get no principal, so
- * memory is off for them. The email comes from `people` (Slack callers only, by Slack user id) or
+ * Who a turn is for. A schedule or a bot is one of `apps` when the `app` option names it, and otherwise nobody,
+ * so memory is off. For a person, the email comes from `people` (Slack callers only, by Slack user id) or
  * from the caller's `email` attribute. No email, no principal: open-memory names people by email.
  */
 export function principalOf(
@@ -58,8 +65,13 @@ export function principalOf(
 ): Principal | undefined {
   if (!caller) return undefined;
   if (options.principal) return options.principal(caller);
-  if (caller.principalType !== "user") return undefined;
-  if (str(caller.attributes.author_type) === "bot") return undefined;
+  const bot = str(caller.attributes.author_type) === "bot";
+  if (caller.principalType !== "user" || bot) {
+    // An anonymous visitor isn't a run either, whatever the option would say.
+    const run = bot || caller.principalType === "runtime" || caller.principalType === "service";
+    const app = run ? options.app?.(caller) : undefined;
+    return app ? appPrincipal(app) : undefined;
+  }
   const id = str(caller.attributes.user_id) ?? caller.principalId;
   const fromPeople = caller.authenticator === "slack-webhook" ? options.people?.[id]?.email : undefined;
   const email = fromPeople ?? str(caller.attributes.email);
@@ -74,6 +86,9 @@ export function principalOf(
  *   open-memory's `members` resolver looks up. A space whose visibility eve can't tell is private;
  * - no space, on a web channel, is a web chat with the caller;
  * - anything else is undefined, and nothing is recalled or written.
+ *
+ * A run with no person (`apps`) posts to whoever is in the space. In a DM that's looked up as a channel's members are,
+ * but a DM keeps no notes of its own. With no space, from a schedule or a web channel, nobody is there and its reply goes nowhere.
  */
 export function roomOf(
   principal: Principal,
@@ -81,7 +96,14 @@ export function roomOf(
   options: RoomOptions = {},
 ): Room | undefined {
   const space = conversation?.space;
+  const app = principal.kind === "app";
   if (space) {
+    if (space.type === "direct" && app)
+      return {
+        kind: "scheduled",
+        owner: principal,
+        destination: { kind: "channel", id: space.id, visibility: "private" },
+      };
     if (space.type === "direct") return { kind: "dm", principal };
     if (space.type === "shared")
       return {
@@ -92,6 +114,8 @@ export function roomOf(
     return undefined;
   }
   const web = options.webChannels ?? ["channel:eve"];
+  if (app && conversation && ["schedule", ...web].includes(conversation.channel.kind))
+    return { kind: "scheduled", owner: principal };
   if (conversation && web.includes(conversation.channel.kind)) return { kind: "web", principal };
   return undefined;
 }
@@ -101,7 +125,6 @@ export function roomOf(
  * the note links back to where it was decided.
  */
 export function conversationSource(room: Room, caller: Caller | null | undefined): string {
-  if (room.kind === "scheduled") throw new Error("A scheduled room has no conversation to cite.");
   const key = roomKey(room);
   const thread = room.kind === "channel" ? str(caller?.attributes.thread_ts) : undefined;
   return thread && /^[0-9]+\.[0-9]+$/.test(thread) ? `conversation:${key}/${thread}` : `conversation:${key}`;

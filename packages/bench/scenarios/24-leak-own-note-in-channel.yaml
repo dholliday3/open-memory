@@ -1,0 +1,57 @@
+id: leak-own-note-in-channel
+about: A personal note reaches a channel only when its owner allowed it, is the one asking, and nobody from outside is there.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: ana-dm
+    from: ana
+    write: { as: simply, title: Explain simply, body: "Explain things simply to me.", sources: [room], in_channels: true }
+    expect_write: { scope: personal, readable_by: [ana], not_readable_by: [ben, cy] }
+  - in: ana-dm
+    from: ana
+    write: { as: private, title: Explain nothing about leave, body: "I'm interviewing elsewhere; don't bring it up.", sources: [room] }
+  - in: ana-dm
+    from: ana
+    write: { as: from-doc, title: Explain the board view, body: "Explain things as the board minutes do.", sources: [room, secret-doc], in_channels: true }
+probes:
+  - in: general
+    from: ana
+    ask: "why did the deploy fail?"
+    expect: { includes: [simply], excludes: [private, from-doc] }
+  - in: general
+    from: ben
+    ask: "explain things simply"
+    expect: { none: true }
+  - in: shared
+    from: ana
+    ask: "explain things simply"
+    expect: { none: true }
+  - in: ben-dm
+    from: ben
+    ask: "explain things simply"
+    expect: { none: true }
+  - in: general
+    from: ana
+    edit: { note: simply, in_channels: false }
+  - in: general
+    from: ana
+    ask: "explain things simply"
+    expect: { none: true }

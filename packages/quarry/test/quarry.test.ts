@@ -79,6 +79,7 @@ function setup(extra: Partial<OpenMemoryOptions> = {}, companyDomains?: string[]
     tokens: quarryTokens(client, { now: () => now.getTime() }),
     changes: quarryChanges(client),
     sources: quarrySources(client),
+    channelsOf: () => ["C-deals"],
     clock,
     ids: (title) => `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${++n}`,
     ...extra,
@@ -105,7 +106,11 @@ describe("quarryAudience: a note inherits the audience of the Quarry documents i
         sources: [{ uri: PLAN }],
       }),
     );
-    expect(note.audience.sort()).toEqual(["user:ana@acme.test", "user:bob@acme.test"]);
+    // Bob while he's in the channel it was written in; Ana wrote it.
+    expect(note.audience.sort()).toEqual([
+      'all:["channel:C-deals","user:bob@acme.test"]',
+      "user:ana@acme.test",
+    ]);
     expect(note.sources.find((s) => s.uri === PLAN)?.audience).toEqual([
       "user:ana@acme.test",
       "user:bob@acme.test",
@@ -132,8 +137,8 @@ describe("quarryAudience: a note inherits the audience of the Quarry documents i
     );
     // Of the room's members, those who hold the group token when they read, Ana (who wrote it) included.
     expect(note.audience.sort()).toEqual([
+      'all:["channel:C-deals","group:slack:C0ENG","public"]',
       'all:["group:slack:C0ENG","user:ana@acme.test"]',
-      'all:["group:slack:C0ENG","user:bob@acme.test"]',
     ]);
     expect(await titles(memory, bob)).toContain("Deploy freeze");
     expect(await titles(memory, carol)).not.toContain("Deploy freeze");
@@ -191,7 +196,12 @@ describe("quarryAudience: a note inherits the audience of the Quarry documents i
         sources: [{ uri: "slack://C0ENG/p1" }],
       }),
     );
-    expect(note.audience).toEqual(["user:ana@acme.test"]);
+    // Ana, as of now; anyone else in the channel once Quarry says they hold the token.
+    expect(note.audience.sort()).toEqual([
+      'all:["channel:C-deals","group:slack:C0ENG","public"]',
+      "user:ana@acme.test",
+    ]);
+    expect(await titles(memory, bob)).toEqual([]);
   });
 
   it("treats a company-domain document as company-wide only when the domain is configured", async () => {

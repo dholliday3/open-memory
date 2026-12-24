@@ -18,6 +18,8 @@ omb run orgbench --split dev --seeds 3     # tune here
 omb run orgbench --split test --seeds 3    # report here
 ```
 
+`omb search` asks the fixed questions in `search/questions.yaml` and prints how often the right note comes first, in the first three, and at all, for each set and storage. The questions were written before the search they measure, by hand, so they're a check on changes to search and not a claim about real use.
+
 - `--storage memory,files,postgres` picks storages. Postgres is included by default when `DATABASE_URL` is set.
 - A run exits 1 on any failed scenario or any violation.
 

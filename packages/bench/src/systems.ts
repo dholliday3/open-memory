@@ -4,10 +4,10 @@ import {
   type Principal,
   type Room,
   type Storage,
+  stem,
 } from "@dholliday3/open-memory-core";
 import type { Context, QaBenchmark } from "./benchmarks.js";
 import type { Model } from "./model.js";
-import { stem } from "./porter.js";
 import type { Conversation, Question, Session } from "./qa.js";
 
 /**

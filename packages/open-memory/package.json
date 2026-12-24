@@ -1,6 +1,6 @@
 {
   "name": "@dholliday3/open-memory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Memory as notes for AI agents: written on purpose, with sources, read only by the people and rooms allowed.",
   "type": "module",
   "license": "MIT",

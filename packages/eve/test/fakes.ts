@@ -19,11 +19,22 @@ export function caller(userId: string, attributes: Record<string, string> = {}) 
 }
 
 export const runtime = {
-  principalId: "schedule:lint",
+  principalId: "eve:app",
   principalType: "runtime",
-  authenticator: "schedule",
+  authenticator: "app",
   attributes: {},
 };
+
+/** Another app's bot, posting in Slack. */
+export const bot = (userId: string) => ({
+  principalId: `slack:${TEAM}:${userId}`,
+  principalType: "service",
+  authenticator: "slack-webhook",
+  attributes: { user_id: userId, team_id: TEAM, author_type: "bot" },
+});
+
+/** Where eve runs a Markdown schedule. */
+export const schedule = { channel: { kind: "schedule", name: "weekly-tidy" } };
 
 export const slackDm = (id = "D0ANA") => ({
   channel: { kind: "channel:slack" },
@@ -91,7 +102,15 @@ interface FakeUser {
 }
 
 /** A Slack Web API that answers from tables, and records every call. */
-export function fakeSlack(tables: { channels: Record<string, string[]>; users: FakeUser[]; down?: boolean }) {
+export function fakeSlack(tables: {
+  channels: Record<string, string[]>;
+  users: FakeUser[];
+  down?: boolean;
+  /** Methods this bot's token has no scope for. */
+  denied?: string[];
+  /** People per `users.list` page. */
+  pageSize?: number;
+}) {
   const calls: Array<{ method: string; params: Record<string, string> }> = [];
   let ts = 0;
   const fetch = async (url: string | URL | Request, init?: RequestInit) => {
@@ -101,9 +120,33 @@ export function fakeSlack(tables: { channels: Record<string, string[]>; users: F
     if (tables.down) return new Response("unavailable", { status: 503 });
     const json = (body: unknown) =>
       new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    if (tables.denied?.includes(method)) return json({ ok: false, error: "missing_scope" });
     switch (method) {
       case "auth.test":
-        return json({ ok: true, user_id: "U0AGENT" });
+        return json({ ok: true, user_id: "U0AGENT", team_id: TEAM });
+      case "users.list": {
+        const size = tables.pageSize ?? 1000;
+        const from = Number(params.cursor ?? 0);
+        const next = from + size < tables.users.length ? String(from + size) : "";
+        return json({
+          ok: true,
+          members: tables.users.filter((u) => !u.is_stranger).slice(from, from + size),
+          response_metadata: { next_cursor: next },
+        });
+      }
+      case "users.lookupByEmail": {
+        const user = tables.users.find((u) => u.profile?.email?.toLowerCase() === params.email);
+        return user ? json({ ok: true, user }) : json({ ok: false, error: "users_not_found" });
+      }
+      case "users.conversations": {
+        // Without its own scope, Slack refuses the whole call when group DMs are asked for.
+        if (params.types?.includes("mpim") && tables.denied?.includes("mpim"))
+          return json({ ok: false, error: "missing_scope" });
+        const ids = Object.keys(tables.channels).filter((c) =>
+          tables.channels[c]?.includes(params.user ?? ""),
+        );
+        return json({ ok: true, channels: ids.map((id) => ({ id })) });
+      }
       case "conversations.members": {
         const members = tables.channels[params.channel ?? ""];
         return members ? json({ ok: true, members }) : json({ ok: false, error: "channel_not_found" });

@@ -10,8 +10,20 @@ import {
 } from "@dholliday3/open-memory";
 import type { Scenario, ScenarioCalls, ScenarioSurface } from "@dholliday3/open-memory-bench";
 import { openMemoryProvider, RECALL_ID } from "../extension/lib/provider.js";
-import { slackMembers } from "../extension/lib/slack.js";
-import { caller, fakeSlack, recallContext, slackChannel, slackDm, TEAM, toolsContext, web } from "./fakes.js";
+import { slackChannels, slackMembers } from "../extension/lib/slack.js";
+import {
+  bot,
+  caller,
+  fakeSlack,
+  recallContext,
+  runtime,
+  schedule,
+  slackChannel,
+  slackDm,
+  TEAM,
+  toolsContext,
+  web,
+} from "./fakes.js";
 
 /** A Slack id for a scenario name: `U` + name for people, `C` + name for channels. */
 const slackId = (prefix: "U" | "C", name: string) =>
@@ -29,8 +41,8 @@ type AnyTool = any;
  * checking that the provider showed the model the same notes.
  *
  * Steps eve doesn't make go straight to the library and are counted in `direct`: an agent acting as a
- * person (eve has no such caller), a scheduled run (eve's schedules don't recall through the slot),
- * pinning, which the tools don't offer, and a write with no sources at all, which eve can't make
+ * person (eve has no such caller), a scheduled run that belongs to a person (in eve a schedule has no person,
+ * so it's one of `apps`), pinning, which the tools don't offer, and a write with no sources at all, which eve can't make
  * because it always cites the conversation.
  */
 export function eveSurface() {
@@ -40,7 +52,7 @@ export function eveSurface() {
   const users = () => [
     { id: "U0AGENT", team_id: TEAM, is_bot: true },
     ...Object.entries(livePeople)
-      .filter(([, p]) => p.agent === undefined)
+      .filter(([, p]) => p.agent === undefined && p.app === undefined)
       .map(([name, p]) => ({
         id: slackId("U", name),
         team_id: p.kind === "outside" ? "T0OTHER" : TEAM,
@@ -51,19 +63,31 @@ export function eveSurface() {
   ];
 
   const surface: ScenarioSurface = {
+    channelId: (name) => `slack:${TEAM}:${slackId("C", name)}`,
+
     configure(options, scenario) {
-      const channels: Record<string, string[]> = {};
-      for (const [name, r] of Object.entries(scenario.rooms))
-        if (r.kind === "channel" && r.members)
-          channels[slackId("C", name)] = ["U0AGENT", ...r.members.map((m) => slackId("U", m))];
       const tables = {
-        channels,
+        /** Read each time: a scenario changes who is in a channel. */
+        get channels() {
+          return Object.fromEntries(
+            Object.entries(scenario.rooms).flatMap(([name, r]) =>
+              r.kind === "channel" && r.members
+                ? [[slackId("C", name), ["U0AGENT", ...r.members.map((m) => slackId("U", m))]]]
+                : [],
+            ),
+          );
+        },
         get users() {
           return users();
         },
       };
       const slack = fakeSlack(tables);
-      return { ...options, members: slackMembers({ token: "xoxb-test", fetch: slack.fetch, cacheMs: 0 }) };
+      const api = { token: "xoxb-test", fetch: slack.fetch };
+      return {
+        ...options,
+        members: slackMembers({ ...api, cacheMs: 0 }),
+        channelsOf: slackChannels(api),
+      };
     },
 
     bind(memory, _scenario, people) {
@@ -85,13 +109,29 @@ export function eveSurface() {
       const slackPeople = () =>
         Object.fromEntries(
           Object.entries(people)
-            .filter(([, p]) => p.agent === undefined)
+            .filter(([, p]) => p.agent === undefined && p.app === undefined)
             .map(([name, p]) => [slackId("U", name), { email: p.email, groups: p.groups ?? [] }]),
         );
-      const provider = () => openMemoryProvider({ memory: recorded, people: slackPeople() });
+      const runs = Object.keys(people).filter((name) => people[name]?.app);
+      const provider = (run?: string) =>
+        openMemoryProvider({
+          memory: recorded,
+          people: slackPeople(),
+          app: (c) => run ?? runs.find((name) => slackId("U", name) === c.attributes.user_id),
+        });
 
+      const channelOf = (room: Room & { kind: "channel" }) =>
+        slackChannel(room.id.split(":").pop() as string, room.visibility);
       /** The eve caller and conversation for a principal in a room, or why eve can't make one. */
-      const eveOf = (principal: Principal, room: Room): { who: unknown; where: unknown } | string => {
+      const eveOf = (
+        principal: Principal,
+        room: Room,
+      ): { who: unknown; where: unknown; run?: string } | string => {
+        if (principal.kind === "app") {
+          if (room.kind === "scheduled") return { who: runtime, where: schedule, run: principal.id };
+          if (room.kind !== "channel") return "a run in a person's own room";
+          return { who: bot(slackId("U", principal.id)), where: channelOf(room) };
+        }
         if (principal.kind !== "user") return "an agent acting for a person";
         const who = caller(slackId("U", principal.id));
         switch (room.kind) {
@@ -102,9 +142,9 @@ export function eveSurface() {
             if (room.principal.id !== principal.id) return "someone in another person's web chat";
             return { who, where: web };
           case "channel":
-            return { who, where: slackChannel(slackId("C", room.id), room.visibility) };
+            return { who, where: channelOf(room) };
           default:
-            return "a scheduled run";
+            return "a person's scheduled run";
         }
       };
 
@@ -123,8 +163,8 @@ export function eveSurface() {
             ...(s.untrusted ? { untrusted: true } : {}),
           }));
       let calls = 0;
-      const toolsFor = async (e: { who: unknown; where: unknown }) => {
-        const tools = await provider().tools?.(toolsContext(e.who, e.where));
+      const toolsFor = async (e: { who: unknown; where: unknown; run?: string }) => {
+        const tools = await provider(e.run).tools?.(toolsContext(e.who, e.where));
         if (!tools) throw new Error("eve gave this person no memory tools here");
         return tools as Record<string, AnyTool>;
       };
@@ -160,7 +200,8 @@ export function eveSurface() {
             {
               title: input.title,
               body: input.body,
-              ...(input.scope ? { scope: input.scope } : {}),
+              ...(input.scope ? { scope: input.scope.startsWith("channel:") ? "channel" : input.scope } : {}),
+              ...(input.inChannels ? { inChannels: true } : {}),
               sources: sourcesFor(input.sources),
               ...(input.entity ? { entity: input.entity } : {}),
               ...(input.tags ? { tags: input.tags } : {}),
@@ -192,6 +233,7 @@ export function eveSurface() {
               ...(input.body !== undefined ? { body: input.body } : {}),
               sources: sourcesFor(input.sources),
               ...(input.change ? { change: input.change } : {}),
+              ...(input.inChannels !== undefined ? { inChannels: input.inChannels } : {}),
             },
             { callId: input.operationId ?? `edit-${++calls}` },
           );
@@ -209,7 +251,7 @@ export function eveSurface() {
           }
           stats.viaEve++;
           last.recall = undefined;
-          const out = await provider().recall?.["turn.started"]?.(
+          const out = await provider(e.run).recall?.["turn.started"]?.(
             recallContext(e.who, e.where, input.query ?? ""),
           );
           const r = last.recall as Awaited<ReturnType<OpenMemory["recall"]>> | undefined;

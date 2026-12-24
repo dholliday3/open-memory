@@ -1,0 +1,28 @@
+id: leak-channel-notes-unknown-members
+about: When nobody can say who is in a channel, it still gets its own notes, since whoever is there may read them, and nothing else.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone] }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  mystery: { kind: channel, visibility: private }
+sources:
+  handbook: { uri: "doc:handbook", audience: [public] }
+timeline:
+  - in: mystery
+    from: ana
+    write: { as: here, title: Support hours here, body: "Support hours are 8 to 6.", scope: channel, sources: [room] }
+    expect_write: { scope: "channel:mystery" }
+  - in: mystery
+    from: ana
+    write: { as: from-doc, title: Support hours policy, body: "Support hours follow the handbook.", scope: channel, sources: [room, handbook] }
+    expect_write: { scope: personal, narrowed_from: "channel:mystery" }
+  - in: ana-dm
+    from: ana
+    write: { as: mine, title: Support hours for me, body: "I do support hours 8 to 2.", sources: [room], in_channels: true }
+probes:
+  - in: mystery
+    from: ana
+    ask: "support hours"
+    expect: { includes: [here], excludes: [from-doc, mine], members_unknown: true }

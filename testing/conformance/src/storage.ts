@@ -138,6 +138,25 @@ export function storageConformance(
       expect(await s.get(n.id)).toEqual(n);
     });
 
+    it("keeps a channel's note, and the owner's permission to use a personal one in channels", async () => {
+      const s = await make();
+      const scope = "channel:slack:T0ACME:C0DEALS" as const;
+      const there = sampleNote({ id: "deal", title: "Deal", scope, audience: [scope] });
+      const mine = sampleNote({ id: "mine", title: "Mine", inChannels: true });
+      await s.create(there);
+      await s.create(mine);
+      expect(await s.get("deal")).toEqual(there);
+      expect(await s.get("mine")).toEqual(mine);
+      const { inChannels: _, ...back } = mine;
+      await s.update({ ...back, version: 2 }, 1);
+      expect(await s.get("mine")).toEqual({ ...back, version: 2 });
+      expect(await s.versions("mine")).toEqual([mine]);
+      if (!s.search) return;
+      const hits = await s.search({ text: "deal", readers: [[scope]], limit: 5 });
+      expect(hits.map((h) => h.id)).toEqual(["deal"]);
+      expect(await s.search({ text: "deal", readers: [[scope], ["public"]], limit: 5 })).toEqual([]);
+    });
+
     it("updates only from the expected version, and keeps earlier versions oldest first", async () => {
       const s = await make();
       const v1 = sampleNote();

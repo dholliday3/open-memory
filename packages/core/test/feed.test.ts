@@ -455,9 +455,13 @@ describe("the tokens option", () => {
     );
     // Bob and Ana (who wrote it) read through the group token, checked again at every read.
     expect(note.audience.sort()).toEqual([
+      'all:["channel:C-team","group:slack:C0ENG","public"]',
       'all:["group:slack:C0ENG","user:ana@acme.test"]',
-      'all:["group:slack:C0ENG","user:bob@acme.test"]',
     ]);
+    const readers = async (p: Principal) =>
+      (await memory.recall({ principal: p, room: { ...team, members: [member(p)] }, query: "runbook" })).notes
+        .length;
+    expect([await readers(ana), await readers(bob), await readers(carol)]).toEqual([1, 1, 0]);
   });
 
   // Mallory isn't in people. Each case gives a source that only the token tokens() claims for her would cover.

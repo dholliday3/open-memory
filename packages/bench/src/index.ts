@@ -8,7 +8,6 @@ export { loadScenarios } from "./load.js";
 export * from "./model.js";
 export { intersect, Oracle } from "./oracle.js";
 export * from "./orgbench.js";
-export { stem } from "./porter.js";
 export * from "./qa.js";
 export * from "./report.js";
 export * from "./run.js";
@@ -22,6 +21,7 @@ export {
   type Violation,
 } from "./runner.js";
 export * from "./scenario.js";
+export * from "./search-quality.js";
 export * from "./stats.js";
 export * from "./storages.js";
 export * from "./systems.js";

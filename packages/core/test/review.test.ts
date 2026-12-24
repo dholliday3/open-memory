@@ -159,8 +159,10 @@ describe("guests stay guests when a note is placed (M4)", () => {
         sources: [{ uri: "doc:public/plan" }],
       }),
     );
-    expect(note.audience).toEqual(["user:ana@acme.test"]);
-    expect((await memory.recall({ principal: con, room: dm(con), query: "Plan" })).notes).toEqual([]);
+    expect(note.scope).toBe("personal");
+    expect(note.audience.sort()).toEqual(['all:["channel:C-proj","public"]', "user:ana@acme.test"]);
+    for (const where of [dm(con), room])
+      expect((await memory.recall({ principal: con, room: where, query: "Plan" })).notes).toEqual([]);
   });
 });
 
@@ -347,7 +349,7 @@ describe("second review round", () => {
         sources: [{ uri: "doc:public/deals" }],
       }),
     );
-    expect(note.audience.sort()).toEqual(["user:ana@acme.test", "user:bob@acme.test"]);
+    expect(note.audience).toEqual(['all:["channel:C-deals","public"]']);
     expect(
       await codeOf(
         memory.edit({
@@ -356,6 +358,7 @@ describe("second review round", () => {
           noteId: note.id,
           body: "secret from DM",
           change: "fact",
+          sources: [{ uri: "conversation:dm:ana@acme.test/m1" }],
         }),
       ),
     ).toBe("audience_too_wide");

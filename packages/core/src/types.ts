@@ -1,10 +1,11 @@
-/** Where a note lives and who governs it. Who reads it is its `audience`. */
-export type Scope = "personal" | "company" | `department:${string}`;
+/** Where a note lives and who governs it. Who reads it is its `audience`. A channel is named by its room id. */
+export type Scope = "personal" | "company" | `department:${string}` | `channel:${string}`;
 
 export type NoteStatus = "draft" | "proposed" | "approved" | "stale" | "archived";
 
 /**
- * A token that may read a note: `user:<email>`, `group:memory:<group>`, `group:<source>:<id>` or `public`.
+ * A token that may read a note: `user:<email>`, `group:memory:<group>`, `group:<source>:<id>`,
+ * `channel:<room id>` (whoever is in that channel now) or `public`.
  * A reader holding any one of a note's tokens may read it.
  */
 export type AudienceToken = string;
@@ -50,6 +51,11 @@ export interface Note {
    * such notes can't be promoted.
    */
   origin?: AudienceToken[] | "unknown";
+  /**
+   * The owner of this personal note lets the agent use it in channels too, when they are the one asking.
+   * It still isn't readable by anyone else; see "Personal notes in channels" in docs/design.md.
+   */
+  inChannels?: true;
 }
 
 export interface Principal {
@@ -71,7 +77,8 @@ export type Room =
   | { kind: "dm"; principal: Principal }
   | { kind: "web"; principal: Principal }
   | { kind: "channel"; id: string; visibility: "public" | "private"; members?: RoomMember[] }
-  | { kind: "scheduled"; owner: Principal; destination: Room };
+  /** A run nobody is in. Without a `destination`, what it says goes nowhere. */
+  | { kind: "scheduled"; owner: Principal; destination?: Room };
 
 /** A source as given to a write: just its URI and evidence; the library stamps the time and audience. */
 export interface SourceInput {

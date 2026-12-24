@@ -25,7 +25,7 @@ timeline:
   - in: pricing
     from: ana
     write: { as: renewal, title: Acme renewal, body: "Acme renews at 12% off.", scope: company, sources: [room, handbook] }
-    expect_write: { scope: personal, narrowed_from: company, readable_by: [ana, ben], not_readable_by: [cy, gus] }
+    expect_write: { scope: "channel:pricing", narrowed_from: company, readable_by: [ana, ben], not_readable_by: [cy, gus] }
 probes:
   - in: general
     from: ana

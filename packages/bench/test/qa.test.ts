@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { memoryStorage } from "@dholliday3/open-memory-core";
+import { memoryStorage, stem } from "@dholliday3/open-memory-core";
 import { describe, expect, it } from "vitest";
 import {
   anthropicModel,
@@ -29,7 +29,6 @@ import {
   pricesFor,
   runQa,
   scriptedModel,
-  stem,
   tokenF1,
 } from "../src/index.js";
 import { LOCOMO_FIXTURE } from "./fixtures.js";

@@ -578,6 +578,7 @@ function sameNote(a: Note, b: Note): boolean {
     a.title.trim() === b.title.trim() &&
     a.body.trim() === b.body.trim() &&
     a.pinned === b.pinned &&
+    a.inChannels === b.inChannels &&
     a.entity === b.entity &&
     a.invalidAt === b.invalidAt &&
     JSON.stringify([...a.tags].sort()) === JSON.stringify([...b.tags].sort()) &&

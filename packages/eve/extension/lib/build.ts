@@ -19,7 +19,7 @@ import pg from "pg";
 import type { Built, MemoryExtensionConfig } from "./config.js";
 import { slackProposals } from "./proposals.js";
 import { FLUSH_MS, within } from "./provider.js";
-import { slackFindings, slackMembers } from "./slack.js";
+import { slackChannels, slackFindings, slackMembers } from "./slack.js";
 
 /** unmeasured: a turn's recall or tool call, one schedule and a card press, each holding one connection briefly. */
 export const POOL_MAX = 3;
@@ -91,7 +91,14 @@ export async function buildMemory(
       ...api,
       people,
       store: storage,
+      ...(slack.directory ? { directory: slack.directory } : {}),
+      ...(own.logger ? { logger: own.logger } : {}),
       ...(slack.botUserId ? { botUserId: slack.botUserId } : {}),
+    });
+    options.channelsOf ??= slackChannels({
+      ...api,
+      people,
+      ...(slack.teamId ? { teamId: slack.teamId } : {}),
     });
     if (own.people) options.lint = { onFinding: slackFindings({ ...api, people }), ...own.lint };
   }
