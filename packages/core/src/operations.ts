@@ -11,7 +11,7 @@ import type {
   SearchHit,
 } from "./interfaces.js";
 import { type LintInput, type LintResult, runFeed, runLint } from "./lint.js";
-import { departmentOf, isIsoDate, isScope } from "./note.js";
+import { channelScope, departmentOf, isChannelScope, isIsoDate, isScope } from "./note.js";
 import { DEFAULTS, LINT_CHECKS, type ResolvedOptions } from "./options.js";
 import { defaultFormat, weightedRanker } from "./rank.js";
 import { keywordSearch, terms } from "./search.js";
@@ -29,6 +29,11 @@ export interface WriteInput {
   entity?: string;
   tags?: string[];
   pinned?: boolean;
+  /**
+   * The owner lets the agent use this personal note in channels, when they are the one asking. Ask them first:
+   * what it says can then show in any channel of company members they talk to the agent in.
+   */
+  inChannels?: boolean;
   /** An idempotency key, such as eve's `operationId`. A repeat returns the first result. */
   operationId?: string;
   /** Write even when a note with the same entity or title exists. */
@@ -51,6 +56,8 @@ export interface EditInput {
   entity?: string;
   tags?: string[];
   pinned?: boolean;
+  /** Turns the owner's permission to use a personal note in channels on or off; see `WriteInput.inChannels`. */
+  inChannels?: boolean;
   /**
    * `"fix"` (default) corrects the note in place as a new version. `"fact"` records that the fact changed:
    * a new note replaces it, and the old one keeps `invalid_at` and `superseded_by`.
@@ -116,6 +123,8 @@ export interface RecalledNote {
   text: string;
   stale: boolean;
   untrusted: boolean;
+  /** The asker's own personal note, used here because they allowed it in channels. Nobody else here may read it. */
+  own?: true;
   /** Set when `text` holds only the start of the note, which was too long for `recall.budget`. */
   cut?: true;
 }
@@ -127,7 +136,7 @@ export interface RecallResult {
   index: string;
   /** Notes that matched but didn't fit the budget. */
   omitted: number;
-  /** Set when nothing could be recalled because the room's members are unknown. */
+  /** Set when the channel's members couldn't be listed: only the channel's own notes were recalled. */
   reason?: "members_unknown";
 }
 
@@ -157,7 +166,10 @@ type Emit = (
   payload: Record<string, unknown>,
 ) => void;
 
-const SCOPE_RANK = (s: Scope) => (s === "personal" ? 0 : s === "company" ? 2 : 1);
+const SCOPE_RANK = (s: Scope) => (s === "personal" ? 0 : isChannelScope(s) ? 1 : s === "company" ? 3 : 2);
+
+const NO_PERSONAL_NOTES =
+  "This run has no person behind it, so it can't keep a personal note. Write it for the company, a department or the channel it posts in.";
 
 export class Operations {
   constructor(
@@ -195,6 +207,8 @@ export class Operations {
   }
 
   private async holds(principal: Principal, access: Access, capability: string): Promise<boolean> {
+    const app = this.config.appOf(principal);
+    if (app) return app.can.includes(capability);
     const allowed = this.config.grants[capability];
     if (!allowed || allowed.length === 0) return false;
     const groups = await access.groupsOf(principal);
@@ -209,15 +223,18 @@ export class Operations {
         ? [`notes.approve:dept:${dept}`, `notes.edit:dept:${dept}`]
         : scope === "company"
           ? ["notes.edit:company", "notes.write:company"]
-          : ["notes.write:personal"];
+          : isChannelScope(scope)
+            ? ["notes.write:channel"]
+            : ["notes.write:personal"];
     for (const c of capabilities) if (await this.holds(principal, access, c)) return true;
     return false;
   }
 
-  /** Whether the principal may write straight into a scope: a shared one must be in `write.directScopes` too. */
+  /** Whether the principal may write straight into a scope: company and department must be in `write.directScopes` too. */
   private async mayWriteDirect(principal: Principal, access: Access, scope: Scope): Promise<boolean> {
     const kind = scope === "company" ? "company" : "department";
-    if (scope !== "personal" && !this.config.write.directScopes.includes(kind)) return false;
+    if (scope !== "personal" && !isChannelScope(scope) && !this.config.write.directScopes.includes(kind))
+      return false;
     return this.holdsWriteGrant(principal, access, scope);
   }
 
@@ -225,8 +242,8 @@ export class Operations {
     if (!(await this.mayWriteDirect(principal, access, scope)))
       throw new Refusal(
         "not_granted",
-        scope === "personal"
-          ? "You don't have a grant to write notes (notes.write:personal)."
+        scope === "personal" || isChannelScope(scope)
+          ? `You don't have a grant to write notes here (notes.write:${scope === "personal" ? scope : "channel"}).`
           : `You can't write ${scope} notes directly. Write it as a personal note and propose it for ${scope}, or ask someone with the grant.`,
       );
   }
@@ -235,6 +252,7 @@ export class Operations {
   private async mayChange(principal: Principal, access: Access, note: Note): Promise<boolean> {
     if (note.scope === "personal") return note.owner === userToken(principal.email);
     if (note.scope === "company") return this.holds(principal, access, "notes.edit:company");
+    if (isChannelScope(note.scope)) return this.holds(principal, access, "notes.edit:channel");
     const dept = departmentOf(note.scope) as string;
     return (
       (await this.holds(principal, access, `notes.edit:dept:${dept}`)) ||
@@ -341,7 +359,7 @@ export class Operations {
     refs: SourceRef[];
     roomAudience: AudienceToken[] | "unknown";
   }> {
-    const roomAudience = await access.roomAudience(room);
+    const roomAudience = await access.roomAudience(room, principal);
     const each = await this.answers(principal, room, roomAudience, sources);
     const now = this.now();
     const refs: SourceRef[] = sources.map((s, i) => {
@@ -368,40 +386,71 @@ export class Operations {
   }
 
   /**
-   * The scope and audience a note gets: the requested scope if its sources allow all of it, otherwise
-   * personal, read by those of the scope's readers who could read every source, and the writer.
+   * The scope and audience a note gets: the requested scope if its sources allow all of it; otherwise the
+   * channel it's written in, if everyone there could read them; otherwise personal, read by those of the scope's
+   * readers who could read every source, and the writer.
    */
   private async place(
     access: Access,
     principal: Principal,
+    room: Room,
     requested: Scope,
     sourceAudience: AudienceToken[] | "unknown",
     known?: AudienceToken[],
   ): Promise<{ scope: Scope; audience: AudienceToken[]; narrowedFrom?: Scope }> {
     const writer = userToken(principal.email);
+    const app = this.config.appOf(principal) !== undefined;
+    if (app && requested === "personal") throw new Refusal("not_granted", NO_PERSONAL_NOTES);
     const checked = sourceAudience === "unknown" ? known : sourceAudience;
-    if (checked !== undefined && !(await access.readsNow(checked, writer)))
+    if (
+      checked !== undefined &&
+      !(app ? canRead(checked, [await access.tokensOf(principal)]) : await access.readsNow(checked, writer))
+    )
       throw new Refusal(
         "audience_too_wide",
         "You cited a source you can't read yourself, so the note can't be written for you. Cite sources you can open.",
       );
-    if (sourceAudience === "unknown") {
-      // Only the writer, and through the groups the known sources need: an unknown source can't widen it.
-      const audience = await this.writerAudience(access, principal, known);
-      return requested === "personal"
-        ? { scope: "personal", audience }
-        : { scope: "personal", audience, narrowedFrom: requested };
+    const narrowed = (scope: Scope, audience: AudienceToken[]) =>
+      scope === requested ? { scope, audience } : { scope, audience, narrowedFrom: requested };
+    if (sourceAudience !== "unknown") {
+      if (requested !== "personal" && !isChannelScope(requested)) {
+        const wanted = access.scopeAudience(requested, principal);
+        let all = true;
+        for (const t of wanted) if (!(await access.covers(sourceAudience, t))) all = false;
+        if (all) return { scope: requested, audience: wanted };
+      }
+      if (requested !== "personal" && room.kind === "channel") {
+        const scope = channelScope(room.id);
+        // The channel's note is for the channel: a document only named people can open doesn't make one.
+        const audience = (await access.meet(sourceAudience, [scope])).filter((t) => !t.includes("user:"));
+        if (
+          (scope === requested || (await this.holds(principal, access, "notes.write:channel"))) &&
+          canRead(audience, await access.readersOf(room, principal))
+        )
+          return narrowed(scope, audience);
+      }
     }
-    const wanted = access.scopeAudience(requested, principal);
-    let all = true;
-    for (const t of wanted) if (!(await access.covers(sourceAudience, t))) all = false;
-    if (all) return { scope: requested, audience: wanted };
+    if (app)
+      throw new Refusal(
+        "audience_too_wide",
+        `Not everyone in ${requested} could read what this note is based on, and a run with no person behind it has no personal notes to keep it in. Cite sources they can all open.`,
+      );
+    // An unknown source can't widen it: only the writer, and through the groups the known sources need.
+    if (sourceAudience === "unknown")
+      return narrowed("personal", await this.writerAudience(access, principal, known));
+    if (requested === "personal" && (await access.covers(sourceAudience, writer)))
+      return { scope: "personal", audience: [writer] };
     // The writer reads it too, but through the same groups as everyone else: leaving one takes it away.
-    const narrowed = await access.meet(sourceAudience, [...wanted, writer]);
-    const audience = simplify(narrowed.length > 0 ? narrowed : [writer]);
-    return requested === "personal"
-      ? { scope: "personal", audience }
-      : { scope: "personal", audience, narrowedFrom: requested };
+    const audience = await access.meet(sourceAudience, [
+      ...access.scopeAudience(requested, principal),
+      writer,
+    ]);
+    // A public channel isn't a list of people who share a private document, so there it's the writer's alone.
+    const mine =
+      room.kind === "channel" && room.visibility === "public"
+        ? audience.filter((t) => t.includes(writer) || !t.includes(channelScope(room.id)))
+        : audience;
+    return narrowed("personal", mine.length > 0 ? mine : [writer]);
   }
 
   /** The writer alone, held to whatever groups `known` needs (all of it when nothing is known: unknown). */
@@ -456,13 +505,13 @@ export class Operations {
         ["operationId"],
       );
     const access = new Access(this.config);
-    const readers = await access.readersOf(room, principal);
+    const readers = await this.readers(access, principal, room);
     const notes: Note[] = [];
     for (const key of ["noteId", "supersededId"]) {
       const id = result[key];
       if (typeof id !== "string") continue;
       const note = await this.config.storage.get(id);
-      if (!note || !readers || !canRead(note.audience, readers))
+      if (!note || !(await this.shownHere(access, principal, room, note, readers)))
         throw new Refusal("not_found", "The note this request made is gone, or isn't readable here.");
       notes.push(note);
     }
@@ -518,13 +567,18 @@ export class Operations {
     if (isScope(out?.scope) && out.scope !== note.scope) {
       // An edit keeps the note's scope and owner; moving it would strand it from its owner or readers.
       if (kind === "edit") await this.hookOverride(principal, note.id, "changed scope on an edit");
-      else if (SCOPE_RANK(out.scope) < SCOPE_RANK(note.scope)) {
+      else if (
+        SCOPE_RANK(out.scope) < SCOPE_RANK(note.scope) &&
+        !(isChannelScope(out.scope) && !(room.kind === "channel" && channelScope(room.id) === out.scope)) &&
+        !(out.scope === "personal" && this.config.appOf(principal))
+      ) {
         result.scope = out.scope;
         result.audience = await access.meet(result.audience, access.scopeAudience(out.scope, principal));
         if (result.audience.length === 0)
           result.audience = await this.writerAudience(access, principal, known);
       } else await this.hookOverride(principal, note.id, "widened scope");
     }
+    if (out?.inChannels !== true) delete result.inChannels;
     if (Array.isArray(out?.audience) && kind === "edit") {
       const same =
         out.audience.length === note.audience.length && out.audience.every((t) => note.audience.includes(t));
@@ -565,14 +619,15 @@ export class Operations {
     entity?: string,
   ): Promise<Note[]> {
     if (this.config.write.dedupe === "off") return [];
-    const readers = await access.readersOf(room, principal);
-    if (!readers) return [];
+    const stored = await this.config.storage.list();
+    const readers = await this.readers(access, principal, room, stored);
+    const own = await this.ownHere(access, principal, room, stored, readers);
     const want = terms(title);
     const norm = want.join(" ");
     const threshold = this.config.write.dedupeThreshold;
     const filter = this.config.recall.filter;
-    return (await this.config.storage.list()).filter((n) => {
-      if (!live(n, this.config.clock()) || !canRead(n.audience, readers)) return false;
+    return stored.filter((n) => {
+      if (!live(n, this.config.clock()) || !(own.has(n.id) || canRead(n.audience, readers))) return false;
       if (n.status !== "approved" && n.status !== "stale" && n.status !== "proposed") return false;
       if (filter && !safeFilter(filter, n, room)) return false;
       if (entity !== undefined && n.entity === entity) return true;
@@ -583,6 +638,80 @@ export class Operations {
       const union = new Set([...want, ...have]).size;
       return union > 0 && overlap / union >= threshold;
     });
+  }
+
+  /**
+   * The readers of a room, as `Access.readersOf`. Someone alone with the agent also holds the tokens of the
+   * channels they're in now, looked up only when one of `notes` needs them (or when `notes` isn't given).
+   */
+  private async readers(
+    access: Access,
+    principal: Principal,
+    room: Room,
+    notes?: readonly Note[],
+  ): Promise<Set<AudienceToken>[]> {
+    let last: Room | undefined = room;
+    const people = [principal];
+    while (last?.kind === "scheduled") {
+      people.push(last.owner);
+      last = last.destination;
+    }
+    if (
+      last?.kind !== "channel" &&
+      (!notes || notes.some((n) => n.audience.some((t) => t.includes("channel:"))))
+    ) {
+      if (last) people.push(last.principal);
+      for (const p of people) await access.joinChannels(p);
+    }
+    return access.readersOf(room, principal);
+  }
+
+  /**
+   * The asker's own personal notes that may be used in this channel though nobody else here can read them. All of
+   * these must hold: the owner allowed it (`inChannels`); the owner is the one asking; everyone here is a
+   * company member; and everyone here could read what the note rests on, the owner's own words in their DM aside.
+   */
+  private async ownHere(
+    access: Access,
+    principal: Principal,
+    room: Room,
+    notes: readonly Note[],
+    readers: readonly Set<AudienceToken>[],
+  ): Promise<Set<string>> {
+    const own = new Set<string>();
+    if (room.kind !== "channel" || principal.kind === "app" || !canRead(["public"], readers)) return own;
+    for (const n of notes) {
+      if (!n.inChannels || n.scope !== "personal" || n.owner !== userToken(principal.email)) continue;
+      if (!canRead(n.audience, [await access.tokensOf(principal)])) continue;
+      const ceiling = await this.ceiling(access, principal, room, n);
+      if (ceiling === null || (ceiling !== "unknown" && canRead(ceiling, readers))) own.add(n.id);
+    }
+    return own;
+  }
+
+  /** Whether a note may be shown in a room: everyone there may read it, or it's the asker's own (`ownHere`). */
+  private async shownHere(
+    access: Access,
+    principal: Principal,
+    room: Room,
+    note: Note,
+    readers: readonly Set<AudienceToken>[],
+  ): Promise<boolean> {
+    return (
+      canRead(note.audience, readers) ||
+      (await this.ownHere(access, principal, room, [note], readers)).has(note.id)
+    );
+  }
+
+  private checkInChannels(value: unknown, scope: Scope): void {
+    if (value !== undefined && typeof value !== "boolean")
+      throw new OpenMemoryError("bad_request", "inChannels must be true or false.", ["inChannels"]);
+    if (value === true && scope !== "personal")
+      throw new OpenMemoryError(
+        "bad_request",
+        "inChannels is for personal notes; a shared note is already used wherever its readers are.",
+        ["inChannels"],
+      );
   }
 
   async write(input: WriteInput): Promise<WriteResult> {
@@ -607,9 +736,14 @@ export class Operations {
       this.checkTags(input.tags);
       const requested = input.scope ?? "personal";
       if (!isScope(requested))
-        throw new OpenMemoryError("bad_request", "scope must be personal, company or department:<name>.", [
-          "scope",
-        ]);
+        throw new OpenMemoryError(
+          "bad_request",
+          "scope must be personal, company, department:<name> or channel:<id>.",
+          ["scope"],
+        );
+      if (isChannelScope(requested) && !(room.kind === "channel" && channelScope(room.id) === requested))
+        throw new OpenMemoryError("bad_request", "A channel's note is written in that channel.", ["scope"]);
+      this.checkInChannels(input.inChannels, requested);
       const dept = departmentOf(requested);
       if (dept !== undefined && !this.config.departments.includes(dept))
         throw new OpenMemoryError("bad_request", `There's no department "${dept}".`, ["scope"]);
@@ -629,7 +763,7 @@ export class Operations {
         refs,
         roomAudience,
       } = await this.sourceAudience(access, principal, room, sources);
-      const placed = await this.place(access, principal, requested, fromSources, known);
+      const placed = await this.place(access, principal, room, requested, fromSources, known);
       await this.requireGrant(principal, access, placed.scope);
       const now = this.now();
       let note: Note = {
@@ -637,7 +771,8 @@ export class Operations {
         title: oneLine(input.title),
         scope: placed.scope,
         audience: placed.audience,
-        owner: userToken(principal.email),
+        // Someone answers for every note, a run's too.
+        owner: userToken(this.config.appOf(principal)?.owner ?? principal.email),
         sources: refs,
         tags: [...(input.tags ?? [])],
         validFrom: now,
@@ -650,6 +785,7 @@ export class Operations {
         origin: roomAudience === "unknown" ? "unknown" : [...roomAudience],
       };
       if (input.entity !== undefined) note.entity = input.entity;
+      if (input.inChannels) note.inChannels = true;
       note = await this.hook(note, principal, room, access, "write", known);
       if (note.scope !== placed.scope) await this.requireGrant(principal, access, note.scope);
       const narrowedFrom = placed.narrowedFrom;
@@ -682,19 +818,20 @@ export class Operations {
     if (typeof noteId !== "string" || noteId.length === 0)
       throw new OpenMemoryError("bad_request", "noteId must be a note's id.", ["noteId"]);
     const note = await this.config.storage.get(noteId);
-    const readers = room ? await access.readersOf(room, principal) : [await access.tokensOf(principal)];
+    const where: Room = room ?? { kind: "dm", principal };
+    const readers = await this.readers(access, principal, where, note ? [note] : []);
     // Forgetting returns nothing, so the writer of a personal note may forget it even after leaving the
     // group it was read through.
     const ownNote =
       ownerWithoutReading && note?.scope === "personal" && note.owner === userToken(principal.email);
-    if (!note || ((!readers || !canRead(note.audience, readers)) && !ownNote))
+    if (!note || !(ownNote || (await this.shownHere(access, principal, where, note, readers))))
       throw new Refusal("not_found", `There's no note "${noteId}" you can read here.`);
     if (!(await this.mayChange(principal, access, note)))
       throw new Refusal(
         note.scope === "personal" ? "not_owner" : "not_granted",
         note.scope === "personal"
           ? "Only the person who wrote this personal note can change it."
-          : `Changing ${note.scope} notes needs a grant (${note.scope === "company" ? "notes.edit:company" : `notes.edit:dept:${departmentOf(note.scope)}`}).`,
+          : `Changing ${note.scope} notes needs a grant (${note.scope === "company" ? "notes.edit:company" : isChannelScope(note.scope) ? "notes.edit:channel" : `notes.edit:dept:${departmentOf(note.scope)}`}).`,
       );
     return note;
   }
@@ -716,6 +853,7 @@ export class Operations {
       const sources = this.checkSources(input.sources);
       const access = new Access(this.config);
       const old = await this.changeable(access, principal, input.noteId, room);
+      this.checkInChannels(input.inChannels, old.scope);
       if (input.expectedVersion !== undefined && input.expectedVersion !== old.version)
         throw new Refusal(
           "stale_version",
@@ -734,7 +872,7 @@ export class Operations {
       // A source once marked untrusted stays so, however it's cited again.
       const untrusted = new Set(old.sources.filter((s) => s.untrusted).map((s) => s.uri));
       const refs = cited.map((r) => (untrusted.has(r.uri) ? { ...r, untrusted: true } : r));
-      const origin = await this.joinOrigin(access, principal, old.origin, roomAudience);
+      const origin = await this.joinOrigin(access, principal, old, roomAudience);
       const now = this.now();
       if (input.change === "fact") this.requireSources(old.scope, sources);
       // An edit, a fix or a changed fact, keeps the note's readers, so its evidence (and the room it was
@@ -777,6 +915,8 @@ export class Operations {
         delete fresh.invalidAt;
         delete fresh.supersededBy;
         if (input.entity !== undefined) fresh.entity = input.entity;
+        if (input.inChannels === false) delete fresh.inChannels;
+        else if (input.inChannels) fresh.inChannels = true;
         fresh = await this.hook(fresh, principal, room, access, "edit");
         if (fresh.scope !== old.scope) await this.requireGrant(principal, access, fresh.scope);
         await this.config.storage.create(fresh);
@@ -847,6 +987,8 @@ export class Operations {
       if (origin === undefined) delete next.origin;
       else next.origin = origin;
       if (input.entity !== undefined) next.entity = input.entity;
+      if (input.inChannels === false) delete next.inChannels;
+      else if (input.inChannels) next.inChannels = true;
       next = await this.hook(next, principal, room, access, "edit");
       if (next.scope !== old.scope) await this.requireGrant(principal, access, next.scope);
       if (!(await this.config.storage.update(next, old.version)))
@@ -870,16 +1012,19 @@ export class Operations {
    * The conversations a note has been worked on in: who could read all of them. An edit made where only the
    * editor reads (their own DM) adds no limit, because it's the editor's own words. Taking the meet there would
    * turn any note into one that looks written in its owner's DM, which the own-words rule would then share.
+   * The other way round, an owner's own words edited in a channel now rest on that channel.
    */
   private async joinOrigin(
     access: Access,
     principal: Principal,
-    old: Note["origin"],
+    note: Note,
     room: AudienceToken[] | "unknown",
   ): Promise<Note["origin"]> {
+    const old = note.origin;
     if (old === undefined) return undefined;
     if (old === "unknown" || room === "unknown") return "unknown";
     if (room.length === 1 && room[0]?.toLowerCase() === userToken(principal.email)) return [...old];
+    if (ownWords(note)) return [...room];
     return access.meet(old, room);
   }
 
@@ -913,6 +1058,8 @@ export class Operations {
 
   /** Whether the principal may approve or reject proposals for a scope. */
   private async mayDecide(principal: Principal, access: Access, scope: Scope): Promise<boolean> {
+    // Review means a person looked: a run with no person behind it never decides, whatever it may edit.
+    if (this.config.appOf(principal)) return false;
     if (scope === "company") return this.holds(principal, access, "notes.edit:company");
     return this.holds(principal, access, `notes.approve:dept:${departmentOf(scope) as string}`);
   }
@@ -931,14 +1078,12 @@ export class Operations {
   ): Promise<AudienceToken[] | "unknown" | null> {
     const origin = note.origin;
     if (origin === undefined || origin === "unknown") return "unknown";
-    const ownWords =
-      note.scope === "personal" &&
-      note.owner.startsWith("user:") &&
-      origin.length === 1 &&
-      origin[0]?.toLowerCase() === note.owner.toLowerCase();
-    let ceiling: AudienceToken[] | null = ownWords ? null : [...origin];
+    const own = ownWords(note);
+    // Allowing a note in channels releases the owner's own words the same way, wherever it was edited since.
+    const released = own || note.inChannels === true;
+    let ceiling: AudienceToken[] | null = own ? null : [...origin];
     if (note.sources.length > 0) {
-      const roomAudience = await access.roomAudience(room);
+      const roomAudience = await access.roomAudience(room, principal);
       const each = await this.answers(
         principal,
         room,
@@ -952,7 +1097,7 @@ export class Operations {
         if (!Array.isArray(a) || a.length === 0) return "unknown";
         // The owner's own DM: their own words again.
         if (
-          ownWords &&
+          released &&
           ref.uri.startsWith("conversation:") &&
           a.length === 1 &&
           a[0]?.toLowerCase() === note.owner.toLowerCase()
@@ -991,7 +1136,7 @@ export class Operations {
     const room: Room = input.room ?? { kind: "dm", principal };
     return this.run("propose", principal, async () => {
       const target = input.scope;
-      if (!isScope(target) || target === "personal")
+      if (!isScope(target) || target === "personal" || isChannelScope(target))
         throw new OpenMemoryError("bad_request", "scope must be company or department:<name>.", ["scope"]);
       const dept = departmentOf(target);
       if (dept !== undefined && !this.config.departments.includes(dept))
@@ -1013,7 +1158,7 @@ export class Operations {
         throw new OpenMemoryError("bad_request", `"${note.title}" is already a ${target} note.`, ["scope"]);
       if (note.scope === "company")
         throw new OpenMemoryError("bad_request", "A company note is already read by everyone.", ["scope"]);
-      if (note.scope !== "personal" && target !== "company")
+      if (departmentOf(note.scope) !== undefined && target !== "company")
         throw new OpenMemoryError(
           "bad_request",
           "A department note can only be proposed for the company; to move it to another department, write a new note there.",
@@ -1192,6 +1337,7 @@ export class Operations {
           origin: ceiling === null ? [...audience] : [...ceiling],
           version: note.version + 1,
         };
+        delete next.inChannels;
       } else
         next = {
           ...note,
@@ -1247,7 +1393,10 @@ export class Operations {
         if (proposal.decision !== undefined) continue;
         const note = await this.config.storage.get(proposal.noteId);
         if (note?.status !== "proposed" || note.supersededBy) continue;
-        if (proposedBy(proposal, principal) && canRead(note.audience, [await access.tokensOf(principal)]))
+        if (
+          proposedBy(proposal, principal) &&
+          canRead(note.audience, await this.readers(access, principal, room, [note]))
+        )
           mine.push({ proposal, note });
         else if (await this.mayDecide(principal, access, proposal.targetScope)) {
           const ceiling = await this.ceiling(access, principal, room, note);
@@ -1398,7 +1547,10 @@ export class Operations {
           if (
             older.supersededBy === id &&
             !gone.some((g) => g.id === older.id) &&
-            canRead(older.audience, [await access.tokensOf(principal)]) &&
+            canRead(
+              older.audience,
+              await this.readers(access, principal, { kind: "dm", principal }, [older]),
+            ) &&
             (await this.mayChange(principal, access, older))
           )
             gone.push(older);
@@ -1424,14 +1576,22 @@ export class Operations {
     room: Room,
     query: string,
     limit: number,
-  ): Promise<{ readers: Set<AudienceToken>[]; visible: Note[]; hits: RankCandidate[] } | undefined> {
+  ): Promise<{
+    readers: Set<AudienceToken>[];
+    visible: Note[];
+    hits: RankCandidate[];
+    /** The asker's own notes used in this channel; see `ownHere`. */
+    own: Set<string>;
+    membersUnknown: boolean;
+  }> {
     const access = new Access(this.config);
-    const readers = await access.readersOf(room, principal);
-    if (!readers) return undefined;
+    const stored = await this.config.storage.list();
+    const readers = await this.readers(access, principal, room, stored);
+    const own = await this.ownHere(access, principal, room, stored, readers);
+    const membersUnknown = await access.membersUnknown(room);
     const now = this.config.clock();
     const include = this.config.recall.includeStale;
     const filter = this.config.recall.filter;
-    const stored = await this.config.storage.list();
     const visible = stored.filter(
       (n) =>
         live(n, now) &&
@@ -1439,7 +1599,7 @@ export class Operations {
         (n.status === "approved" ||
           n.status === "proposed" ||
           (n.status === "stale" && include !== "exclude")) &&
-        canRead(n.audience, readers) &&
+        (own.has(n.id) || canRead(n.audience, readers)) &&
         (!filter || safeFilter(filter, n, room)),
     );
     const byId = new Map(visible.map((n) => [n.id, n]));
@@ -1460,10 +1620,24 @@ export class Operations {
         hits = search
           ? await search(request)
           : keywordSearch(
-              await Promise.all(visible.map(async (note) => ({ note, keys: await this.keys(note) }))),
+              await Promise.all(
+                visible
+                  .filter((n) => !own.has(n.id))
+                  .map(async (note) => ({ note, keys: await this.keys(note) })),
+              ),
               query,
               limit,
             );
+        // A search asks who may read a note, and only its owner may read one of these.
+        if (own.size > 0)
+          hits = [
+            ...hits,
+            ...keywordSearch(
+              visible.filter((n) => own.has(n.id)).map((note) => ({ note })),
+              query,
+              limit,
+            ),
+          ];
       } catch (error) {
         this.config.logger.warn?.("search failed", { error: String(error) });
         hits = [];
@@ -1493,7 +1667,7 @@ export class Operations {
         foreign,
         "search",
       );
-    return { readers, visible, hits: out };
+    return { readers, visible, hits: out, own, membersUnknown };
   }
 
   private async keys(note: Note): Promise<string[]> {
@@ -1514,7 +1688,6 @@ export class Operations {
     return this.run("search", input.principal, async () => {
       const limit = input.limit ?? this.config.recall.k;
       const c = await this.candidates(input.principal, input.room, input.query, limit);
-      if (!c) return [];
       return c.hits.slice(0, limit).map((h) => ({ note: h.note, score: h.score }));
     });
   }
@@ -1528,17 +1701,11 @@ export class Operations {
     return this.run("recall", principal, async () => {
       const k = input.limit ?? this.config.recall.k;
       const c = await this.candidates(principal, room, input.query ?? "", k);
-      if (!c) {
-        this.emit("recall", {
-          principal: actorOf(principal),
-          room: roomKey(room),
-          notes: 0,
-          reason: "members_unknown",
-        });
-        return { notes: [], index: "", omitted: 0, reason: "members_unknown" };
-      }
       const now = this.config.clock();
-      const pinned = c.visible.filter((n) => n.pinned);
+      // What someone asked the agent to always do for them is loaded whatever the question, as a pinned note is.
+      const mine = (n: Note) => n.inChannels === true && n.owner === userToken(principal.email);
+      const loaded = (n: Note) => n.pinned || mine(n);
+      const pinned = c.visible.filter(loaded);
       const seen = new Set<string>();
       const pool: RankCandidate[] = [];
       // With no words to search for, the hits are every note in no useful order: rank them all, then cut.
@@ -1576,7 +1743,10 @@ export class Operations {
         return true;
       });
       if (added > 0) await this.hookOverride(principal, undefined, "ranker added notes", added, "rank");
-      ranked = [...ranked.filter((r) => r.note.pinned), ...ranked.filter((r) => !r.note.pinned).slice(0, k)];
+      ranked = [
+        ...ranked.filter((r) => loaded(r.note)),
+        ...ranked.filter((r) => !loaded(r.note)).slice(0, k),
+      ];
       const format = this.config.recall.format ?? defaultFormat;
       const notes: RecalledNote[] = [];
       let used = 0;
@@ -1603,17 +1773,22 @@ export class Operations {
           text,
           stale: original.status === "stale",
           untrusted: original.sources.some((s) => s.untrusted === true),
+          ...(c.own.has(original.id) ? { own: true } : {}),
           ...(cut ? { cut } : {}),
         });
       }
-      const index = renderIndex(buildIndex(c.visible), this.config.recall.alwaysLoaded);
+      const index = renderIndex(
+        buildIndex(c.visible.filter(inIndex(room, c.own))),
+        this.config.recall.alwaysLoaded,
+      );
       this.emit("recall", {
         principal: actorOf(principal),
         room: roomKey(room),
         notes: notes.length,
         omitted,
+        ...(c.membersUnknown ? { reason: "members_unknown" } : {}),
       });
-      return { notes, index, omitted };
+      return { notes, index, omitted, ...(c.membersUnknown ? { reason: "members_unknown" } : {}) };
     });
   }
 
@@ -1621,7 +1796,7 @@ export class Operations {
     this.checkCall(input?.principal, input?.room);
     return this.run("index", input.principal, async () => {
       const c = await this.candidates(input.principal, input.room, "", 0);
-      const scopes = buildIndex(c?.visible ?? []);
+      const scopes = buildIndex(c.visible.filter(inIndex(input.room, c.own)));
       return {
         scopes,
         text: renderIndex(scopes, { lines: Number.MAX_SAFE_INTEGER, bytes: Number.MAX_SAFE_INTEGER }),
@@ -1644,6 +1819,24 @@ function citedAgain(old: SourceRef, next: SourceRef | undefined): SourceRef {
   if (old.excerpt === undefined || next.excerpt !== undefined || changed) return next;
   return { ...next, excerpt: old.excerpt };
 }
+
+/** Whether a personal note was written where only its owner could read the conversation: their own words. */
+const ownWords = (note: Note): boolean =>
+  note.scope === "personal" &&
+  Array.isArray(note.origin) &&
+  note.origin.length === 1 &&
+  note.origin[0]?.toLowerCase() === note.owner.toLowerCase();
+
+/**
+ * A channel's notes are listed in that channel only; elsewhere, search finds the ones the room may read. The
+ * asker's own notes in a channel (`own`) aren't listed: the index is of notes the people here can read.
+ */
+const inIndex = (room: Room, own: ReadonlySet<string>) => {
+  const here = room.kind === "scheduled" ? room.destination : room;
+  return (n: Note) =>
+    !own.has(n.id) &&
+    (!isChannelScope(n.scope) || (here?.kind === "channel" && channelScope(here.id) === n.scope));
+};
 
 const CUT_SHORT = "\n\n(Cut to fit. Search for this note to read all of it.)";
 /** The start of a body, never ending inside an emoji. */
@@ -1739,12 +1932,13 @@ function validRoom(room: unknown, depth = 0): boolean {
     case "channel":
       return (
         typeof r.id === "string" &&
+        r.id !== "" &&
         (r.visibility === "public" || r.visibility === "private") &&
         (r.members === undefined ||
           (Array.isArray(r.members) && r.members.every((m) => m && principalOk(m.principal))))
       );
     case "scheduled":
-      return principalOk(r.owner) && validRoom(r.destination, depth + 1);
+      return principalOk(r.owner) && (r.destination === undefined || validRoom(r.destination, depth + 1));
     default:
       return false;
   }
@@ -1755,11 +1949,21 @@ function fingerprintOf(input: unknown): string {
 }
 
 function writeFingerprint(i: WriteInput): unknown {
-  return [i.title, i.body, i.scope ?? "personal", i.sources ?? [], i.entity, i.tags ?? [], i.pinned === true];
+  const fields = [
+    i.title,
+    i.body,
+    i.scope ?? "personal",
+    i.sources ?? [],
+    i.entity,
+    i.tags ?? [],
+    i.pinned === true,
+  ];
+  return i.inChannels ? [...fields, "inChannels"] : fields;
 }
 
 function editFingerprint(i: EditInput): unknown {
-  return [i.noteId, i.title, i.body, i.sources ?? [], i.entity, i.tags, i.pinned, i.change ?? "fix"];
+  const fields = [i.noteId, i.title, i.body, i.sources ?? [], i.entity, i.tags, i.pinned, i.change ?? "fix"];
+  return i.inChannels === undefined ? fields : [...fields, i.inChannels];
 }
 
 /** One resolver answer, in either form, as who may read the source and its version. */

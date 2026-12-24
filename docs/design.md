@@ -26,7 +26,7 @@ The shape is Karpathy's LLM wiki: sources come in, the agent compiles notes, an 
 
 - **Note:** one markdown page with front matter:
   - `id` and `title`;
-  - `scope`: `personal`, `department:<name>` or `company`;
+  - `scope`: `personal`, `channel:<room id>`, `department:<name>` or `company`;
   - `audience`: the tokens that may read it (section 4), for example `["user:alice@acme.com"]`, `["group:memory:dept-sales"]` or `["public"]`;
   - `owner`: the person or group who answers for it;
   - `sources`: what it came from, as URIs (a Slack thread, a document, a Linear issue). Each has when it was cited and an optional short `excerpt` of the evidence. That's "evidence before belief": the note keeps what it was based on;
@@ -34,8 +34,9 @@ The shape is Karpathy's LLM wiki: sources come in, the agent compiles notes, an 
   - `valid_from` and, once replaced, `invalid_at` plus `superseded_by`. A changed fact is invalidated, not overwritten, so "what did we believe on 1 March?" still has an answer;
   - `status`: `draft`, `proposed`, `approved`, `stale` or `archived`;
   - `pinned`: always loaded for its audience, within the always-loaded budget;
+  - `in_channels`: on a personal note, its owner lets the agent use it in channels (section 4, "Personal notes in channels");
   - `checked_at`, `created_by`, `version`.
-- **Principal:** who is asking (a person) and in what room (a DM, a channel and its members, a web session).
+- **Principal:** who is asking, and in what room (a DM, a channel and its members, a web session, a scheduled run). It's a person, or a run with no person behind it that the app has named (section 4, "Runs with no person").
 - **Groups:** the principal's groups, from the shared resolver (section 4).
 - **Grant:** config that gives a capability (such as `notes.approve:dept:sales`) to groups.
 - **Index:** a generated list of notes per scope, the way Karpathy's `index.md` works. It's what the agent reads first.
@@ -45,7 +46,7 @@ The shape is Karpathy's LLM wiki: sources come in, the agent compiles notes, an 
 
 | | Small company (about 5–25 people) | Bigger company (about 50–200 people) |
 |---|---|---|
-| Scopes | personal and company | personal, department and company |
+| Scopes | personal, channel and company | personal, channel, department and company |
 | Writes | the agent writes company notes directly, and people edit them | department and company notes are proposals that an owner approves |
 | Storage | markdown files in a git repository | Postgres (with the same markdown body and front matter) |
 | Search | the index plus grep or full-text search | Quarry, or Postgres full-text search |
@@ -88,6 +89,7 @@ Grants and audiences use different words on purpose:
 | `user:<email>` | that person |
 | `group:memory:<group>` | members of an access-config group, for example `group:memory:dept-sales` |
 | `group:<source>:<id>` | members a Quarry source reports, for example a private Slack channel |
+| `channel:<room id>` | whoever can read that channel now: the people in it, guests included, and for a public channel every company member. open-memory's own token; it's never sent to Quarry |
 | `public` | every member of the company (`everyone`). Never guests or outside users |
 | `all:[<token>, <token>, …]` | whoever holds every token listed, for example `all:["group:memory:sales","user:ben@acme.com"]`: Ben, while he is in Sales. open-memory writes these itself when it narrows a note (below); the list is two or more plain tokens, normalized and sorted |
 
@@ -95,7 +97,8 @@ A principal holds:
 - `user:<their email>`;
 - `group:memory:<g>` for each group they're in;
 - `public` if they hold `everyone`;
-- in the team tier, also the tokens Quarry expands them to.
+- in the team tier, also the tokens Quarry expands them to;
+- `channel:<id>` for the channel they're speaking in, and, alone with the agent, for each channel `channelsOf` says they're in now.
 
 Quarry's push API lets a connector token manage only the members of `group:<its source's name>:…`. That's why access-config groups use the `memory` namespace: open-memory pushes notes as a Quarry source named `memory`.
 
@@ -104,15 +107,18 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 - You can read a note if you hold at least one of its audience tokens, and for an `all:` token every token it lists. Quarry's ACL rule works the same way for plain tokens; it has no `all:`, so those don't go to Quarry (see [quarry.md](quarry.md)).
 - Groups are resolved when the note is read, never copied onto it. Someone who leaves Sales loses access on their next request, and no note is rewritten. When a note is narrowed to the people of a room who can also read a group's document, each of them, the writer included, gets an `all:` token naming them and the group, not their user token alone, so the group is still checked at read time. A note written in your own DM from a Sales document is yours only while you're in Sales. For the same reason an edit can't bring a group's document into a note whose readers don't need the group. The one group that is still copied is company membership (`public`): leaving the company ends access through offboarding.
 - An `all:` token that doesn't parse is held by nobody.
+- **A channel's membership is looked up, never copied.** Joining a private channel gives someone its notes, earlier ones included, as Slack gives them its history. Leaving takes them away on the next request, from the note's writer too. If nobody can say which channels a person is in, their DM shows no channel notes.
 
 ### Writing: never widen an audience
 
 - A note can be readable by group G only if **every source it cites is readable by all of G**.
 - If one source is narrower (a private channel, a DM), the note drops to the narrowest scope that fits, ending at personal. open-memory works this out itself through the audience resolver, never from what the model claims.
 - A source whose audience can't be determined counts as personal. This fails closed.
-- With no document behind it, a claim cites the conversation it came from ("said by Alice in #pricing on 2026-12-16"), and that conversation's audience applies.
+- With no document behind it, a claim cites the conversation it came from ("said by Alice in #pricing on 2026-12-16"), and that conversation's audience applies. For a private channel that's the channel itself (`channel:<id>`), not a list of who was in it that day.
 - **What was said in the room always counts as a source.** A note written in a DM is personal, even when it also cites a public document. A note can be a company note only when it's written where the whole company could read the conversation (a public channel) and every cited source is public.
-- **Narrowing keeps the readers who could read everything.** A note written in a private channel that cites a public document can be read by that channel's members who are company members, and nobody else. Its scope becomes personal (owned by the writer), and the result says `narrowedFrom`.
+- **Narrowing lands on the channel first, then the writer.** A company or department note written in a private channel becomes that channel's note, if everyone there could read what it's based on. If not, or outside a channel, it becomes personal, read by those who could read everything. The result says `narrowedFrom`.
+- **A channel's note is written in that channel,** and anyone who may write there may correct it. When it also cites a document, its readers must be able to read that too: a guest in the channel doesn't get a note based on a company document.
+- **What a personal note says in a channel counts as said there.** Editing your own note in a private channel ties it to that channel, so its words can't later be proposed to people who weren't there.
 - **The writer must be able to read what they cite.** Otherwise the write is refused (`audience_too_wide`).
 - **Edits never narrow a note silently.** A correction (`change: "fix"`) or a changed fact (`change: "fact"`) must come from somewhere every current reader could read, or it's refused with `audience_too_wide`. A changed fact is a new note with exactly the old note's audience, so the old fact never disappears for some readers while the new one stays hidden from them. Edits and archives are also refused (`not_found`) from a room that can't read the note, because the result goes back into that conversation.
 - **A room's guests stay guests.** When a room marks someone as a guest or outside member, they hold only their `user:` token for that request, even if the groups resolver would call them a company member.
@@ -129,10 +135,31 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 ### Recall follows the room
 
 - **In a DM:** notes the person may read.
-- **In a shared channel:** only notes that every member of the channel may read. This is Connie's R4.4 rule. A public channel also counts a company member with no groups as a reader, because anyone in the company can open its history, so personal and department notes are never recalled there. A channel whose members are unknown, or listed as none, recalls nothing.
+- **In a shared channel:** that channel's notes, and others that every member of the channel may read. This is Connie's R4.4 rule. A public channel also counts a company member with no groups as a reader, because anyone in the company can open its history, so personal and department notes are never recalled there. A channel whose members are unknown, or listed as none, recalls only its own notes that rest on nothing but what was said there, since whoever is in it can read those. Another channel's notes never show, even when the same people are in both. The one exception for personal notes is below.
 - `recall.filter` applies to everything a room is shown: recalled notes, the index and search.
 - **In a scheduled run:** notes the run's owner may read, limited to where its output goes.
 - The agent never recalls with a "sees everything" identity of its own.
+
+### Personal notes in channels
+
+Everyone in a channel can read the agent's reply, so a personal note stays out of channels by default. But "explain things simply to me" is no use if it only works in a DM. So its owner can allow one note at a time (`inChannels`). It's then used in a channel only when all of these hold:
+
+1. the owner allowed that note. No one else, no hook and no source can; through eve, they press a button in their DM;
+2. the owner is the one asking. It's never loaded for anyone else's question;
+3. everyone in the channel is a company member. With a guest, someone from outside or an unknown member there, it's left out;
+4. everyone in the channel could read what the note is based on, its owner's own words in their DM aside. A note resting on a private document or another private channel stays out, allowed or not.
+
+The model is told whose note it is, to follow it for that person, and not to quote it. That last part is an instruction to a model, not a guarantee: the owner accepts that what the note says could show in a reply, and the button says so. That's why it's off by default, per note, and never inferred from what a note says.
+
+### Runs with no person
+
+A weekly tidy or another app's alert has nobody to take permissions from. Recalling as "the agent" would mean reading everything, so such a run gets nothing until the app names it in `apps`, with:
+
+- `reads`: the company, or departments by name. Never people's own notes, and other channels' notes can't be listed;
+- `can`: what it may change, as grants. Nothing by default. It can't keep personal notes or decide proposals;
+- `owner`: the person who answers for what it writes.
+
+It's a reader like any other. Where it posts still limits it: in a channel it recalls what everyone there may read, plus that channel's notes, and with someone from outside there, no company notes. What it writes can be read only by people who can read everything the run can, so a run that reads Sales can't write a company note. A run the app didn't name, or named by a typo, recalls nothing.
 
 ## 5. Interfaces
 
@@ -162,11 +189,12 @@ Read eve's own docs first: `node_modules/eve/docs/memory/index.mdx` and `custom-
 **How open-memory uses it:**
 - **Scope.** eve requires a provider to keep every read and write inside `memory.scope.key`. open-memory's scope is the company (one constant value per tenant), not `byPrincipal`, for two reasons:
   - a company note must be readable across people;
-  - `byPrincipal` turns memory off for schedules.
+  - `byPrincipal` turns memory off for schedules. A schedule is one of `apps`, which the `provider.app` option names from the caller eve authenticated.
 
   Inside that partition, open-memory filters by audience, using the caller from `session.auth.current`. It never uses anything the model said.
 - **Room.** The caller comes from `session.auth.current`. The conversation and its members come from the channel. The members come from a `members(room)` resolver, which for Slack calls `conversations.members` with the bot's token.
-  - Guests and outside users (Slack Connect) in a room hold only their `user:` token, so company notes are never recalled where they can see them.
+  - The people in it can come from the app's own directory (`slack.directory`), so a big channel doesn't need Slack's answer about each of them. Which channels a person is in (`channelsOf`) comes from Slack's `users.conversations`.
+  - Guests and outside users (Slack Connect) in a room hold only their `user:` token and that channel's, so company notes are never recalled where they can see them.
   - If the recall context doesn't carry the channel, recall falls back to the caller's personal notes. Check eve's `SessionContext` type in `node_modules` before building.
 - **Recall:**
   - Notes the room may read, most relevant first, within a budget taken from the model's context window.
@@ -205,15 +233,17 @@ The core has no eve dependency, so other runtimes can use it through the same ca
 | A prompt injection saved as a note, then replayed | Recall arrives as user messages, never system instructions. Notes from untrusted sources (outside senders, other apps, web pages) are marked so, and recall labels them |
 | A wrong fact spreading | Wider scopes need approval; lint flags notes whose sources changed; every note has an owner who gets the findings |
 | Someone keeping access after changing teams | Groups are resolved at read time |
-| Recall in a shared channel exposing one member's notes | Recall uses the whole room's audience |
-| Guests or outside users (Slack Connect) in a channel | They hold only their `user:` token, never `public`, so company and department notes aren't recalled there. Connie's `packages/identity/src/outsiders.ts` shows how to tell who is outside |
+| Recall in a shared channel exposing one member's notes | Recall uses the whole room's audience. A personal note shows only when its owner allowed that note, is the one asking, and only company members are there |
+| Someone keeping a private channel's notes after leaving it | `channel:` tokens are checked against who is in the channel now, for the writer too |
+| A schedule or bot reading everything | It reads nothing until the app lists it in `apps` with what it reads, and never people's own notes |
+| Guests or outside users (Slack Connect) in a channel | They hold only their `user:` token and that channel's, never `public`, so company and department notes aren't recalled there. Connie's `packages/identity/src/outsiders.ts` shows how to tell who is outside |
 | Untraceable changes | Every write, approval, edit and lint finding goes to the log, with who and why |
 
 ## 9. Data model (Postgres tier)
 
 | Table | Columns |
 |---|---|
-| `notes` | id, scope, title, body (markdown), entity, tags, audience tokens, owner, status, pinned, valid from, invalid at, superseded by, checked at, version, created by |
+| `notes` | id, scope, title, body (markdown), entity, tags, audience tokens, owner, status, pinned, valid from, invalid at, superseded by, checked at, version, created by, in channels |
 | `note_versions` | note id, version, body, front matter, edited by, edited at |
 | `note_sources` | note id, source URI, excerpt, audience at citation, cited at, last seen version |
 | `proposals` | note id, target scope, proposed by, decided by, decision, decided at |

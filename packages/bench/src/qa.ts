@@ -1,4 +1,4 @@
-import { stem } from "./porter.js";
+import { stem } from "@dholliday3/open-memory-core";
 
 /**
  * Long-conversation question answering, the shape LoCoMo and LongMemEval share: conversations made of

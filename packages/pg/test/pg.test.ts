@@ -11,6 +11,28 @@ import { databaseUrl, direct, freshSchema, pool } from "./helpers.js";
 const ana = { id: "U-ana", email: "ana@acme.test", kind: "user" as const };
 const people = { "U-ana": { name: "Ana", email: "ana@acme.test", groups: ["admins"] } };
 
+/** A schema as an earlier version left it, with no notes yet. */
+async function schemaAt(db: pg.Pool, schema: string, version: number) {
+  await db.query(`create schema "${schema}"`);
+  await db.query(
+    `create table "${schema}".schema_migrations (version integer primary key, name text not null)`,
+  );
+  for (const m of migrations.filter((m) => m.version <= version)) {
+    await db.query(m.sql.replaceAll("$s", `"${schema}"`));
+    await db.query(`insert into "${schema}".schema_migrations values ($1, $2)`, [m.version, m.name]);
+  }
+}
+
+/** A note as an earlier version wrote it, before later ones added columns. */
+const insertOld = (db: pg.Pool, schema: string, note: { id: string; title: string; body: string }) =>
+  db.query(
+    `insert into "${schema}".notes
+       (id, scope, title, body, audience, owner, status, valid_from, version, created_by)
+     values ($1, 'company', $2, $3, '{public}', 'user:ana@acme.test', 'approved', '2026-01-01T00:00:00.000Z', 1,
+       'user:ana@acme.test')`,
+    [note.id, note.title, note.body],
+  );
+
 describe("schema names", () => {
   it("accepts only plain lowercase names", () => {
     expect(checkSchemaName("open_memory")).toBe("open_memory");
@@ -100,21 +122,41 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
 
   it("makes notes written before an upgrade findable by the words the upgrade splits", async () => {
     const schema = `om_test_${randomBytes(5).toString("hex")}`;
-    await db.query(`create schema "${schema}"`);
     try {
-      await db.query(
-        `create table "${schema}".schema_migrations (version integer primary key, name text not null)`,
-      );
-      for (const m of migrations.filter((m) => m.version <= 2)) {
-        await db.query(m.sql.replaceAll("$s", `"${schema}"`));
-        await db.query(`insert into "${schema}".schema_migrations values ($1, $2)`, [m.version, m.name]);
-      }
+      await schemaAt(db, schema, 2);
+      await insertOld(db, schema, { id: "old", title: "Billing/Invoices", body: "Sent on the 1st." });
       const s = postgres(db, { schema });
-      await s.create({ ...base, id: "old", title: "Billing/Invoices", body: "Sent on the 1st." });
       const find = () => s.search?.({ text: "invoices", readers: [["public"]], limit: 10 });
-      expect(await find()).toEqual([]);
+      const { rows } = await db.query(
+        `select id from "${schema}".notes where search @@ to_tsquery('simple', 'invoices')`,
+      );
+      expect(rows).toEqual([]);
       await migrate(db, { schema });
       expect(await find()).toHaveLength(1);
+    } finally {
+      await db.query(`drop schema "${schema}" cascade`);
+    }
+  });
+
+  it("upgrades a database with notes in it, which then finds a word's other forms", async () => {
+    const schema = `om_test_${randomBytes(5).toString("hex")}`;
+    try {
+      await schemaAt(db, schema, 4);
+      await insertOld(db, schema, {
+        id: "bill",
+        title: "Billing errors",
+        body: "Refund the second charge. Kundin Müller, code INV-2207.",
+      });
+      expect(await migrate(db, { schema })).toEqual([5, 6]);
+      const s = postgres(db, { schema });
+      const find = async (text: string) =>
+        (await s.search?.({ text, readers: [["public"]], limit: 10 }))?.map((h) => h.id);
+      for (const words of ["double billed", "charges", "refunded", "billing", "müller", "INV-2207", "bill"])
+        expect([words, await find(words)]).toEqual([words, ["bill"]]);
+      const note = await s.get("bill");
+      expect(note?.version).toBe(1);
+      expect(note?.audience).toEqual(["public"]);
+      expect(note?.inChannels).toBeUndefined();
     } finally {
       await db.query(`drop schema "${schema}" cascade`);
     }

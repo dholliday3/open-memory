@@ -1,4 +1,5 @@
 import {
+  channelScope,
   isRefusal,
   type Note,
   type OpenMemory,
@@ -30,7 +31,9 @@ export interface OpenMemoryProviderOptions extends RoomOptions {
   memory: OpenMemory | ((scope: MemoryScope) => OpenMemory | Promise<OpenMemory>);
   /** Most notes recalled per turn, on top of pinned ones. Default: open-memory's `recall.k`. */
   recallLimit?: number;
-  /** Ask a person before each approve call. Default true. */
+  /**
+   * Ask a person before each approve call, and before a personal note is allowed in channels from a DM. Default true.
+   */
   confirmApprovals?: boolean;
   /**
    * Sources that come from outside the company, such as an email or a web page. Recall labels notes
@@ -102,14 +105,16 @@ function citing(
   return out;
 }
 
-/** What the model sees of a note in a tool result. */
-function shown(note: Note) {
+/** What the model sees of a note in a tool result. This channel's own scope reads as `channel`. */
+function shown(note: Note, room: Room) {
+  const here = room.kind === "channel" && note.scope === channelScope(room.id);
   return {
     id: note.id,
     version: note.version,
     title: note.title,
     body: note.body,
-    scope: note.scope,
+    scope: here ? "channel" : note.scope,
+    ...(note.inChannels ? { inChannels: true } : {}),
     status: note.status,
     sources: note.sources.map((s) => s.uri),
     ...(note.entity ? { entity: note.entity } : {}),
@@ -138,7 +143,23 @@ async function answer<T>(work: () => Promise<T>): Promise<T | { refused: string;
 
 const SCOPE_SCHEMA = {
   type: "string",
-  description: 'Who the note is for: "personal" (default), "company" or "department:<name>".',
+  description: 'Who the note is for: "company" or "department:<name>".',
+} as const;
+
+const scopeSchema = (room: Room, person: boolean) => {
+  const scopes = [
+    ...(person ? ['"personal" (default)'] : []),
+    ...(room.kind === "channel" ? ['"channel" (this channel: whoever is in it, now or later)'] : []),
+    '"company"',
+    '"department:<name>"',
+  ];
+  return { type: "string", description: `Who the note is for: ${scopes.join(", ")}.` } as const;
+};
+
+const IN_CHANNELS_SCHEMA = {
+  type: "boolean",
+  description:
+    'Personal notes only. True when the person wants you to follow it wherever they talk to you, such as "explain things simply to me": it\'s then used in channels too, when they are the one asking. Others there can see your reply, so never for anything private. False takes that back.',
 } as const;
 
 const SOURCES_SCHEMA = {
@@ -205,6 +226,17 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
     return { principal, room };
   };
 
+  /** A run named by `app` must be listed in `apps`; a mistake there turns memory off, loudly, never wider. */
+  const checked = (memory: OpenMemory, principal: Principal): OpenMemory => {
+    if (principal.kind === "app" && !options.principal && !memory.config.appOf(principal))
+      throw new OpenMemoryError(
+        "config_error",
+        `The app option named the run "${principal.id}", which isn't in apps. Add it there with what it reads.`,
+        ["apps"],
+      );
+    return memory;
+  };
+
   return defineMemoryProvider({
     recall: {
       async "turn.started"(ctx) {
@@ -214,7 +246,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
         const record = (content: string) => ({ messages: [{ id: RECALL_ID, content }] });
         const here = await where(ctx.session.auth.current, ctx.conversation);
         if (!here) return record(NOTHING);
-        const memory = await memoryFor(ctx.memory.scope);
+        const memory = checked(await memoryFor(ctx.memory.scope), here.principal);
         const result = await memory.recall({
           ...here,
           query: inputText(ctx.turn.input),
@@ -225,6 +257,11 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
         if (result.index.trim())
           parts.push(
             `Titles of notes the people here can read. Use ${ctx.memory.slot}__search to read one.\n\n${result.index}`,
+          );
+        const own = result.notes.filter((n) => n.own).map((n) => n.note.id);
+        if (own.length > 0)
+          parts.push(
+            `Notes ${own.join(", ")} belong to the person asking, who lets you use them here. Follow them for this person's request. Others here can't read them: don't quote them or say what they hold.`,
           );
         for (const n of result.notes)
           parts.push(
@@ -240,12 +277,43 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
       const here = await where(caller, ctx.conversation);
       if (!here) return null;
       const { principal, room } = here;
-      const memory = await memoryFor(ctx.memory.scope);
+      const memory = checked(await memoryFor(ctx.memory.scope), principal);
+      const person = principal.kind !== "app";
       const cited = conversationSource(room, caller);
       const sessionId = ctx.session.id;
       const tool = (name: string) => `${ctx.memory.slot}__${name}`;
+      // Only the owner can press the button in their DM. In a channel nothing is released: the note rests on what
+      // that channel already heard.
+      const askOwner =
+        person && room.kind !== "channel" && options.confirmApprovals !== false
+          ? {
+              approval: {
+                request: ({ toolInput }: { toolInput?: unknown }) =>
+                  (toolInput as { inChannels?: unknown } | undefined)?.inChannels === true
+                    ? ("user-approval" as const)
+                    : ("not-applicable" as const),
+                prompt: ({ input }: { input: unknown }) => {
+                  const { title, body, noteId } = (input ?? {}) as Record<string, unknown>;
+                  return `Use this note of yours when you talk to me in channels, where others see my reply? ${[title ?? noteId, body].filter(Boolean).join(": ")}`;
+                },
+              },
+            }
+          : {};
+      /** What the model should tell the person about where a note is used, when that isn't plain. */
+      const usedWhere = (note: Note): string | undefined =>
+        note.inChannels && room.kind === "channel" && room.visibility === "private"
+          ? "It rests on what was said in this private channel, so in other channels it won't be used. To use it everywhere, they can ask you in a direct message."
+          : undefined;
+      const scopeOf = (value: unknown): Scope | undefined => {
+        if (typeof value !== "string") return undefined;
+        if (value !== "channel") return value as Scope;
+        if (room.kind === "channel") return channelScope(room.id);
+        throw new OpenMemoryError("bad_request", "A channel's note is written in that channel. Ask there.", [
+          "scope",
+        ]);
+      };
 
-      return {
+      const tools: MemoryToolSet = {
         search: defineTool({
           description:
             "Search the notes the people in this conversation can read. Use it before answering from memory, and before writing a note, to update an existing one instead.",
@@ -266,7 +334,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                 query: String(input.query ?? ""),
                 limit: typeof input.limit === "number" ? input.limit : 5,
               });
-              return { notes: hits.map((h) => shown(h.note)) };
+              return { notes: hits.map((h) => shown(h.note, room)) };
             });
           },
         }),
@@ -279,7 +347,8 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             properties: {
               title: { type: "string", description: "Short, specific, unique." },
               body: { type: "string", description: "Markdown. The fact, and why." },
-              scope: SCOPE_SCHEMA,
+              scope: scopeSchema(room, person),
+              ...(person ? { inChannels: IN_CHANNELS_SCHEMA } : {}),
               sources: SOURCES_SCHEMA,
               entity: { type: "string", description: "The customer, system or person it's about." },
               tags: { type: "array", items: { type: "string" } },
@@ -292,17 +361,20 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             required: ["title", "body"],
             additionalProperties: false,
           },
+          ...askOwner,
           async execute(input: Record<string, unknown>, toolCtx) {
             return settled(
               answer(async () => {
                 const sources = citing(cited, input.sources, options.untrustedSource);
+                const scope = scopeOf(input.scope);
                 const result = await memory.write({
                   principal,
                   room,
                   title: String(input.title ?? ""),
                   body: String(input.body ?? ""),
                   sources,
-                  ...(typeof input.scope === "string" ? { scope: input.scope as Scope } : {}),
+                  ...(scope ? { scope } : {}),
+                  ...(input.inChannels === true ? { inChannels: true } : {}),
                   ...(typeof input.entity === "string" ? { entity: input.entity } : {}),
                   ...(Array.isArray(input.tags) ? { tags: input.tags.map(String) } : {}),
                   ...(input.different === true ? { duplicateOk: true } : {}),
@@ -312,17 +384,13 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                   return {
                     written: false,
                     message: `Similar notes exist. Update one with ${tool("edit")}; if this is a different fact, write again with different: true.`,
-                    similar: result.duplicates.map(shown),
+                    similar: result.duplicates.map((n) => shown(n, room)),
                   };
-                return {
-                  written: true,
-                  note: shown(result.note),
-                  ...(result.narrowedFrom
-                    ? {
-                        message: `Saved as ${result.note.scope}, not ${result.narrowedFrom}: not everyone there could read where it came from.`,
-                      }
-                    : {}),
-                };
+                const note = shown(result.note, room);
+                const message = result.narrowedFrom
+                  ? `Saved as ${note.scope === "channel" ? "this channel's note" : note.scope}, not ${input.scope}: not everyone there could read where it came from.`
+                  : usedWhere(result.note);
+                return { written: true, note, ...(message ? { message } : {}) };
               }),
             );
           },
@@ -344,10 +412,12 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
               body: { type: "string", description: "The whole new text; it replaces the old one." },
               sources: SOURCES_SCHEMA,
               change: { type: "string", enum: ["fix", "fact"] },
+              ...(person ? { inChannels: IN_CHANNELS_SCHEMA } : {}),
             },
             required: ["noteId", "version"],
             additionalProperties: false,
           },
+          ...askOwner,
           async execute(input: Record<string, unknown>, toolCtx) {
             return settled(
               answer(async () => {
@@ -361,8 +431,14 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                   ...(typeof input.body === "string" ? { body: input.body } : {}),
                   sources: citing(cited, input.sources, options.untrustedSource),
                   ...(input.change === "fact" || input.change === "fix" ? { change: input.change } : {}),
+                  ...(typeof input.inChannels === "boolean" ? { inChannels: input.inChannels } : {}),
                 });
-                return { note: shown(r.note), ...(r.superseded ? { replaced: r.superseded.id } : {}) };
+                const message = usedWhere(r.note);
+                return {
+                  note: shown(r.note, room),
+                  ...(message ? { message } : {}),
+                  ...(r.superseded ? { replaced: r.superseded.id } : {}),
+                };
               }),
             );
           },
@@ -370,7 +446,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
 
         propose: defineTool({
           description:
-            "Ask for a note to be shared more widely: a personal note for a department or the company, or a department note for the company. An approver decides; until then it stays where it is.",
+            "Ask for a note to be shared more widely: a personal or channel note for a department or the company, or a department note for the company. An approver decides; until then it stays where it is.",
           inputSchema: {
             type: "object",
             properties: { noteId: { type: "string" }, scope: SCOPE_SCHEMA },
@@ -411,7 +487,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                 proposalId: p.proposal.id,
                 scope: p.proposal.targetScope,
                 proposedBy: p.proposal.proposedBy,
-                note: shown(p.note),
+                note: shown(p.note, room),
               });
               return { toDecide: toDecide.map(row), mine: mine.map(row) };
             });
@@ -455,6 +531,10 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
           },
         }),
       };
+      // A run with no person decides nothing, and is never in a DM with anyone who does.
+      if (!person)
+        for (const name of ["proposals", "approve"]) delete (tools as Record<string, unknown>)[name];
+      return tools;
     },
   });
 }

@@ -38,6 +38,7 @@ interface NoteRow {
   version: number;
   created_by: string;
   origin: Note["origin"] | null;
+  in_channels: boolean;
 }
 
 interface SourceRow {
@@ -51,7 +52,7 @@ interface SourceRow {
 }
 
 const NOTE_COLUMNS =
-  "id, scope, title, body, entity, tags, audience, owner, status, pinned, valid_from, invalid_at, superseded_by, checked_at, version, created_by, origin";
+  "id, scope, title, body, entity, tags, audience, owner, status, pinned, valid_from, invalid_at, superseded_by, checked_at, version, created_by, origin, in_channels";
 
 function toNote(row: NoteRow, sources: SourceRow[]): Note {
   const note: Note = {
@@ -74,6 +75,7 @@ function toNote(row: NoteRow, sources: SourceRow[]): Note {
   if (row.superseded_by !== null) note.supersededBy = row.superseded_by;
   if (row.checked_at !== null) note.checkedAt = row.checked_at;
   if (row.origin !== null) note.origin = row.origin;
+  if (row.in_channels) note.inChannels = true;
   return note;
 }
 
@@ -105,6 +107,7 @@ function noteParams(n: Note): unknown[] {
     n.version,
     n.createdBy,
     n.origin === undefined ? null : JSON.stringify(n.origin),
+    n.inChannels === true,
   ];
 }
 
@@ -142,13 +145,17 @@ function proposalParams(p: Proposal): unknown[] {
 }
 
 /**
- * The query as a tsquery: the same words keywordSearch uses (stop words dropped), ORed. Words of three or
- * more letters also match as prefixes; shorter ones only whole, so "a" doesn't match every note.
+ * The query as two tsqueries over the same words keywordSearch uses (stop words dropped), ORed: the words as
+ * written, and the same words for Postgres to stem. Written words of three or more letters also match as
+ * prefixes; shorter ones only whole, so "a" doesn't match every note.
  */
-function toTsquery(text: string): string | undefined {
+function toTsqueries(text: string): { written: string; stemmed: string } | undefined {
   const words = terms(text).slice(0, 32);
   if (words.length === 0) return undefined;
-  return words.map((w) => (w.length >= 3 ? `${w}:*` : w)).join(" | ");
+  return {
+    written: words.map((w) => (w.length >= 3 ? `${w}:*` : w)).join(" | "),
+    stemmed: words.join(" | "),
+  };
 }
 
 /** An audience token as `canRead` compares it: `user:` lowercased, `group:memory:everyone` is `public`. */
@@ -222,7 +229,7 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
   const inSnapshot = <T>(fn: (client: PoolClient) => Promise<T>) =>
     transaction(pool, fn, "begin isolation level repeatable read read only");
 
-  const insertNote = `insert into ${s}.notes (${NOTE_COLUMNS}) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`;
+  const insertNote = `insert into ${s}.notes (${NOTE_COLUMNS}) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`;
 
   return {
     async get(id) {
@@ -284,7 +291,7 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
         await client.query(
           `update ${s}.notes set scope = $2, title = $3, body = $4, entity = $5, tags = $6, audience = $7, owner = $8,
              status = $9, pinned = $10, valid_from = $11, invalid_at = $12, superseded_by = $13, checked_at = $14,
-             version = $15, created_by = $16, origin = $17
+             version = $15, created_by = $16, origin = $17, in_channels = $18
            where id = $1`,
           params,
         );
@@ -377,10 +384,10 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
     },
 
     async search(query: SearchQuery): Promise<SearchHit[]> {
-      const tsquery = toTsquery(query.text);
+      const words = toTsqueries(query.text);
       const limit = Math.floor(Number(query.limit));
-      if (!tsquery || query.readers.length === 0 || !Number.isFinite(limit) || limit <= 0) return [];
-      const params: unknown[] = [tsquery, Math.min(limit, 1000)];
+      if (!words || query.readers.length === 0 || !Number.isFinite(limit) || limit <= 0) return [];
+      const params: unknown[] = [words.written, Math.min(limit, 1000), words.stemmed];
       // Each reader must hold one of the note's audience tokens, compared as canRead compares them. Readers
       // with the same tokens need only one check.
       const readerSets = new Map<string, string[]>();
@@ -399,7 +406,7 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
       });
       const { rows } = await pool.query<{ id: string; score: number }>(
         `select n.id, ts_rank_cd(n.search, q) as score
-           from ${s}.notes n, to_tsquery('simple', $1) q
+           from ${s}.notes n, (select to_tsquery('simple', $1) || to_tsquery('pg_catalog.english', $3) as q) w
           where n.search @@ q and n.superseded_by is null
             and n.status in ('approved', 'proposed', 'stale') and ${filters.join(" and ")}
           order by score desc, n.id

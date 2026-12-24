@@ -62,6 +62,9 @@ These apply everywhere, at the strictest level.
 - **Every leak path has a test, and the table stays green:**
   - DM → channel;
   - private channel → public;
+  - a private channel's former member, and one who joins later;
+  - an owner's personal note in a channel;
+  - a schedule or bot with no person behind it;
   - a former group member;
   - widening by approval;
   - a guest or outside (Slack Connect) member in the room;

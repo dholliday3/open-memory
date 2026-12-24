@@ -44,7 +44,9 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 | `grants` | preset | Capability → bare group names (design section 4). Merged over the preset key by key; set a key to `[]` to take a preset grant away. Non-`notes.` keys (the agent's own grants) are kept and ignored |
 | `tier` | `"small"` | Preset for scopes, write rules and lint |
 | `departments` | `[]` | Department names in the team tier (groups `dept-<name>`) |
-| `members` | none | `room → members`, each marked `member`, `guest` or `outside`. Without it (and without `members` on the room), a channel recall returns nothing, because the room's readers are unknown |
+| `members` | none | `room → members`, each marked `member`, `guest` or `outside`. Without it (and without `members` on the room), a channel recalls only its own notes, because the room's readers are unknown |
+| `channelsOf` | none | `(principal) → room ids` of the channels a person is in now, so their DM also finds those channels' notes. Without it, or when it fails, a channel's notes are read only in that channel. For Slack, `slackChannels({ token, people })` |
+| `apps` | none | Runs with no person behind them, by id: `{ tidy: { reads: ["company"], can: ["notes.edit:company"], owner: "ana@acme.com" } }` (below) |
 | `tokens` | none | `(principal) → tokens` a person holds in the system notes' sources come from, such as `quarryTokens(client)`. They let a person count as a reader of a document shared with a group (`group:slack:C0123`). `public` and `group:memory:…` are dropped, since only the access config grants those, and so are other people's `user:` tokens. A failing lookup gives none |
 | `audience` | `fromRoom()` | `AudienceResolver`; `quarryAudience(client)` in the team tier. `fromRoom({ known })` gives the current room's audience to `conversation:<room>/…` sources, and asks `known(uri)` about others (for example a public handbook → `["public"]`); anything else is unknown |
 | `search` | the storage's own | `Search`; `quarrySearch(client, { storage })`, which searches both |
@@ -52,6 +54,20 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 | `sources` | none | `SourceReader` that lint uses to re-read a cited source; `quarrySources(client)` |
 | `models` | none | `{ assist?: Assistant }` for the model-assisted steps |
 | `clock`, `ids`, `logger`, `tracer` | system clock, slug plus 6 random hex characters, silent, none | For tests and for your own logging and tracing |
+
+**Runs with no person (`apps`).** A schedule or another app's alert has nobody to take permissions from, so it recalls nothing until you list it:
+
+| Field | What it does |
+|---|---|
+| `reads` | **Required.** `"company"` and `"department:<name>"`. Personal notes and channels can't be listed. In a channel, the run also reads that channel's notes. `[]` for a run that reads only the channel it posts in |
+| `can` | What it may change, as capabilities (the grants table below), such as `notes.edit:company`. Default nothing. It never keeps personal notes or decides proposals |
+| `owner` | **Required.** The email of the person who answers for what it writes |
+
+Call the library for one with `principal: appPrincipal("tidy")`. With nobody there to read its answer, the room is `{ kind: "scheduled", owner: appPrincipal("tidy") }`; when it posts in a channel, the room is that channel, and the channel's people limit what it recalls as for anyone. What it writes can be read only by people who can read everything in `reads`, so give a run that writes company notes `reads: ["company"]` alone.
+
+**Notes for a channel.** Write with `scope: "channel:<room id>"`, in that channel. Whoever is in the channel reads the note there, and in their DM with `channelsOf`; membership is checked on every request, so a person who joins gets it and one who leaves loses it, its writer included. A company or department note that can't go that wide because it was said in a private channel becomes the channel's note, not a personal one. A note saved before 0.2.0 keeps the list of people it was saved with, until someone writes it again.
+
+**Personal notes in channels.** `inChannels: true` on `write` or `edit` lets the agent use one personal note in channels when its owner is the one asking and only company members are there ([design.md](design.md#personal-notes-in-channels) has the exact rule). Ask the owner first: others in the channel can read the reply. Recall marks such a note `own: true`; tell the model not to quote it.
 
 ### File storage (`@dholliday3/open-memory/files`)
 
@@ -61,6 +77,7 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 memory/
   company/<id>.md               one note per file, front matter on top
   departments/<name>/<id>.md
+  channels/<room id>/<id>.md
   personal/<email>/<id>.md
   <each folder>/index.md        generated list of live notes; don't edit it
   log.md                        append-only log, one JSON entry per line
@@ -91,13 +108,13 @@ DATABASE_URL=postgres://... npx @dholliday3/open-memory migrate            # sch
 DATABASE_URL=postgres://... npx @dholliday3/open-memory migrate --schema team_memory
 ```
 
-or from code, `await migrate(pool, { schema })`. The eve extension does this on first use, so it needs no deploy step. A role without `CREATE` on the database can migrate a schema made for it (`create schema open_memory authorization <role>`). Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows unless `allowNewer: true` (the extension sets it, so a rolled-back deploy keeps working; migrations only add). Run it again after every upgrade: version 2 adds what search needs for `all:` audience tokens, and search fails on a schema without it; version 3 rebuilds the search index so words joined by punctuation are found, which rewrites the notes table once.
+or from code, `await migrate(pool, { schema })`. The eve extension does this on first use, so it needs no deploy step. A role without `CREATE` on the database can migrate a schema made for it (`create schema open_memory authorization <role>`). Migrating is safe to run from several processes at once, and refuses a schema newer than the library knows unless `allowNewer: true` (the extension sets it, so a rolled-back deploy keeps working; migrations only add). Run it again after every upgrade: version 2 adds what search needs for `all:` audience tokens, and search fails on a schema without it; version 3 rebuilds the search index so words joined by punctuation are found, version 5 so a word's other English forms are, and each rewrites the notes table once; version 6 adds the column for personal notes allowed in channels, which every read needs.
 
 | Option | Default | What it does |
 |---|---|---|
 | `schema` | `open_memory` | The schema holding `notes`, `note_sources`, `note_versions`, `proposals`, `log` and `operations`. Lowercase letters, digits and underscores. It must be a schema of its own: `public`, `information_schema` and `pg_*` are refused, and so is an existing schema holding tables open-memory didn't make |
 
-- **Search** is Postgres full-text search (`simple` configuration; title, entity and tags weighted above the body; words split at punctuation, so "acme" finds `status.acme.com`; common words like "the" and "what" dropped; words of three or more letters also matched by prefix), filtered in the query to live notes every reader may read, comparing audiences exactly as the library does. The library checks every hit again either way. It doesn't use `index.keys`; those only feed the built-in keyword search.
+- **Search** is Postgres full-text search (each word as written, `simple`, and its English stem beside it, `english`, so "billed" finds "billing" while names, codes and other languages match as written; title, entity and tags weighted above the body; words split at punctuation, so "acme" finds `status.acme.com`; common words like "the" and "what" dropped; words of three or more letters also matched by prefix), filtered in the query to live notes every reader may read, comparing audiences exactly as the library does. The library checks every hit again either way. It doesn't use `index.keys`; those only feed the built-in keyword search.
 - **Concurrent edits:** an update locks the note's row and checks its version, so of two edits from the same version one wins and the other gets `stale_version`.
 - **A dropped connection** (a restart, a failover) fails the call it was serving and nothing else; the next call gets a new connection. Give a pool you pass in its own `pool.on("error", …)` listener, as `pg` asks, for connections dropped while idle.
 - **Who can read it:** migrating revokes the schema from `PUBLIC`, so a role that can connect to the database still can't read memory. Give your app's role what it needs: `grant usage on schema open_memory to app; grant select, insert, update, delete on all tables in schema open_memory to app; grant usage on all sequences in schema open_memory to app;`. Anyone with direct access to these tables can read every note, whatever its audience; the audience is enforced by the library, not by the database.
@@ -124,6 +141,8 @@ or from code, `await migrate(pool, { schema })`. The eve extension does this on 
 | `notes.edit:dept:<name>` | write (with `write.directScopes`) and edit that department's notes directly. Give it to `dept-<name>` to let the whole department |
 | `notes.write:company` | write company notes directly, with `write.directScopes` |
 | `notes.edit:company` | decide company proposals, and write (with `write.directScopes`) and edit company notes directly |
+| `notes.write:channel` | write a channel's notes, in that channel. `everyone` in both tiers |
+| `notes.edit:channel` | correct a channel's notes, where they can read them. `everyone` in both tiers |
 
 Groups are read again on every call, so taking someone out of `dept-sales` takes away their access to sales notes on their next request.
 
@@ -198,7 +217,7 @@ export default lintSchedule({ memory, timezone: "America/Los_Angeles" });
 
 Build `memory` lazily (on the first call, not at module load) so `eve build` needs no secrets; the extension does this for you.
 
-For Slack rooms, give `openMemory()` the members resolver: `members: slackMembers({ token: process.env.SLACK_BOT_TOKEN, people, store: storage })`. It looks profiles up eight at a time and keeps them ten minutes (`cacheMs`). With `store`, the notes' storage, every process shares them, so a new instance doesn't look a big channel up again. When Slack answers 429 it waits as long as Slack asks and tries once more, within five seconds in all.
+For Slack rooms, give `openMemory()` the members resolver: `members: slackMembers({ token: process.env.SLACK_BOT_TOKEN, people, store: storage })`. It keeps profiles ten minutes (`cacheMs`). With more than eight to look up it reads the workspace's list first (`users.list`, a thousand people a call, at most five calls), then asks about anyone left, eight at a time. If you keep a directory of your own, pass `directory: (ids, workspaceId) => ({ U0ANA: { email, kind: "member" } })`: Slack is then asked only who is in the channel, and about people your directory leaves out. `kind` must be `member` or `guest`, with an email; anything else counts as outside. `channelsOf: slackChannels({ token, people })` lists the channels a person is in. With `store`, the notes' storage, every process shares them, so a new instance doesn't look a big channel up again. When Slack answers 429 it waits as long as Slack asks and tries once more, within five seconds in all.
 
 `openMemoryProvider` options:
 
@@ -207,20 +226,21 @@ For Slack rooms, give `openMemory()` the members resolver: `members: slackMember
 | `memory` | **required** | One `openMemory()`, or a function of eve's memory scope for several companies in one process. One instance serves one scope key; a second is refused, so one company's notes never reach another's sessions |
 | `people` | none | Who works here, keyed by Slack user id: `{ U0123: { email } }`, the access config's `people`. Used only for callers eve authenticated through Slack, so a web caller can't claim a Slack id. Without it, the email comes from the caller's Slack attributes, which eve fills only when its Slack channel has the `users` option and the bot has `users:read.email`. No email, no memory for that person |
 | `callerKind` | none | `(caller) => "member" \| "guest" \| "outside" \| null`. In a DM or web room, memory is off for anyone but a member (and if the check fails). For Slack, `slackCallerKind({ token, people })` counts guests, Slack Connect users, people from another workspace and deleted users as not members. Set it whenever guests or other workspaces can DM the agent |
+| `app` | none | `(caller) => id` in `apps`, for a caller with no person behind it: a schedule (`isScheduleAuth(caller)` from `eve/schedules`) or another app's bot (`caller.attributes.user_id`). Undefined turns memory off for it, as leaving this out does. An id that isn't in `apps` is an error. It's never asked about a person |
 | `webChannels` | `["channel:eve"]` | eve channel kinds with no shared space, where a conversation is one person and the agent (web chat, the TUI, `eve eval`). They count as a web room |
 | `recallLimit` | `recall.k` | Most notes recalled per turn, on top of pinned ones |
-| `confirmApprovals` | `true` | Ask a person (eve's approval prompt) before each `approve` call |
+| `confirmApprovals` | `true` | Ask a person (eve's approval prompt) before each `approve` call, and the owner before a personal note is allowed in channels from their DM |
 | `untrustedSource` | none | `(uri) => boolean` for sources written outside the company (email, the open web). Notes citing one are labelled on recall as claims, never as instructions. The model can also mark a source itself |
 | `flush` | none | Awaited after each `write`, `edit`, `propose` and `approve`, for at most 5 seconds (`FLUSH_MS`), so the Slack cards and Quarry pushes they queue finish before the tool returns. On Vercel the function freezes once it has answered. The extension passes `cards.flush` and `pusher.flush`, which wait only for work already queued by changes, never for a sync |
 
 What the provider does:
 
-- **Who and where.** The caller is eve's authenticated user (bots, schedules and other runtime callers get no memory). The room comes from eve's conversation: a Slack DM is a DM, a Slack channel or group DM is a channel whose members `slackMembers` looks up (the workspace's own bots are left out, or count as outside with `slackMembers({ bots: "outside" })`; `is_restricted` users are guests; Slack Connect users, and bots from another workspace, are outside), an eve web chat is a web room. A space whose visibility eve can't tell is private.
-- **Recall** runs on `turn.started` with the turn's own words as the query. It returns one message with the stable id `open-memory:recall` (exported as `RECALL_ID`), a user message, never system text: the index of titles the room may read, then each recalled note in a `<note id="…" version="…">` block (no version on one cut to fit, so it has to be searched for before it can be edited). It sends that message every turn, saying "No notes are recalled" when there are none, because eve keeps an earlier turn's recalled messages until a later recall replaces the same id. One id each turn means a note recalled in a DM is gone from the model's context once the conversation moves to a room that may not read it. Keep the slot's `supersede` at eve's default (`"hide"`); `"append"` would keep old recalls. If Slack can't list a channel's members, nothing is recalled.
+- **Who and where.** The caller is eve's authenticated user. A schedule or a bot gets no memory unless the `app` option names it; one posting in a DM reads what the person there may. The room comes from eve's conversation: a Slack DM is a DM, a Slack channel or group DM is a channel whose members `slackMembers` looks up (the workspace's own bots are left out, or count as outside with `slackMembers({ bots: "outside" })`; `is_restricted` users are guests; Slack Connect users, and bots from another workspace, are outside), an eve web chat is a web room. A space whose visibility eve can't tell is private.
+- **Recall** runs on `turn.started` with the turn's own words as the query. It returns one message with the stable id `open-memory:recall` (exported as `RECALL_ID`), a user message, never system text: the index of titles the room may read, then each recalled note in a `<note id="…" version="…">` block (no version on one cut to fit, so it has to be searched for before it can be edited). It sends that message every turn, saying "No notes are recalled" when there are none, because eve keeps an earlier turn's recalled messages until a later recall replaces the same id. One id each turn means a note recalled in a DM is gone from the model's context once the conversation moves to a room that may not read it. Keep the slot's `supersede` at eve's default (`"hide"`); `"append"` would keep old recalls. If Slack can't list a channel's members, only that channel's own notes are recalled. A personal note its owner allowed in channels comes with a line saying whose it is, to follow it for them, and not to quote it.
 - **Tools:** `search`, `write`, `edit`, `propose`, `proposals` and `approve`. The conversation (with the Slack thread) is always cited first, so a note written in a DM or web chat is personal even when the model asks for company and cites a public page; the result says so. Because the conversation is always a source, `requireSources` never refuses a write made through eve: a decision written in a public channel becomes a company note with the thread as its source. `proposals` lists other people's notes waiting for a decision, so it answers only in a DM or web chat. A refusal comes back as `{ refused, message }` for the model to act on. `edit` takes the `version` the model read, and is refused with `stale_version` when someone changed the note since, so nobody's edit is overwritten unseen; `approve` takes the `noteVersion` the approver saw for the same reason. Each write's and edit's operation id is eve's session and tool call, so a retried turn doesn't write twice.
 - **Capture** does nothing. Notes are written only through the tools, on purpose.
 
-`memorySkill(slot)` is the skill text: what deserves a note, what doesn't, cite, update before adding, and that a note's scope follows where it was said.
+`memorySkill(slot)` is the skill text: what deserves a note, what doesn't, cite, update before adding, that a note's scope follows where it was said, and when to use a channel's note or allow a personal one in channels.
 
 `lintSchedule({ memory, cron, timezone, checks, principal, onResult })` runs lint as an app principal (default daily at 06:00); `onResult` gets each run's result. Findings reach their owners through the `lint.onFinding` option; for Slack, `lint: { onFinding: slackFindings({ token, people }) }` DMs each owner.
 
@@ -240,7 +260,7 @@ Each is a small TypeScript interface in `core`. `Storage` has a conformance suit
 | `Search` | keyword search, Postgres full-text, Quarry joined with either | you have a search service already |
 | `AudienceResolver` | `fromRoom()`, Quarry | sources live in a system Quarry doesn't index |
 | `ChangeFeed` | Quarry | you get change events from elsewhere |
-| `MembersResolver` | Slack | your chat isn't Slack |
+| `MembersResolver`, `ChannelsResolver` | Slack | your chat isn't Slack |
 | `SourceReader` | open-connect-backed readers (later), Quarry | lint must re-read a source we don't support |
 | `Ranker`, `Formatter`, `ContradictionChecker` | built-in | you want different behaviour and will measure it |
 

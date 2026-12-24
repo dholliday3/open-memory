@@ -438,7 +438,7 @@ describe("team tier: approval can't widen past the sources", () => {
         sources: [{ uri: "doc:public/pricing" }],
       }),
     );
-    expect(note.origin).toEqual(["user:riley@example.com", "user:casey@example.com"]);
+    expect(note.origin).toEqual(["channel:C-deal", "user:riley@example.com"]);
     expect(
       await refusal(memory.propose({ principal: riley, noteId: note.id, scope: "department:sales" })),
     ).toBe("audience_too_wide");
@@ -481,7 +481,7 @@ describe("team tier: approval can't widen past the sources", () => {
       noteId: note.id,
       title: "Pricing floor",
     });
-    expect(fixed.note.origin).toEqual(["user:riley@example.com", "user:casey@example.com"]);
+    expect(fixed.note.origin).toEqual(["channel:C-deal", "user:riley@example.com"]);
     expect(await refusal(memory.propose({ principal: riley, noteId: note.id, scope: "company" }))).toBe(
       "audience_too_wide",
     );
@@ -493,7 +493,7 @@ describe("team tier: approval can't widen past the sources", () => {
       change: "fact",
       sources: [{ uri: "doc:public/pricing" }],
     });
-    expect(fact.note.origin).toEqual(["user:riley@example.com", "user:casey@example.com"]);
+    expect(fact.note.origin).toEqual(["channel:C-deal", "user:riley@example.com"]);
     expect(
       await refusal(memory.propose({ principal: riley, noteId: fact.note.id, scope: "department:sales" })),
     ).toBe("audience_too_wide");
@@ -512,9 +512,9 @@ describe("team tier: approval can't widen past the sources", () => {
         sources: [{ uri: "doc:public/pricing" }],
       }),
     );
-    expect(note.origin).toEqual(["public"]);
+    expect(note.origin).toEqual(["public", "channel:C-general"]);
     const edited = await memory.edit({ principal: riley, room: dm(riley), noteId: note.id, body: "More." });
-    expect(edited.note.origin).toEqual(["public"]);
+    expect(edited.note.origin).toEqual(["public", "channel:C-general"]);
   });
 
   it("lets a note approved for a department later go company-wide when its sources allow", async () => {

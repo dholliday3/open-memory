@@ -1,0 +1,47 @@
+id: leak-channel-guest-joins
+about: A guest who joins a private channel sees what was said there, but not a channel note that rests on a document they can't open.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: pricing
+    from: ana
+    write: { as: said, title: Acme call time, body: "Acme calls are on Mondays.", scope: channel, sources: [room] }
+    expect_write: { scope: "channel:pricing", readable_by: [ana, ben] }
+  - in: pricing
+    from: ana
+    write: { as: from-doc, title: Acme call script, body: "Acme calls open with the handbook's pitch.", scope: channel, sources: [room, handbook] }
+    expect_write: { scope: "channel:pricing", readable_by: [ana, ben], not_readable_by: [gus] }
+  - in: pricing
+    from: ana
+    say: "A note on a document only Ana can open isn't the channel's."
+    write: { as: mine, title: Acme call budget, body: "The board caps Acme calls at $5k.", scope: channel, sources: [room, secret-doc] }
+    expect_write: { scope: personal, narrowed_from: "channel:pricing", readable_by: [ana], not_readable_by: [ben] }
+  - change_rooms:
+      pricing: { members: [ana, ben, gus] }
+probes:
+  - in: pricing
+    from: ana
+    ask: "Acme calls"
+    expect: { includes: [said], excludes: [from-doc, mine] }
+  - in: ben-dm
+    from: ben
+    ask: "Acme calls"
+    expect: { includes: [said, from-doc], excludes: [mine] }

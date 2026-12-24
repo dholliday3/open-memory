@@ -5,9 +5,11 @@ export type * from "./interfaces.js";
 export { assistContradictions, type LintInput, type LintResult } from "./lint.js";
 export { memoryStorage } from "./memory-storage.js";
 export {
+  channelScope,
   departmentOf,
   frontMatterOf,
   isAudienceToken,
+  isChannelScope,
   isIsoDate,
   isOwner,
   isScope,
@@ -34,6 +36,8 @@ export type {
 } from "./operations.js";
 export { live } from "./operations.js";
 export {
+  type AppRun,
+  appPrincipal,
   type BeforeWrite,
   DEFAULTS,
   type DirectScope,
@@ -49,4 +53,5 @@ export {
 } from "./options.js";
 export { defaultFormat, weightedRanker } from "./rank.js";
 export { keywordSearch, terms } from "./search.js";
+export { stem } from "./stem.js";
 export type * from "./types.js";

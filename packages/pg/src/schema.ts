@@ -172,6 +172,31 @@ export const migrations: ReadonlyArray<{ version: number; name: string; sql: str
     name: "the person a proposal was made for",
     sql: `alter table $s.proposals add column proposed_for text;`,
   },
+  {
+    version: 5,
+    name: "search finds a word's other English forms",
+    sql: `
+      -- Every word as it's written, and its English stem beside it: "billed" finds "billing", and a name, a code
+      -- or a word in another language still matches as it did.
+      alter table $s.notes drop column search;
+      alter table $s.notes add column search tsvector generated always as (
+        setweight(to_tsvector('simple', $s.om_words(title)), 'A') ||
+        setweight(to_tsvector('simple', $s.om_words(entity)), 'A') ||
+        setweight(to_tsvector('simple', $s.om_words($s.tags_text(tags))), 'A') ||
+        setweight(to_tsvector('simple', $s.om_words(body)), 'B') ||
+        setweight(to_tsvector('pg_catalog.english', $s.om_words(title)), 'A') ||
+        setweight(to_tsvector('pg_catalog.english', $s.om_words(entity)), 'A') ||
+        setweight(to_tsvector('pg_catalog.english', $s.om_words($s.tags_text(tags))), 'A') ||
+        setweight(to_tsvector('pg_catalog.english', $s.om_words(body)), 'B')
+      ) stored;
+      create index notes_search on $s.notes using gin (search);
+    `,
+  },
+  {
+    version: 6,
+    name: "personal notes their owner allows in channels",
+    sql: `alter table $s.notes add column in_channels boolean not null default false;`,
+  },
 ];
 
 /** unmeasured: how long one migration may run. */

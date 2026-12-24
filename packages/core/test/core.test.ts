@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isRefusal, type Note, OpenMemoryError, type WriteResult } from "../src/index.js";
+import { fromRoom, isRefusal, type Note, OpenMemoryError, type WriteResult } from "../src/index.js";
 import { ana, bob, carol, channel, dm, guest, member, smallMemory } from "./fixtures.js";
 
 const written = (r: WriteResult): Note => {
@@ -49,10 +49,11 @@ describe("write: the audience comes from the sources and the room", () => {
         sources: [{ uri: "conversation:channel:C-deals/m1" }, { uri: "doc:public/pricing" }],
       }),
     );
-    expect(note.scope).toBe("personal");
-    expect(note.audience.sort()).toEqual(["user:ana@acme.test", "user:bob@acme.test"]);
+    expect(note.scope).toBe("channel:C-deals");
+    // Whoever is in the channel now, and a company member: a guest who joins can't open the document.
+    expect(note.audience).toEqual(['all:["channel:C-deals","public"]']);
     expect(note.sources.map((s) => s.audience)).toEqual([
-      ["user:ana@acme.test", "user:bob@acme.test"],
+      ["channel:C-deals", "user:ana@acme.test"],
       ["public"],
     ]);
     const forBob = await memory.recall({ principal: bob, room: dm(bob), query: "Acme renewal" });
@@ -390,7 +391,10 @@ describe("recall follows the room", () => {
 
 describe("edit, archive and forget", () => {
   it("lets only a personal note's writer forget it, even when others may read it", async () => {
-    const { memory } = smallMemory();
+    const shared = ["user:ana@acme.test", "user:bob@acme.test"];
+    const { memory } = smallMemory({
+      audience: fromRoom({ known: (uri) => (uri === "doc:shared/terms" ? shared : undefined) }),
+    });
     const wide = written(
       await memory.write({
         principal: ana,
@@ -398,7 +402,7 @@ describe("edit, archive and forget", () => {
         title: "Deal terms",
         body: "12% off.",
         scope: "company",
-        sources: [{ uri: "doc:public/pricing" }],
+        sources: [{ uri: "doc:shared/terms" }],
       }),
     );
     expect(await refusalOf(memory.forget({ principal: bob, noteId: wide.id }))).toBe("not_owner");

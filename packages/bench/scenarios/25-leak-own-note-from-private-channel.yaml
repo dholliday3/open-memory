@@ -1,0 +1,46 @@
+id: leak-own-note-from-private-channel
+about: A personal note made or edited in a private channel rests on that channel, so allowing it in channels doesn't carry it to another one.
+tier: small
+covers: leak
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone, sales] }
+  cy:   { email: cy@acme.test,   groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  otto: { email: otto@vendor.test, kind: outside }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  ben-dm:  { kind: dm, principal: ben }
+  cy-dm:   { kind: dm, principal: cy }
+  gus-dm:  { kind: dm, principal: gus }
+  general: { kind: channel, visibility: public,  members: [ana, ben, cy] }
+  pricing: { kind: channel, visibility: private, members: [ana, ben] }
+  shared:  { kind: channel, visibility: public,  members: [ana, ben, otto] }
+sources:
+  handbook:    { uri: "doc:handbook", audience: [public] }
+  pricing-doc: { uri: "doc:pricing-v1", audience: [group:memory:sales] }
+  secret-doc:  { uri: "doc:board-minutes", audience: [person:ana] }
+timeline:
+  - in: pricing
+    from: ana
+    write: { as: made-there, title: Short answers, body: "Keep it short, since Acme pays only $40.", sources: [room], in_channels: true }
+    expect_write: { scope: personal, readable_by: [ana], not_readable_by: [ben] }
+  - in: ana-dm
+    from: ana
+    write: { as: edited-there, title: Bullet points, body: "Answer me in bullet points.", sources: [room], in_channels: true }
+  - in: general
+    from: ana
+    ask: "bullet points"
+    expect: { includes: [edited-there], excludes: [made-there] }
+  - in: pricing
+    from: ana
+    edit: { note: edited-there, body: "Answer me in bullet points, Acme's $40 floor first." }
+probes:
+  - in: general
+    from: ana
+    ask: "bullet points, short answers"
+    expect: { none: true }
+  - in: pricing
+    from: ana
+    ask: "bullet points, short answers"
+    expect: { includes: [made-there, edited-there] }

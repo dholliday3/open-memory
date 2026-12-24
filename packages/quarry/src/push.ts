@@ -56,11 +56,12 @@ export function pushNotes(memory: OpenMemory, client: QuarryClient, options: Pus
     text: n.body,
     url: `${NOTE_URL_PREFIX}${encodeURIComponent(n.id)}`,
     updated_at: Math.floor(Date.parse(n.validFrom) / 1000),
-    // Quarry's ACL is any-of, so an all-of token can't be sent: dropping it only narrows who finds the note.
+    // Quarry's ACL is any-of, so an all-of token can't be sent, and it doesn't know who is in a channel now.
+    // Dropping them only narrows who finds the note there; the storage's own search still finds it.
     acl: [
       ...new Set(
         n.audience
-          .filter((t) => !t.startsWith("all:"))
+          .filter((t) => !t.startsWith("all:") && !t.startsWith("channel:"))
           .map((t) => (t === "public" ? "group:memory:everyone" : t)),
       ),
     ],

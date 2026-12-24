@@ -4,6 +4,7 @@ import type {
   Assistant,
   AudienceResolver,
   ChangeFeed,
+  ChannelsResolver,
   ContradictionChecker,
   Finding,
   Formatter,
@@ -26,6 +27,24 @@ export interface Person {
   email: string;
   groups: string[];
 }
+
+/**
+ * What a run with no person behind it (a schedule, a bot's alert) may do: exactly what's listed here, never more.
+ * It has no personal notes and never decides a proposal.
+ */
+export interface AppRun {
+  /** The shared notes it reads: `"company"`, `"department:<name>"`. In a channel it also reads that channel's. */
+  reads: Array<"company" | `department:${string}`>;
+  /** What it may do besides reading, as capabilities (`notes.edit:company`). Default nothing. */
+  can?: string[];
+  /** The email of the person who answers for what it writes, and gets lint's findings about it. */
+  owner: string;
+}
+
+const APP_DOMAIN = "@app.invalid";
+
+/** The principal for a run listed in `apps`. */
+export const appPrincipal = (id: string): Principal => ({ id, email: `${id}${APP_DOMAIN}`, kind: "app" });
 
 /** Capability → bare group names, for example `{ "notes.approve:dept:sales": ["sales-leads"] }`. */
 export type Grants = Record<string, string[]>;
@@ -60,10 +79,17 @@ export interface OpenMemoryOptions {
    * config grants; those are dropped. A lookup that fails gives no extra tokens.
    */
   tokens?: TokensResolver;
+  /** Runs with no person behind them, by id. Call open-memory for one with `appPrincipal(id)`. */
+  apps?: Record<string, AppRun>;
   grants?: Grants;
   tier?: Tier;
   departments?: string[];
   members?: MembersResolver;
+  /**
+   * The channels a person is in now, by room id, so a member can also find a channel's notes in their DM.
+   * Without it, or when it fails, a channel's notes are read only in that channel.
+   */
+  channelsOf?: ChannelsResolver;
   audience?: AudienceResolver;
   search?: Search;
   changes?: ChangeFeed;
@@ -124,6 +150,8 @@ export interface ResolvedOptions {
   storage: Storage;
   groupsOf: GroupsResolver;
   tokens: TokensResolver | undefined;
+  /** What a run with no person may do, when the principal is one (`appPrincipal(id)` with `id` in `apps`). */
+  appOf: (principal: Principal) => Required<AppRun> | undefined;
   /** The `people` key of the person with this email, when `people` is given. */
   personIdByEmail: (email: string) => string | undefined;
   /** Everyone in `people`, as `[key, person]`; empty with a `groups` function. */
@@ -132,6 +160,7 @@ export interface ResolvedOptions {
   tier: Tier;
   departments: string[];
   members: MembersResolver | undefined;
+  channelsOf: ChannelsResolver | undefined;
   audience: AudienceResolver | undefined;
   search: Search | undefined;
   changes: ChangeFeed | undefined;
@@ -184,10 +213,12 @@ const TOP_KEYS = [
   "people",
   "groups",
   "tokens",
+  "apps",
   "grants",
   "tier",
   "departments",
   "members",
+  "channelsOf",
   "audience",
   "search",
   "changes",
@@ -211,13 +242,16 @@ const SECTION_KEYS: Record<string, string[]> = {
 };
 
 function presetGrants(tier: Tier): Grants {
+  const channel = { "notes.write:channel": ["everyone"], "notes.edit:channel": ["everyone"] };
   return tier === "small"
     ? {
+        ...channel,
         "notes.write:personal": ["everyone"],
         "notes.write:company": ["everyone"],
         "notes.edit:company": ["everyone"],
       }
     : {
+        ...channel,
         "notes.write:personal": ["everyone"],
         "notes.propose:dept": ["everyone"],
         "notes.propose:company": ["everyone"],
@@ -300,6 +334,8 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
         if (typeof p.email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(p.email))
           fail(`people.${id}.email`, "is required: Quarry and audiences name people by email");
         else {
+          if (p.email.toLowerCase().endsWith(APP_DOMAIN))
+            fail(`people.${id}.email`, `can't end in ${APP_DOMAIN}, which names runs with no person`);
           const other = seen.get(p.email.toLowerCase());
           if (other)
             fail(`people.${id}.email`, `is also people.${other}'s email; each person needs their own`);
@@ -319,6 +355,46 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     }
   }
   if (o.groups !== undefined && !isFn(o.groups)) fail("groups", "must be a function principal → group names");
+
+  if (o.apps !== undefined) {
+    if (!isObj(o.apps)) fail("apps", "must map a run's id to { reads, can, owner }");
+    else
+      for (const [id, a] of Object.entries(o.apps)) {
+        const at = `apps.${id}`;
+        if (!NAME.test(id)) fail(at, "needs a lowercase name, such as memory-tidy");
+        if (!isObj(a)) {
+          fail(at, "must be { reads, can, owner }");
+          continue;
+        }
+        for (const key of Object.keys(a))
+          if (!["reads", "can", "owner"].includes(key)) fail(`${at}.${key}`, "isn't an option of a run");
+        if (!Array.isArray(a.reads)) fail(`${at}.reads`, 'must list what it reads, such as ["company"]');
+        else
+          for (const s of a.reads as unknown[])
+            if (s !== "company" && !departments.some((d) => s === `department:${d}`))
+              fail(`${at}.reads`, `lists ${JSON.stringify(s)}; use "company" or "department:<name>"`);
+        if (a.can !== undefined && !Array.isArray(a.can)) fail(`${at}.can`, "must list capabilities");
+        else
+          for (const cap of (a.can ?? []) as unknown[]) {
+            const why =
+              typeof cap !== "string"
+                ? "must list capabilities"
+                : cap === "notes.write:personal"
+                  ? "can't hold notes.write:personal: a run with no person has no personal notes"
+                  : cap.startsWith("notes.approve:")
+                    ? `can't hold ${cap}: a person decides proposals (use notes.edit:dept:<name> to edit)`
+                    : checkCapability(cap, departments);
+            if (why) fail(`${at}.can`, why.startsWith("isn't") ? `${String(cap)} ${why}` : why);
+          }
+        const known = isObj(o.people)
+          ? Object.values(o.people).some(
+              (p) => isObj(p) && String(p.email).toLowerCase() === String(a.owner).toLowerCase(),
+            )
+          : /^[^\s@]+@[^\s@]+$/.test(String(a.owner));
+        if (!known)
+          fail(`${at}.owner`, "must be the email of the person in people who answers for its notes");
+      }
+  }
 
   if (o.grants !== undefined) {
     if (!isObj(o.grants)) fail("grants", "must map a capability to a list of group names");
@@ -346,7 +422,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
       }
   }
 
-  for (const key of ["members", "ids", "clock", "tokens"] as const)
+  for (const key of ["members", "channelsOf", "ids", "clock", "tokens"] as const)
     if (o[key] !== undefined && !isFn(o[key])) fail(key, "must be a function");
   if (o.audience !== undefined && !(isObj(o.audience) && isFn(o.audience.audienceOf)))
     fail("audience", "must have an audienceOf(sources, context) method");
@@ -488,12 +564,20 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
         return [...new Set(groups)];
       };
 
+  const apps = new Map(
+    Object.entries(o.apps ?? {}).map(
+      ([id, a]) => [id, deepFreeze(structuredClone({ can: [], ...a }))] as const,
+    ),
+  );
+
   const t = tier as Tier;
   const weights = { ...DEFAULTS.weights, ...(isObj(r.rank) ? r.rank.weights : {}) };
   return Object.freeze<ResolvedOptions>({
     storage: o.storage,
     groupsOf,
     tokens: o.tokens,
+    // By id and reserved email both, so an app principal acting for a person is never one of these.
+    appOf: (p) => (p.kind === "app" && p.email === appPrincipal(p.id).email ? apps.get(p.id) : undefined),
     personIdByEmail: (email) => idByEmail.get(email.toLowerCase()),
     peopleList: Object.freeze(
       [...idByEmail].map(([email, id]) => [id, byEmail.get(email) as Readonly<Person>] as const),
@@ -503,6 +587,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     tier: t,
     departments: Object.freeze([...departments]) as string[],
     members: o.members,
+    channelsOf: o.channelsOf,
     audience: o.audience,
     search: o.search,
     changes: o.changes,
@@ -555,9 +640,11 @@ function checkCapability(cap: string, departments: string[]): string | undefined
   const known = [
     "notes.write:personal",
     "notes.write:company",
+    "notes.write:channel",
     "notes.propose:dept",
     "notes.propose:company",
     "notes.edit:company",
+    "notes.edit:channel",
   ];
   if (known.includes(cap)) return undefined;
   const m = /^notes\.(approve|edit|propose):dept:(.+)$/.exec(cap);

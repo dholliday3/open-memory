@@ -23,7 +23,7 @@ export async function checkFiles(dir: string): Promise<CheckResult> {
       problems: [{ path: ".", message: `can't be read (${(error as Error).message})` }],
     };
   }
-  const known = ["company", "departments", "personal", "log.md", STATE_DIR];
+  const known = ["company", "departments", "channels", "personal", "log.md", STATE_DIR];
   if (!names.some((n) => known.includes(n)))
     return {
       dir: where,
@@ -31,7 +31,8 @@ export async function checkFiles(dir: string): Promise<CheckResult> {
       problems: [
         {
           path: ".",
-          message: "doesn't look like a memory folder: it has no company/, departments/, personal/ or log.md",
+          message:
+            "doesn't look like a memory folder: it has no company/, departments/, channels/, personal/ or log.md",
         },
       ],
     };

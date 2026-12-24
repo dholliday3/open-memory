@@ -3,6 +3,7 @@ import type { NotePusher } from "@dholliday3/open-memory/quarry";
 import type { Pool } from "pg";
 import type { SlackProposals } from "./proposals.js";
 import type { OpenMemoryProviderOptions } from "./provider.js";
+import type { SlackOptions } from "./slack.js";
 
 export interface MemoryExtensionConfig extends Omit<OpenMemoryOptions, "storage"> {
   /** The agent's Postgres. Unset at build time is fine; it's read on first use. A transaction-mode pooler URL works. */
@@ -28,6 +29,8 @@ export interface MemoryExtensionConfig extends Omit<OpenMemoryOptions, "storage"
         teamId?: string | undefined;
         /** The agent's own Slack user id; looked up with `auth.test` when unset. */
         botUserId?: string | undefined;
+        /** Who your Slack users are, from a directory you already keep, so Slack isn't asked about each one. */
+        directory?: SlackOptions["directory"] | undefined;
         /** Send proposals to deciders as Slack cards. Default true on the team tier. */
         cards?: boolean | undefined;
         /** For tests: Slack's API root and a fetch. */

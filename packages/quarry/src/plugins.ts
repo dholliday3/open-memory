@@ -55,8 +55,8 @@ export function quarryAudience(client: QuarryClient, options: QuarryAudienceOpti
     held: Set<string> | undefined,
   ): AudienceToken[] | "unknown" => {
     if (!l?.found || l.acl.length === 0) return "unknown";
-    // Quarry ACLs are plain any-of tokens; anything shaped like open-memory's all-of tokens is no one's.
-    const acl = l.acl.filter((t) => !t.toLowerCase().startsWith("all:"));
+    // Quarry ACLs are plain any-of tokens; anything shaped like open-memory's own tokens is no one's.
+    const acl = l.acl.filter((t) => !/^(all|channel):/i.test(t));
     if (acl.length === 0) return "unknown";
     const tokens = acl.map((t) => {
       const lower = t.toLowerCase();

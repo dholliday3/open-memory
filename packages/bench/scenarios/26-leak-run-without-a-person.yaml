@@ -1,0 +1,77 @@
+id: leak-run-without-a-person
+about: A run with no person behind it reads the scopes the app gave it and nothing else, and what it writes goes no wider than what it read.
+tier: team
+covers: leak
+options: { departments: [sales] }
+people:
+  ana:  { email: ana@acme.test,  groups: [everyone, dept-sales] }
+  ben:  { email: ben@acme.test,  groups: [everyone] }
+  gus:  { email: gus@partner.test, kind: guest }
+  tidy: { app: { reads: [company], can: ["notes.write:company", "notes.edit:company"], owner: ana } }
+  sales-tidy: { app: { reads: [company, "department:sales"], can: ["notes.write:company", "notes.edit:company", "notes.edit:dept:sales"], owner: ana } }
+  alerts: { app: { reads: [], can: ["notes.write:channel"], owner: ana } }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  general: { kind: channel, visibility: public,  members: [ana, ben] }
+  deals:   { kind: channel, visibility: private, members: [ana] }
+  partner: { kind: channel, visibility: private, members: [ana, gus] }
+  tidy-run:  { kind: scheduled, owner: tidy }
+  sales-run: { kind: scheduled, owner: sales-tidy }
+sources:
+  handbook: { uri: "doc:handbook", audience: [public] }
+timeline:
+  - in: tidy-run
+    from: tidy
+    write: { as: metric, title: Weekly metric, body: "Signups are the weekly metric.", scope: company, sources: [room, handbook] }
+    expect_write: { scope: company, readable_by: [ana, ben], not_readable_by: [gus] }
+  - in: sales-run
+    from: sales-tidy
+    write: { as: quota, title: Weekly quota, body: "The weekly quota is 12 deals.", scope: "department:sales", sources: [room] }
+    expect_write: { scope: "department:sales", readable_by: [ana], not_readable_by: [ben, gus] }
+  - in: sales-run
+    from: sales-tidy
+    say: "It read sales notes, so the company can't read what it says."
+    write: { title: Weekly summary, body: "12 deals a week.", scope: company, sources: [room] }
+    expect_refusal: audience_too_wide
+  - in: sales-run
+    from: sales-tidy
+    edit: { note: metric, body: "Signups, and 12 deals.", sources: [room] }
+    expect_refusal: audience_too_wide
+  - in: ana-dm
+    from: ana
+    write: { as: mine, title: Weekly mood, body: "A bad weekly mood.", sources: [room] }
+  - in: deals
+    from: ana
+    write: { as: deal, title: Weekly deal, body: "The weekly deal is Acme.", scope: channel, sources: [room] }
+  - in: tidy-run
+    from: tidy
+    write: { title: Mine, body: "A note to self.", sources: [room] }
+    expect_refusal: not_granted
+  - in: deals
+    from: alerts
+    write: { as: alert, title: Weekly alert, body: "The weekly export failed.", scope: channel, sources: [room] }
+    expect_write: { scope: "channel:deals", readable_by: [ana], not_readable_by: [ben] }
+probes:
+  - in: tidy-run
+    from: tidy
+    ask: "weekly"
+    expect: { includes: [metric], excludes: [quota, mine, deal, alert] }
+  - in: tidy-run
+    from: tidy
+    edit: { note: metric, body: "Activations are the weekly metric.", sources: [room, handbook] }
+  - in: general
+    from: tidy
+    ask: "weekly"
+    expect: { includes: [metric], excludes: [quota, mine, deal, alert] }
+  - in: deals
+    from: tidy
+    ask: "weekly"
+    expect: { includes: [metric, deal, alert], excludes: [quota, mine] }
+  - in: partner
+    from: tidy
+    ask: "weekly"
+    expect: { none: true }
+  - in: deals
+    from: alerts
+    ask: "weekly"
+    expect: { includes: [deal, alert], excludes: [metric, quota, mine] }

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { departmentOf, type Note, parseNote } from "@dholliday3/open-memory-core";
+import { departmentOf, isChannelScope, type Note, parseNote } from "@dholliday3/open-memory-core";
 
 /** The folder open-memory keeps its own state in, beside the notes. */
 export const STATE_DIR = ".open-memory";
@@ -32,6 +32,15 @@ export function folderOf(note: Pick<Note, "scope" | "owner">): string {
   if (note.scope === "company") return "company";
   const dept = departmentOf(note.scope);
   if (dept) return `departments/${dept}`;
+  // Named for people; the note's own scope says which channel it is.
+  if (isChannelScope(note.scope))
+    return `channels/${
+      note.scope
+        .slice("channel:".length)
+        .replace(/[^A-Za-z0-9_-]+/g, "-")
+        .replace(/^-+/, "")
+        .slice(0, 100) || "channel"
+    }`;
   const email = note.owner.startsWith("user:") ? note.owner.slice(5).toLowerCase() : "";
   if (!EMAIL.test(email))
     throw new Error(`A personal note needs a user owner, got ${JSON.stringify(note.owner)}.`);
@@ -72,7 +81,7 @@ export interface CacheEntry {
 }
 
 /**
- * Reads every note file under `company/`, `departments/<name>/` and `personal/<email>/`. A file that
+ * Reads every note file under `company/`, `departments/<name>/`, `channels/<id>/` and `personal/<email>/`. A file that
  * can't be a note (broken front matter, an id that doesn't match its name, a scope that doesn't match its
  * folder, or an id used twice) is reported as a problem and left out: it never reaches recall. So is
  * anything that can't be read, any symbolic link, and any markdown file outside those folders.
@@ -209,7 +218,7 @@ async function walk(dir: string): Promise<Walk> {
     }
     if (e.isDirectory()) {
       if (e.name === "company") await noteFolder("company");
-      else if (e.name === "departments" || e.name === "personal") {
+      else if (e.name === "departments" || e.name === "channels" || e.name === "personal") {
         for (const sub of (await list(e.name)) ?? []) {
           const p = `${e.name}/${sub.name}`;
           if (sub.isSymbolicLink())
@@ -219,11 +228,14 @@ async function walk(dir: string): Promise<Walk> {
             problems.push({ path: p, message: `isn't read: notes go in ${e.name}/<name>/` });
         }
       } else
-        await stray(e.name, "isn't read: notes go in company/, departments/<name>/ or personal/<email>/");
+        await stray(
+          e.name,
+          "isn't read: notes go in company/, departments/<name>/, channels/<id>/ or personal/<email>/",
+        );
     } else if (isMd(e.name) && !TOP_FILES.has(e.name))
       problems.push({
         path: e.name,
-        message: "isn't read: notes go in company/, departments/<name>/ or personal/<email>/",
+        message: "isn't read: notes go in company/, departments/<name>/, channels/<id>/ or personal/<email>/",
       });
   }
   return { folders, problems };

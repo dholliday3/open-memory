@@ -152,6 +152,9 @@ export type MembersResolver = (
   room: Extract<Room, { kind: "channel" }>,
 ) => Promise<RoomMember[] | undefined> | RoomMember[] | undefined;
 
+/** The ids of the channels a person is in now. See the `channelsOf` option. */
+export type ChannelsResolver = (principal: Principal) => Promise<string[] | undefined> | string[] | undefined;
+
 export type GroupsResolver = (principal: Principal) => Promise<string[]> | string[];
 
 /** Extra audience tokens a person holds in a source system, such as Quarry. See the `tokens` option. */

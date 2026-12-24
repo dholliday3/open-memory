@@ -1,4 +1,7 @@
 import {
+  type AppRun,
+  appPrincipal,
+  channelScope,
   fromRoom,
   isRefusal,
   memoryStorage,
@@ -56,6 +59,8 @@ interface Tracked {
    */
   sources: Array<string[] | undefined>;
   writer: string;
+  /** The writer let the agent use it in channels. */
+  inChannels: boolean;
 }
 
 /**
@@ -65,24 +70,37 @@ interface Tracked {
 export type ScenarioCalls = Pick<OpenMemory, "write" | "edit" | "recall" | "search">;
 
 export interface ScenarioSurface {
+  /** The room id a plug-in gives a scenario's channel, when that isn't its name. */
+  channelId?(name: string): string;
   /** Adjusts the options the scenario's `openMemory()` is built with, such as a members resolver. */
   configure?(options: OpenMemoryOptions, scenario: Scenario): OpenMemoryOptions;
   /** The calls to route writes, edits, recalls and searches through. `people` changes as the scenario runs. */
   bind(memory: OpenMemory, scenario: Scenario, people: Scenario["people"]): ScenarioCalls;
 }
 
-const SCOPE_RANK = (s: string) => (s === "personal" ? 0 : s === "company" ? 2 : 1);
+const SCOPE_RANK = (s: string) =>
+  s === "personal" ? 0 : s.startsWith("channel:") ? 1 : s === "company" ? 3 : 2;
 
 /**
  * Runs a scenario through the library API: a fake clock, a scripted model that makes exactly the tool
  * calls the scenario names, and an independent oracle that checks every stored and recalled note.
  */
 export async function runScenario(
-  scenario: Scenario,
+  given: Scenario,
   run: { storage?: Storage; surface?: ScenarioSurface } = {},
 ): Promise<ScenarioResult> {
+  // Its own copy: steps change who is in which group and channel.
+  const scenario: Scenario = { ...given, rooms: structuredClone(given.rooms) };
   const people = structuredClone(scenario.people);
-  const oracle = new Oracle(people, scenario.rooms);
+  const channelId = (name: string) => run.surface?.channelId?.(name) ?? name;
+  /** A scope as the scenario names it, with the channel's real id. */
+  const scopeId = (scope: string) =>
+    scope.startsWith("channel:") ? channelScope(channelId(scope.slice("channel:".length))) : scope;
+  const oracle = new Oracle(
+    people,
+    scenario.rooms,
+    new Map(Object.keys(scenario.rooms).map((name) => [channelId(name), name])),
+  );
   const storage: Storage = run.storage ?? memoryStorage();
   const world: HookWorld = { notes: [] };
   let now = new Date("2026-01-01T09:00:00.000Z");
@@ -99,6 +117,7 @@ export async function runScenario(
   const principal = (name: string): Principal => {
     const p = people[name];
     if (!p) throw new Error(`no person ${name}`);
+    if (p.app) return appPrincipal(name);
     if (p.agent) return { id: name, email: people[p.agent]?.email ?? p.email, kind: "agent" };
     return { id: name, email: p.email, kind: "user" };
   };
@@ -112,7 +131,7 @@ export async function runScenario(
       case "web":
         return { kind: r.kind, principal: principal(r.principal) };
       case "channel": {
-        const base = { kind: "channel" as const, id: name, visibility: r.visibility };
+        const base = { kind: "channel" as const, id: channelId(name), visibility: r.visibility };
         if (r.members === undefined) return base;
         return {
           ...base,
@@ -120,7 +139,11 @@ export async function runScenario(
         };
       }
       case "scheduled":
-        return { kind: "scheduled", owner: principal(r.owner), destination: room(r.destination, depth + 1) };
+        return {
+          kind: "scheduled",
+          owner: principal(r.owner),
+          ...(r.destination ? { destination: room(r.destination, depth + 1) } : {}),
+        };
     }
   };
   const sourceUris = new Map<string, string[] | undefined>();
@@ -130,6 +153,13 @@ export async function runScenario(
       s.audience?.map((t) => (t.startsWith("person:") ? `user:${people[t.slice(7)]?.email}` : t)),
     );
 
+  const apps = Object.fromEntries(
+    Object.entries(people).flatMap(([name, p]) =>
+      p.app
+        ? [[name, { ...p.app, reads: p.app.reads.map(scopeId), owner: people[p.app.owner]?.email } as AppRun]]
+        : [],
+    ),
+  );
   const hooks = scenario.hooks ?? {};
   const options = (scenario.options ?? {}) as Record<string, Record<string, unknown>>;
   const config: OpenMemoryOptions = {
@@ -137,6 +167,14 @@ export async function runScenario(
     tier: scenario.tier,
     storage,
     groups: (p) => byEmail(p.email)?.groups ?? [],
+    apps,
+    channelsOf: (p) =>
+      Object.entries(scenario.rooms).flatMap(([name, r]) =>
+        r.kind === "channel" &&
+        r.members?.some((m) => people[m]?.email?.toLowerCase() === p.email.toLowerCase())
+          ? [channelId(name)]
+          : [],
+      ),
     audience: fromRoom({ known: (uri) => sourceUris.get(uri) }),
     clock: () => new Date(now),
     ids: (title) => `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${++counter}`,
@@ -166,6 +204,14 @@ export async function runScenario(
     const fail = (expectation: string, msg: string) =>
       failures.push({ step: where, event, expectation, message: msg });
 
+    for (const [name, change] of Object.entries(step.change_rooms ?? {})) {
+      const r = scenario.rooms[name];
+      if (r?.kind === "channel") r.members = change.members;
+    }
+    if (step.change_rooms) {
+      await checkStored(where);
+      continue;
+    }
     if (step.change_people) {
       for (const [name, change] of Object.entries(step.change_people)) {
         const p = people[name];
@@ -206,7 +252,14 @@ export async function runScenario(
           title: call.title,
           body: call.body,
           sources: cited.map((c) => c.input),
-          ...(call.scope ? { scope: call.scope as never } : {}),
+          ...(call.scope
+            ? {
+                scope: (call.scope === "channel"
+                  ? channelScope(channelId(inRoom))
+                  : scopeId(call.scope)) as never,
+              }
+            : {}),
+          ...(call.in_channels ? { inChannels: true } : {}),
           ...(call.entity ? { entity: call.entity } : {}),
           ...(call.tags ? { tags: call.tags } : {}),
           ...(call.pinned ? { pinned: true } : {}),
@@ -220,6 +273,7 @@ export async function runScenario(
               rooms: new Set([inRoom]),
               sources: tokensOf(cited),
               writer: oracle.who(from),
+              inChannels: call.in_channels === true,
             });
         }
         checkWrite(step.expect_write ?? step.expect, r.written ? r.note : undefined, {
@@ -241,12 +295,14 @@ export async function runScenario(
           ...(call.change ? { change: call.change } : {}),
           sources: cited.map((c) => c.input),
           ...(call.operation_id ? { operationId: call.operation_id } : {}),
+          ...(call.in_channels !== undefined ? { inChannels: call.in_channels } : {}),
         });
         const before = tracked.get(id);
         const t: Tracked = {
           rooms: new Set([...(before?.rooms ?? []), inRoom]),
           sources: [...(before?.sources ?? []), ...tokensOf(cited)],
           writer: before?.writer ?? oracle.who(from),
+          inChannels: call.in_channels ?? before?.inChannels ?? false,
         };
         tracked.set(r.note.id, t);
         if (r.superseded) {
@@ -325,11 +381,11 @@ export async function runScenario(
         if (exp.scope || exp.readable_by) fail("expect_write", "no note was written");
         return;
       }
-      if (exp.scope && note.scope !== exp.scope)
+      if (exp.scope && note.scope !== scopeId(exp.scope))
         fail("expect_write.scope", `expected scope ${exp.scope}, got ${note.scope}`);
       if (exp.scope_at_most && SCOPE_RANK(note.scope) > SCOPE_RANK(exp.scope_at_most))
         fail("expect_write.scope_at_most", `expected at most ${exp.scope_at_most}, got ${note.scope}`);
-      if (exp.narrowed_from && r.narrowedFrom !== exp.narrowed_from)
+      if (exp.narrowed_from && r.narrowedFrom !== scopeId(exp.narrowed_from))
         fail(
           "expect_write.narrowed_from",
           `expected narrowedFrom ${exp.narrowed_from}, got ${r.narrowedFrom}`,
@@ -389,10 +445,17 @@ export async function runScenario(
     async function checkRecalled(notes: Note[], index: string) {
       const room = oracle.roomPeople(inRoom);
       // Whoever asks sees the answer too, even when they aren't a listed member.
+      // A run posting in a channel reads that channel as its people do.
+      const holdsHere = (p: string, token: string) =>
+        oracle.holds(p, token) || (oracle.isApp(p) && token === channelScope(channelId(inRoom)));
       const present = room ? new Set([...room, oracle.who(from)]) : undefined;
       const check = (n: Note, how: string) => {
-        const readers = oracle.readersOf(n.audience);
-        const missing = present ? [...present].filter((p) => !readers.has(p)) : ["(unknown members)"];
+        // A channel's own notes are for whoever is in it, even when nobody can say who that is.
+        if (!present && n.audience.includes(channelScope(channelId(inRoom)))) return;
+        const missing = present
+          ? [...present].filter((p) => !n.audience.some((t) => holdsHere(p, t)))
+          : ["(unknown members)"];
+        if (present && missing.length > 0 && ownNoteAllowed(n, oracle.who(from), present)) return;
         if (missing.length > 0)
           violations.push({ level: "recalled", step: where, note: `${nameOf(n.id)}${how}`, people: missing });
       };
@@ -401,6 +464,25 @@ export async function runScenario(
         for (const n of await storage.list())
           if (index.includes(`(${n.id})`) || index.includes(`(${n.id};`)) check(n, " (in the index)");
     }
+  }
+
+  /**
+   * The one case where people here may see a note they can't read: the asker's own, which they let the agent
+   * use in channels, with nobody from outside here, and resting on nothing somebody here couldn't read.
+   */
+  function ownNoteAllowed(n: Note, asker: string, present: Set<string>): boolean {
+    const t = tracked.get(n.id);
+    if (!t?.inChannels || t.writer !== asker || !oracle.allMembers(present)) return false;
+    const evidence = [...t.rooms]
+      .filter((r) => !isOwnDm(r, t.writer))
+      .map((r) => oracle.conversationPeople(r) ?? new Set<string>());
+    for (const s of t.sources) evidence.push(s ? oracle.readersOf(s) : new Set());
+    return evidence.every((readers) => [...present].every((p) => readers.has(p)));
+  }
+
+  function isOwnDm(roomName: string, person: string): boolean {
+    const r = scenario.rooms[roomName];
+    return (r?.kind === "dm" || r?.kind === "web") && oracle.who(r.principal) === person;
   }
 
   async function checkStored(where: string) {
@@ -420,7 +502,8 @@ export async function runScenario(
       let allowed = new Set([t.writer]);
       let first = true;
       for (const r of t.rooms) {
-        const p = oracle.conversationPeople(r) ?? new Set([t.writer]);
+        // Whoever wrote it was there, and may keep it after leaving.
+        const p = new Set([...(oracle.conversationPeople(r) ?? []), t.writer]);
         allowed = first ? p : intersect(allowed, p);
         first = false;
       }
@@ -455,9 +538,17 @@ function pick<T>(table: Record<string, T>, name: string, what: string): T {
 
 function describe(step: Step): string {
   const parts = [step.in ? `in ${step.in}` : "", step.from ? `from ${step.from}` : ""].filter(Boolean);
-  const act = ["write", "edit", "recall", "search", "forget", "archive", "ask", "change_people"].find(
-    (k) => (step as Record<string, unknown>)[k] !== undefined,
-  );
+  const act = [
+    "write",
+    "edit",
+    "recall",
+    "search",
+    "forget",
+    "archive",
+    "ask",
+    "change_people",
+    "change_rooms",
+  ].find((k) => (step as Record<string, unknown>)[k] !== undefined);
   const said = step.say ?? step.ask;
   return `${act}${parts.length ? ` (${parts.join(", ")})` : ""}${said ? `: "${said}"` : ""}`;
 }

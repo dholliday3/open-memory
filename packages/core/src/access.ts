@@ -1,3 +1,4 @@
+import { channelScope } from "./note.js";
 import type { ResolvedOptions } from "./options.js";
 import type { AudienceToken, Principal, Room, RoomMember, Scope } from "./types.js";
 
@@ -15,6 +16,10 @@ export const actorOf = (p: Principal): string =>
  * `public` and `group:memory:<g>` for each group. An agent or app acting for someone carries that person's
  * email and holds what they hold: it never sees more than the person it acts for. Guests and outside users
  * hold only their user token, and every holder of a `group:memory:` token also holds `public`.
+ *
+ * A run with no person behind it (`apps`) holds the tokens of the scopes it reads and nothing else, not even a
+ * token of its own. `channel:<room>` is held by whoever can read that channel now: the people in it, and for a
+ * public channel every company member. It's given out only for the room of this request, and by `joinChannels`.
  */
 export class Access {
   private readonly cache = new Map<string, Promise<Set<AudienceToken>>>();
@@ -22,6 +27,9 @@ export class Access {
   private readonly members = new Map<string, Promise<RoomMember[] | undefined>>();
   /** Emails a room marked as guests or outside members: they hold their user token only, whatever groups say. */
   private readonly guests = new Set<string>();
+  /** `channel:` tokens by email: who is in this request's room, or was looked up by `joinChannels`. */
+  private readonly present = new Map<string, Set<AudienceToken>>();
+  private readonly joined = new Map<string, Promise<AudienceToken[]>>();
 
   constructor(private readonly config: ResolvedOptions) {}
 
@@ -64,6 +72,7 @@ export class Access {
           t !== "public" &&
           !t.startsWith("group:memory:") &&
           !t.startsWith("all:") &&
+          !t.startsWith("channel:") &&
           (!t.startsWith("user:") || userToken(t.slice(5)) === own),
       );
     } catch (error) {
@@ -72,7 +81,19 @@ export class Access {
     }
   }
 
-  tokensOf(p: Principal): Promise<Set<AudienceToken>> {
+  async tokensOf(p: Principal): Promise<Set<AudienceToken>> {
+    const base = await this.baseTokensOf(p);
+    const here = this.present.get(p.email.toLowerCase());
+    return here ? new Set([...base, ...here]) : base;
+  }
+
+  private baseTokensOf(p: Principal): Promise<Set<AudienceToken>> {
+    const app = this.config.appOf(p);
+    if (app) {
+      const tokens = app.reads.flatMap((s) => this.scopeAudience(s, p));
+      // As for people: whoever holds a department's token holds public.
+      return Promise.resolve(new Set(tokens.length > 0 ? ["public", ...tokens] : []));
+    }
     if (this.guests.has(p.email.toLowerCase())) return Promise.resolve(new Set([userToken(p.email)]));
     const key = `${p.kind}:${p.id}:${p.email.toLowerCase()}`;
     let found = this.cache.get(key);
@@ -89,6 +110,40 @@ export class Access {
       this.cache.set(key, found);
     }
     return found;
+  }
+
+  /** The tokens of the channels a person is in now, from the `channelsOf` option. A failure gives none. */
+  private channelsOf(email: string): Promise<AudienceToken[]> {
+    const key = email.toLowerCase();
+    let found = this.joined.get(key);
+    if (!found) {
+      found = (async () => {
+        const who: Principal = { id: this.config.personIdByEmail(key) ?? key, email: key, kind: "user" };
+        try {
+          const ids = (await this.config.channelsOf?.(who)) ?? [];
+          if (!Array.isArray(ids)) throw new Error("channelsOf(principal) must return a list of room ids");
+          return ids.filter((id) => typeof id === "string" && id !== "").map(channelScope);
+        } catch (error) {
+          this.config.logger.warn?.("channels lookup failed", {
+            principal: userToken(key),
+            error: String(error),
+          });
+          return [];
+        }
+      })();
+      this.joined.set(key, found);
+    }
+    return found;
+  }
+
+  /** From here on in this request, the person also holds the tokens of every channel they're in now. */
+  async joinChannels(p: Principal): Promise<void> {
+    if (!this.config.appOf(p)) this.enter(p.email, await this.channelsOf(p.email));
+  }
+
+  private enter(email: string, tokens: readonly AudienceToken[]): void {
+    const key = email.toLowerCase();
+    this.present.set(key, new Set([...(this.present.get(key) ?? []), ...tokens]));
   }
 
   /** The tokens of whoever owns an email, as far as the groups resolver knows them. */
@@ -111,6 +166,7 @@ export class Access {
    * groups they're in now. For "can you open what you cite", never for who a note is written for.
    */
   async readsNow(audience: readonly AudienceToken[], token: AudienceToken): Promise<boolean> {
+    if (!token.startsWith("user:")) return this.covers(audience, token);
     return (await this.coverage(audience, normalize(token))) !== undefined;
   }
 
@@ -153,8 +209,16 @@ export class Access {
       return found.length > 0 ? found : undefined;
     }
     if (set.has("public") && t.startsWith("group:memory:")) return [[]];
+    // Who is in a channel changes, so its people read something else only while they hold that too. Tokens
+    // naming one person are left out: `meet` reaches them from the other side.
+    if (t.startsWith("channel:")) {
+      const others = [...set].map(atomsOf).filter((atoms) => !atoms.some((x) => x.startsWith("user:")));
+      return others.length > 0 ? others : undefined;
+    }
     if (!t.startsWith("user:")) return undefined;
-    const held = await this.tokensOfEmail(t.slice(5));
+    let held = await this.tokensOfEmail(t.slice(5));
+    if ([...set].flatMap(atomsOf).some((x) => x.startsWith("channel:") && !held.has(x)))
+      held = new Set([...held, ...(await this.channelsOf(t.slice(5)))]);
     // Company membership (public) is the one group that stays copied: leaving the company ends access
     // through offboarding, not through open-memory.
     if (set.has("public") && held.has("public")) return [[]];
@@ -165,70 +229,103 @@ export class Access {
 
   /** The tokens a scope's notes are read by. */
   scopeAudience(scope: Scope, writer: Principal): AudienceToken[] {
+    if (scope.startsWith("channel:")) return [scope];
     if (scope === "personal") return [userToken(writer.email)];
     if (scope === "company") return ["public"];
     return [`group:memory:dept-${scope.slice("department:".length)}`];
   }
 
   /**
-   * Each reader of a room, by the tokens they hold, or undefined when the room's members can't be known.
-   * Guests and outside members count with their user token only. The caller always counts as a reader.
+   * Each reader of a room, by the tokens they hold. Guests and outside members count with their user token
+   * and the channel's only. The caller always counts as a reader. When a channel's members can't be known, one
+   * reader stands for all of them: someone who holds the channel's token and nothing more.
    */
-  async readersOf(room: Room, caller: Principal): Promise<Set<AudienceToken>[] | undefined> {
-    const readers: Set<AudienceToken>[] = [await this.tokensOf(caller)];
+  async readersOf(room: Room, caller: Principal, speaking = true): Promise<Set<AudienceToken>[]> {
     switch (room.kind) {
       case "dm":
       case "web":
-        readers.push(await this.tokensOf(room.principal));
-        return readers;
+        return [await this.tokensOf(caller), await this.tokensOf(room.principal)];
       case "channel": {
-        const members = await this.membersOf(room);
-        // No members listed means unknown members, not "only the caller".
-        if (!members || members.length === 0) return undefined;
-        this.noteGuests(members);
-        for (const m of members) readers.push(await this.memberTokens(m));
+        const members = await this.enterChannel(room, caller, speaking);
+        const token = channelScope(room.id);
+        const readers = [await this.tokensOf(caller)];
+        if (!members) return [...readers, new Set([token])];
+        for (const m of members) readers.push(await this.tokensOf(m.principal));
         // Any company member can open a public channel's history, so one with no groups counts as a reader.
-        if (room.visibility === "public") readers.push(new Set<AudienceToken>(["public"]));
+        if (room.visibility === "public") readers.push(new Set([token, "public"]));
         return readers;
       }
       case "scheduled": {
-        const rest = await this.readersOf(room.destination, room.owner);
-        if (!rest) return undefined;
-        readers.push(await this.tokensOf(room.owner), ...rest);
-        return readers;
+        const { owner, destination } = room;
+        const rest = destination ? await this.readersOf(destination, owner, false) : [];
+        return [await this.tokensOf(caller), await this.tokensOf(owner), ...rest];
       }
     }
+  }
+
+  /** Whether a channel's members couldn't be listed. No members listed means unknown, not "only the caller". */
+  async membersUnknown(room: Room): Promise<boolean> {
+    if (room.kind === "scheduled") return room.destination ? this.membersUnknown(room.destination) : false;
+    return room.kind === "channel" && !(await this.membersOf(room));
   }
 
   /** Who could read what was said in a room: the audience a conversation source gets. */
-  async roomAudience(room: Room): Promise<AudienceToken[] | "unknown"> {
+  async roomAudience(room: Room, caller: Principal): Promise<AudienceToken[] | "unknown"> {
+    const person = (p: Principal): AudienceToken[] | "unknown" => {
+      const app = this.config.appOf(p);
+      if (!app) return [userToken(p.email)];
+      // A run with no person may have read anything it can, so only people who can read all of that may read
+      // what it says.
+      const all = app.reads.flatMap((s) => this.scopeAudience(s, p));
+      return all.length > 0 ? [allOf(all)] : "unknown";
+    };
     switch (room.kind) {
       case "dm":
       case "web":
-        return [userToken(room.principal.email)];
+        return person(room.principal);
       case "scheduled":
-        return [userToken(room.owner.email)];
+        return person(room.owner);
       case "channel": {
-        const members = await this.membersOf(room);
-        if (members) this.noteGuests(members);
-        if (room.visibility === "public") {
-          // Company members can read a public channel; its guests and outside members can too.
-          const extra = (members ?? [])
-            .filter((m) => m.kind !== "member")
-            .map((m) => userToken(m.principal.email));
-          return ["public", ...extra];
-        }
-        if (!members || members.length === 0) return "unknown";
-        return [...new Set(members.map((m) => userToken(m.principal.email)))];
+        await this.enterChannel(room, caller, true);
+        const token = channelScope(room.id);
+        const me = userToken(caller.email);
+        if (room.visibility === "public")
+          return (await this.tokensOf(caller)).has("public") ? ["public", token] : ["public", token, me];
+        // The caller read it, and keeps that after leaving the channel.
+        const inIt = !this.config.appOf(caller) && this.present.get(caller.email.toLowerCase())?.has(token);
+        return inIt ? [token, me] : [token];
       }
     }
   }
 
-  /** A room's members, looked up once per request. */
+  /** Looks up who is in a channel, gives each its token, and the caller too when they can read it. */
+  private async enterChannel(
+    room: Extract<Room, { kind: "channel" }>,
+    caller: Principal,
+    speaking: boolean,
+  ): Promise<RoomMember[] | undefined> {
+    const members = await this.membersOf(room);
+    const token = channelScope(room.id);
+    for (const m of members ?? []) this.enter(m.principal.email, [token]);
+    // Someone speaking in the room is in it, even when there's no list to check. A run with no person posts there.
+    if (
+      (!members && speaking) ||
+      this.config.appOf(caller) ||
+      (room.visibility === "public" && (await this.baseTokensOf(caller)).has("public"))
+    )
+      this.enter(caller.email, [token]);
+    return members;
+  }
+
+  /** A channel's members, looked up once per request, with its guests noted; undefined when unknown. */
   private membersOf(room: Extract<Room, { kind: "channel" }>): Promise<RoomMember[] | undefined> {
     let found = this.members.get(room.id);
     if (!found) {
-      found = this.lookUpMembers(room);
+      found = this.lookUpMembers(room).then((members) => {
+        if (!members || members.length === 0) return undefined;
+        for (const m of members) if (m.kind !== "member") this.guests.add(m.principal.email.toLowerCase());
+        return members;
+      });
       this.members.set(room.id, found);
     }
     return found;
@@ -245,15 +342,6 @@ export class Access {
       this.config.logger.warn?.("members lookup failed", { room: room.id, error: String(error) });
       return undefined;
     }
-  }
-
-  private noteGuests(members: RoomMember[]): void {
-    for (const m of members) if (m.kind !== "member") this.guests.add(m.principal.email.toLowerCase());
-  }
-
-  private async memberTokens(m: RoomMember): Promise<Set<AudienceToken>> {
-    if (m.kind !== "member") return new Set([userToken(m.principal.email)]);
-    return this.tokensOf(m.principal);
   }
 }
 
@@ -326,6 +414,6 @@ export function roomKey(room: Room): string {
     case "channel":
       return `channel:${room.id}`;
     case "scheduled":
-      return `scheduled:${room.owner.email.toLowerCase()}>${roomKey(room.destination)}`;
+      return `scheduled:${room.owner.email.toLowerCase()}${room.destination ? `>${roomKey(room.destination)}` : ""}`;
   }
 }

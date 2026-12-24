@@ -50,6 +50,8 @@ export function smallMemory(extra: Partial<OpenMemoryOptions> = {}) {
     storage: memoryStorage(),
     people,
     audience: fromRoom({ known: (uri) => (uri.startsWith("doc:public/") ? ["public"] : undefined) }),
+    // Ana and Bob are in #deals, as the tests' rooms have it.
+    channelsOf: (p) => (p.email === ana.email || p.email === bob.email ? ["C-deals"] : []),
     clock: time.clock,
     ids,
     ...extra,

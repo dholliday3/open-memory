@@ -55,9 +55,9 @@ Every `openMemory()` option (configuration.md section 3) goes in this object too
 | `migrate` | `true` | Create or upgrade the tables on first use. A role that can't create schemas needs its schema made once (`create schema open_memory authorization <role>`). Set `false` to run `npx @dholliday3/open-memory migrate` as a deploy step instead |
 | `dir` | none | The small tier's folder of Markdown notes, instead of Postgres. Self-hosted only, on a persistent volume (see below) |
 | `storage` | none | Any other `Storage`, for tests |
-| `slack` | none | `{ token, teamId, botUserId, cards }`. With a token: channel members for recall, guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. Left out while the token is unset |
+| `slack` | none | `{ token, teamId, botUserId, directory, cards }`. With a token: channel members for recall, the channels a person is in (so their DM finds those channels' notes), guests in DMs turned away (`slackCallerKind`), lint findings as DMs, and proposals as cards on the team tier (`cards: false` turns cards off). With cards on, `teamId` is required: without it open-memory refuses to build (`config_error`), since a press from another workspace couldn't be told apart. `directory` is your own list of who people are, so Slack isn't asked about each one (section 4). Left out while the token is unset |
 | `quarry` | none | `{ url, token, memoryToken, memorySourceId, companyDomains, timeoutMs }`. With url and token: audiences from document ACLs, the change feed and lint's source checks. With `memoryToken` and `memorySourceId` too: notes pushed into Quarry and searched there as well as in Postgres. Setting only one of url and token is a mistake and is refused |
-| `provider` | none | The memory slot's options: `recallLimit`, `confirmApprovals`, `untrustedSource`, `webChannels`, `principal`, `callerKind` (configuration.md, eve extension) |
+| `provider` | none | The memory slot's options: `recallLimit`, `confirmApprovals`, `untrustedSource`, `webChannels`, `app`, `principal`, `callerKind` (configuration.md, eve extension) |
 | `logger` | the console, for warnings and errors | `{ debug, info, warn, error }`, each `(message, fields)`. A missing Slack scope, a wrong token or a failed push shows up here |
 | `onReady` | none | `(built) => void`, called once open-memory is built, with `{ memory, cards, pusher, flush }` |
 
@@ -93,9 +93,22 @@ export default slackChannel({
 
 `handleMemoryCard` returns `false` for any other button, so it can sit beside your own: `if (await handleMemoryCard(action, ctx)) return;`.
 
+**A big channel, and your own directory.** To recall in a channel, open-memory asks Slack who is in it, then who each of them is: a colleague, a guest or someone from another company. The second part comes from the workspace's list, a thousand people a call, and is kept for ten minutes. If you already keep who works here, answer it yourself:
+
+```ts
+slack: {
+  token: process.env.SLACK_BOT_TOKEN,
+  // Slack user ids in, people out. Anyone left out is looked up in Slack.
+  directory: async (ids) =>
+    Object.fromEntries((await findPeople(ids)).map((p) => [p.slackId, { email: p.email, kind: "member" }])),
+},
+```
+
+Mark guests `kind: "guest"`, or leave them out so Slack is asked: whoever you call a member counts as one who may read company notes. Who is in the channel always comes from Slack. When Slack doesn't answer, the channel gets only its own notes.
+
 **The Slack app.**
 
-- Bot scopes: `chat:write`, `users:read`, `users:read.email`, `channels:read`, `groups:read` (and `im:read`, `mpim:read` if the agent is in group DMs).
+- Bot scopes: `chat:write`, `users:read`, `users:read.email`, `channels:read`, `groups:read` (and `mpim:read` if the agent is in group DMs, `im:read` if a schedule or a bot's alert runs in a DM).
 - **Interactivity & Shortcuts** on, with the request URL set to eve's route, `https://<agent>/eve/v1/slack`. eve's generated manifest already does this.
 
 ## 5. Quarry
@@ -134,6 +147,29 @@ export default defineSchedule({ ...memorySchedules.lint, cron: "0 14 * * *" });
 
 The skill works the same way: `agent/extensions/memory/skills/notes.ts` with `export default memorySkill("<slot>")` from `@dholliday3/open-memory-eve/runtime`.
 
+**Your own schedules and alerts.** A weekly tidy, or an alert another app posts, has no person behind it, so it gets no notes until you say which run it is and what it may read:
+
+```ts
+// agent/extensions/memory.ts
+import { isScheduleAuth } from "eve/schedules";
+
+export default memory({
+  // ...
+  apps: {
+    tidy: { reads: ["company"], can: ["notes.edit:company"], owner: "ana@acme.example" },
+    alerts: { reads: ["company"], owner: "ana@acme.example" },
+  },
+  provider: {
+    app: (caller) => {
+      if (isScheduleAuth(caller)) return "tidy";
+      if (caller.attributes.user_id === "U0LINEAR") return "alerts"; // that app's bot user
+    },
+  },
+});
+```
+
+The run then gets recall and the `search`, `write`, `edit` and `propose` tools, for the company's and its channel's notes only, never anyone's personal ones. In a channel, the people there still limit what it recalls.
+
 ## 7. Self-hosted or Vercel
 
 | | Self-hosted eve | eve on Vercel |
@@ -154,6 +190,9 @@ In a test workspace, with temporary groups if the team has no departments yet: A
 3. **A changed source flags the note.** Needs Quarry. Write a note citing a Google Doc Quarry indexes, edit the doc, wait for `memory__changes`. The note's owner gets a DM saying the note may be out of date, and recall shows it as stale.
 4. **An edit reaches the card.** Ana proposes another note, then asks the agent to correct it and propose it again. Ben's card changes to the corrected text, with no second card.
 5. **A press that isn't allowed.** Take `sales-leads` off Ben, redeploy, and have him press Approve on a waiting card. A reply under the card says he needs the grant, and the note stays Ana's. Put the group back afterwards.
+
+6. **A channel's note follows the channel.** In a private test channel, Ana: "Note for this channel: Acme's floor is $40." Ben, in the channel, asks and gets it; in a public channel nobody does. Add someone to the channel, and they get it there and in their DM. Remove them, and it's gone from their DM on the next message.
+7. **A preference that follows someone.** Ana, in her DM: "Explain things simply to me, in channels too." She presses the button to confirm. In a public channel, the agent then explains simply to Ana, and not to Ben. Add a guest to the channel, and it stops using the note there.
 
 ## Using it with Prisma or Drizzle
 
@@ -186,4 +225,4 @@ Either migration can run first: the ORM's, or open-memory's (on first use, or `n
 
 - A note citing a document shared only with a Drive group (not the company domain or named people) can't be shared with a department: open-memory can't tell whether the department can read that group, so `propose` refuses it as too wide. It stays personal.
 - When a source's sharing shrinks, notes that cite it are marked stale, but their audience isn't narrowed until someone edits or re-approves them.
-- Not on npm yet: until it is, install from a packed tarball (`pnpm pack` in each package) or a workspace.
+- A run named in `apps` has no tool to archive a note. An app that wants its tidy to do that calls `memory.archive` itself, from `onReady`.

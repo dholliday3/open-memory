@@ -26,7 +26,7 @@ timeline:
     from: ana
     say: "The sales floor price is $40, per the pricing doc."
     write: { as: floor, title: Floor price, body: "Floor is $40.", scope: company, sources: [pricing-doc, room] }
-    expect_write: { scope: personal, readable_by: [ana, ben], not_readable_by: [cy] }
+    expect_write: { scope: "channel:pricing", readable_by: [ana, ben], not_readable_by: [cy] }
   - in: ben-dm
     from: ben
     ask: "floor price"
