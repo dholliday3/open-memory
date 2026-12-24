@@ -83,11 +83,13 @@ describe("a run with no person", () => {
     const hours = await save(memory, ana, general, "Weekly hours", { scope: "company" });
     await save(memory, ana, deals(ana, bob), "Weekly deal", { scope: "channel:C-deals" });
     const posting: Room = { kind: "scheduled", owner: tidy, destination: deals(ana, bob) };
-    expect(await titles(memory, tidy, posting)).toEqual(["Weekly deal", "Weekly hours"]);
-    const copy = save(memory, tidy, posting, "Weekly copy", { scope: "company" });
-    expect(await code(copy)).toBe("audience_too_wide");
-    const edit = memory.edit({ principal: tidy, room: posting, noteId: hours.id, body: "Acme pays $40." });
-    expect(await code(edit)).toBe("audience_too_wide");
+    for (const room of [posting, { ...posting, destination: posting } as Room]) {
+      expect(await titles(memory, tidy, room)).toEqual(["Weekly deal", "Weekly hours"]);
+      const copy = save(memory, tidy, room, "Weekly copy", { scope: "company" });
+      expect(await code(copy)).toBe("audience_too_wide");
+      const edit = memory.edit({ principal: tidy, room, noteId: hours.id, body: "Acme pays $40." });
+      expect(await code(edit)).toBe("audience_too_wide");
+    }
   });
 
   it("may cite a document its owner can look up, and only if it reads it too", async () => {
@@ -146,6 +148,12 @@ describe("a person's own scheduled run in a private channel", () => {
     const mine = await save(memory, ana, room, "Weekly Acme", { inChannels: true });
     expect(String(mine.origin)).toContain("channel:C-deals");
     expect(await titles(memory, ana, general, "acme")).toEqual([]);
+  });
+
+  it("still keeps a personal note when they aren't in that channel", async () => {
+    const { memory } = smallMemory({ channelsOf: undefined });
+    const room: Room = { kind: "scheduled", owner: ana, destination: deals(bob, carol) };
+    expect((await save(memory, ana, room, "Weekly mine")).scope).toBe("personal");
   });
 });
 
@@ -206,6 +214,54 @@ describe("a personal note allowed in channels", () => {
     expect((await edit(dm(ana), { inChannels: true })).note.inChannels).toBe(true);
     const fact = await edit(dm(ana), { change: "fact", body: "I'm leaving.", sources: saidInDm });
     expect(fact.note.inChannels).toBeUndefined();
+  });
+
+  it("stays tied to a document for named people, however a new fact repeats its text", async () => {
+    const memos = [`user:${ana.email}`, `user:${bob.email}`];
+    for (const readers of [memos, [`user:${ana.email}`]])
+      for (const repeat of [{}, { body: "same" }, { title: "same" }, { title: "same", body: "same" }]) {
+        const { memory } = smallMemory({
+          audience: fromRoom({ known: (uri) => (uri === "doc:memo" ? readers : undefined) }),
+        });
+        const note = await save(memory, ana, dm(ana), "Explain the memo", {
+          inChannels: true,
+          sources: [...saidInDm, { uri: "doc:memo" }],
+        });
+        const { note: fact } = await memory.edit({
+          principal: ana,
+          room: dm(ana),
+          noteId: note.id,
+          change: "fact",
+          sources: saidInDm,
+          ...("title" in repeat ? { title: note.title } : { title: "Explain another" }),
+          ...("body" in repeat || !("title" in repeat) ? { body: note.body } : { body: "New text." }),
+          inChannels: true,
+        });
+        expect(await titles(memory, ana, general, "explain")).toEqual([]);
+        expect(await code(memory.propose({ principal: ana, noteId: fact.id, scope: "company" }))).toBe(
+          "audience_too_wide",
+        );
+      }
+  });
+
+  it("doesn't become its owner's own words by being edited where they're alone", async () => {
+    const storage = memoryStorage();
+    const { memory } = smallMemory({ storage });
+    const note = await save(memory, ana, dm(ana), "Explain the deal");
+    const heard = [`user:${ana.email}`, `user:${bob.email}`];
+    await storage.update({ ...note, origin: heard, version: 2 }, 1);
+    const solo = channel("C-solo", "private", [member(ana)]);
+    await memory.edit({ principal: ana, room: solo, noteId: note.id, tags: ["deal"] });
+    const share = memory.propose({ principal: ana, noteId: note.id, scope: "company" });
+    expect(await code(share)).toBe("audience_too_wide");
+  });
+
+  it("can still be proposed after its owner corrects it in a public channel", async () => {
+    const { memory } = smallMemory();
+    const note = await save(memory, ana, dm(ana), "Explain hours", own);
+    await memory.edit({ principal: ana, room: general, noteId: note.id, tags: ["hours"] });
+    const p = await memory.propose({ principal: ana, noteId: note.id, scope: "company" });
+    expect(p.targetScope).toBe("company");
   });
 
   it("doesn't shed a private document by becoming a new fact", async () => {

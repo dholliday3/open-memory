@@ -179,6 +179,22 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     expect((await s.get(r.note.id))?.inChannels).toBeUndefined();
   });
 
+  it("ranks the word itself above a look-alike, however often that one appears", async () => {
+    const schema = await freshSchema(db);
+    const s = postgres(db, { schema });
+    const add = (id: string, title: string, body: string) => s.create({ ...base, id, title, body });
+    for (let i = 0; i < 6; i++) {
+      await add(`bill-${i}`, "Bill's desk", "Bill has Bill's key, and billed Bill for it. ".repeat(5));
+      await add(`striped-${i}`, "Striped tape", "Striped tape, stripes and striped cones. ".repeat(5));
+    }
+    await add("billing", "Refunds", "Billing errors go back the same day.");
+    await add("stripe", "Payouts", "They run through Stripe.");
+    const first = async (text: string) =>
+      (await s.search?.({ text, readers: [["public"]], limit: 1 }))?.map((h) => h.id);
+    expect(await first("billing")).toEqual(["billing"]);
+    expect(await first("stripe")).toEqual(["stripe"]);
+  });
+
   it("refuses a schema newer than it knows, unless told a rollback is fine", async () => {
     const schema = await freshSchema(db);
     await db.query(`insert into "${schema}".schema_migrations (version, name) values (999, 'future')`);

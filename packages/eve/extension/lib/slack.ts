@@ -245,8 +245,11 @@ function slackDirectory(options: SlackOptions) {
     bot?: boolean;
     closed?: boolean;
   }
-  /** An email on another company's profile proves nothing here, so nobody outside is known by theirs. */
-  const outsider = (id: string): Reader => ({ email: outsideEmail(id), kind: "outside" });
+  /** An email on another company's profile proves nothing here: only `people`, by Slack id, names someone outside. */
+  const outsider = (id: string): Reader => ({
+    email: options.people?.[id]?.email ?? outsideEmail(id),
+    kind: "outside",
+  });
 
   /** How a user counts in `team`. An unknown workspace or a missing email is outside. */
   const fromSlack = (user: SlackUser, team: string): Reader => {
@@ -315,15 +318,14 @@ export function slackMembers(options: SlackOptions): MembersResolver {
     return self;
   };
 
-  return async (room) => {
+  const membersOf = async (roomId: string): Promise<RoomMember[] | undefined> => {
     // A DM too: a run with no person posts there to someone, who then counts as its reader.
-    const m = /^slack:([A-Z0-9]+):([CGD][A-Z0-9]+)$/.exec(room.id);
+    const m = /^slack:([A-Z0-9]+):([CGD][A-Z0-9]+)$/.exec(roomId);
     if (!m) return undefined;
     const [, team, channel] = m as unknown as [string, string, string];
     const deadline = Date.now() + MEMBERS_TIMEOUT_MS;
     const ids: string[] = [];
     await pages(async (cursor) => {
-      if (Date.now() > deadline) throw new Error(`Slack took longer than ${MEMBERS_TIMEOUT_MS} ms`);
       const page = await api.call<{ members: string[]; response_metadata?: { next_cursor?: string } }>(
         "conversations.members",
         { channel, limit: "1000", ...cursor },
@@ -342,6 +344,7 @@ export function slackMembers(options: SlackOptions): MembersResolver {
     }
     return members;
   };
+  return (room) => inTime(MEMBERS_TIMEOUT_MS, "Slack, asked who is in a channel,", membersOf(room.id));
 }
 
 /**

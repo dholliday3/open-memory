@@ -149,9 +149,16 @@ function proposalParams(p: Proposal): unknown[] {
  * unmeasured beyond `open-memory-bench search`: how much another form of a word counts, beside notes that have the
  * word itself. The same as core's search.
  */
-const BESIDE_THE_WORD = 0.15;
-/** Title, entity and tags count more than the body: D, C, B, A, where C and D hold the stems of A and B. */
-const WEIGHTS = "{0.4, 1, 0.4, 1}";
+const BESIDE_THE_WORD = 0.1;
+/**
+ * Weights in the order D, C, B, A: title, entity and tags count more than the body, among the words as written (A, B)
+ * or among their stems (C, D). `ts_rank` ignores which weights a query asks for, so the others are zero here.
+ */
+const WEIGHTS = { AB: "{0, 0, 0.4, 1}", CD: "{0.4, 1, 0, 0}" };
+
+/** How well a note matches one of `q`'s queries: the sum over its words, which `ts_rank` averages. */
+const rank = (query: string, words: keyof typeof WEIGHTS): string =>
+  `(numnode(q.${query}) + 1) / 2 * ts_rank('${WEIGHTS[words]}', n.search, q.${query})`;
 
 /** The words `keywordSearch` looks for, each also as the start of a longer word when it has three or more letters. */
 function searchWords(text: string): { words: string[]; starts: string[] } | undefined {
@@ -412,32 +419,33 @@ export function postgres(pool: Db, options: PostgresOptions = {}): Storage {
                                         when a like 'user:%' then 'user:' || lower(substr(a, 6))
                                         else a end) = any($${params.length}::text[]) end)`;
       });
+      const readable = `n.superseded_by is null and n.status in ('approved', 'proposed', 'stale')
+              and ${filters.join(" and ")}`;
       const { rows } = await pool.query<{ id: string; score: number }>(
         // A word some readable note has as written counts by its other forms only a little; otherwise they count in
         // full, so "billed" finds billing, and "billing" isn't lost among notes about Bill.
-        `with found as (
-           select n.id, n.search
-             from ${s}.notes n
-            where n.search @@ (to_tsquery('simple', array_to_string($3::text[], ' | ')) ||
-                               to_tsquery('pg_catalog.english', array_to_string($1::text[], ':CD | ') || ':CD'))
-              and n.superseded_by is null
-              and n.status in ('approved', 'proposed', 'stale') and ${filters.join(" and ")}
-         ), word as (
-           select word, start, exists (select 1 from found where search @@ to_tsquery('simple', word || ':AB')) as seen
+        `with word as (
+           select word, start, exists (
+                    select 1 from ${s}.notes n where n.search @@ to_tsquery('simple', word || ':AB') and ${readable}
+                  ) as seen
              from unnest($1::text[], $3::text[]) as w (word, start)
          ), q as (
-           select to_tsquery('simple', concat_ws(' | ', string_agg(word || ':AB', ' | ') filter (where seen),
-                                                 string_agg(start, ' | ') filter (where not seen))) ||
-                    to_tsquery('pg_catalog.english',
-                               coalesce(string_agg(word || ':CD', ' | ') filter (where not seen), '')) as strong,
-                  to_tsquery('simple', coalesce(string_agg(start, ' | ') filter (where seen), '')) ||
-                    to_tsquery('pg_catalog.english',
-                               coalesce(string_agg(word || ':CD', ' | ') filter (where seen), '')) as weak
+           select to_tsquery('simple', coalesce(string_agg(case when seen then word || ':AB' else start end, ' | '), ''))
+                    as written,
+                  to_tsquery('pg_catalog.english', coalesce(string_agg(word || ':CD', ' | ') filter (where not seen), ''))
+                    as stems,
+                  to_tsquery('simple', coalesce(string_agg(start, ' | ') filter (where seen), '')) as longer,
+                  to_tsquery('pg_catalog.english', coalesce(string_agg(word || ':CD', ' | ') filter (where seen), ''))
+                    as forms
              from word
          )
-         select id, ts_rank_cd('${WEIGHTS}', search, strong) + ${BESIDE_THE_WORD} * ts_rank_cd('${WEIGHTS}', search, weak) as score
-           from found, q
-          order by score desc, id
+         select n.id, ${rank("written", "AB")} + ${rank("stems", "CD")}
+                        + ${BESIDE_THE_WORD} * (${rank("longer", "AB")} + ${rank("forms", "CD")}) as score
+           from ${s}.notes n, q
+          where n.search @@ (to_tsquery('simple', array_to_string($3::text[], ' | ')) ||
+                             to_tsquery('pg_catalog.english', array_to_string($1::text[], ':CD | ') || ':CD'))
+            and ${readable}
+          order by score desc, n.id
           limit $2`,
         params,
       );

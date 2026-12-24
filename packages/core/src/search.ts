@@ -38,7 +38,7 @@ const PREFIX_MATCH = 0.5;
  * The same when some note has the word itself, so "billing" isn't lost among notes about Bill: low enough that a
  * look-alike in a title, the tags and the body together stays below the word once in a body.
  */
-const BESIDE_THE_WORD = 0.15;
+const BESIDE_THE_WORD = 0.1;
 const ENGLISH = /^[a-z]+$/;
 
 /** Porter turns a final y into i before it drops endings, so deploy and deployment would part without this. */

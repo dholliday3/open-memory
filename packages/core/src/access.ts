@@ -288,11 +288,14 @@ export class Access {
         return person(room.principal);
       case "scheduled": {
         const own = person(room.owner);
-        if (room.destination?.kind !== "channel") return own;
+        let last: Room | undefined = room.destination;
+        while (last?.kind === "scheduled") last = last.destination;
+        if (last?.kind !== "channel") return own;
         // A run that posts in a channel also reads that channel's notes, so what it says may rest on them.
-        const there = await this.roomAudience(room.destination, room.owner, false);
-        if (own === "unknown" || this.config.appOf(room.owner)) return there;
-        return there.includes("public") ? own : there;
+        const there = await this.roomAudience(last, room.owner, false);
+        if (this.config.appOf(room.owner)) return there;
+        // A person's run reads them only when they're in the channel.
+        return there.includes("public") || !there.includes(userToken(room.owner.email)) ? own : there;
       }
       case "channel": {
         await this.enterChannel(room, caller, speaking);
@@ -327,7 +330,12 @@ export class Access {
   ): Promise<RoomMember[] | undefined> {
     const members = await this.membersOf(room);
     const token = channelScope(room.id);
-    for (const m of members ?? []) this.enter(m.principal.email, [token]);
+    for (const m of members ?? []) {
+      this.enter(m.principal.email, [token]);
+      // Listed as someone from outside, the caller is that, whatever email they came with.
+      if (m.kind !== "member" && m.principal.id === caller.id && caller.kind === "user")
+        this.guests.add(caller.email.toLowerCase());
+    }
     // Someone speaking in the room is in it, even when there's no list to check. A run with no person posts there.
     if (
       (!members && speaking) ||

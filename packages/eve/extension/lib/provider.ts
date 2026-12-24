@@ -1,4 +1,6 @@
 import {
+  Access,
+  canRead,
   channelScope,
   isRefusal,
   type Note,
@@ -8,6 +10,7 @@ import {
   type Room,
   type Scope,
   type SourceInput,
+  userToken,
 } from "@dholliday3/open-memory";
 import type { MemoryProvider, MemoryScope, MemoryToolSet } from "eve/memory";
 import { defineMemoryProvider } from "eve/memory";
@@ -236,8 +239,8 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
         const kind = await Promise.resolve()
           .then(() => options.callerKind?.(caller))
           .catch(() => "unknown" as const);
-        if (kind === "unknown") return undefined;
-        if (kind === "outside")
+        // Slack can't say: only what that channel itself holds is theirs to see for now.
+        if (kind === "outside" || kind === "unknown")
           return { principal: { ...principal, email: outsideEmail(principal.id) }, room };
       }
     }
@@ -309,7 +312,14 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                   if (inChannels !== true) return "not-applicable" as const;
                   const note =
                     typeof noteId === "string" ? await memory.config.storage.get(noteId) : undefined;
-                  const mine = note?.owner === `user:${principal.email.toLowerCase()}` ? note : undefined;
+                  // Only what they can still read: a note resting on a group they left stays closed here too.
+                  const access = new Access(memory.config);
+                  await access.joinChannels(principal);
+                  const mine =
+                    note?.owner === userToken(principal.email) &&
+                    canRead(note.audience, await access.readersOf(room, principal))
+                      ? note
+                      : undefined;
                   shownText.set(callId, `${title ?? mine?.title ?? noteId}: ${body ?? mine?.body ?? ""}`);
                   return "user-approval" as const;
                 },

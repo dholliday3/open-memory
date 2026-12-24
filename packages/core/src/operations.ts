@@ -865,20 +865,21 @@ export class Operations {
       const access = new Access(this.config);
       const old = await this.changeable(access, principal, input.noteId, room);
       this.checkInChannels(input.inChannels, old.scope);
-      if (input.inChannels === true && !old.inChannels && room.kind === "channel")
+      const title = oneLine(input.title ?? old.title);
+      const body = input.body ?? old.body;
+      const sameText =
+        title === old.title &&
+        body === old.body &&
+        (input.entity === undefined || input.entity === old.entity) &&
+        (input.tags === undefined || input.tags.join("\n") === old.tags.join("\n"));
+      if (input.inChannels === true && !(old.inChannels && sameText) && lastRoom(room).kind === "channel")
         throw new OpenMemoryError(
           "bad_request",
-          "Only the note's owner, alone with the agent, can allow an existing note in channels. Ask them to do it in a direct message.",
+          "Only the note's owner, alone with the agent, can allow an existing note, or its new text, in channels. Ask them to do it in a direct message.",
           ["inChannels"],
         );
       // The permission was for the text its owner saw. New text needs it given again.
-      const inChannels =
-        input.inChannels ??
-        (old.inChannels === true &&
-          (input.title === undefined || oneLine(input.title) === old.title) &&
-          (input.body === undefined || input.body === old.body) &&
-          (input.entity === undefined || input.entity === old.entity) &&
-          (input.tags === undefined || input.tags.join("\n") === old.tags.join("\n")));
+      const inChannels = input.inChannels ?? (old.inChannels === true && sameText);
       if (input.expectedVersion !== undefined && input.expectedVersion !== old.version)
         throw new Refusal(
           "stale_version",
@@ -897,10 +898,7 @@ export class Operations {
       // A source once marked untrusted stays so, however it's cited again.
       const untrusted = new Set(old.sources.filter((s) => s.untrusted).map((s) => s.uri));
       const refs = cited.map((r) => (untrusted.has(r.uri) ? { ...r, untrusted: true } : r));
-      let origin = await this.joinOrigin(access, principal, old, roomAudience);
-      // A changed fact cites its own sources, but any text it keeps still rests on the old ones.
-      if (input.change === "fact" && (input.title === undefined || input.body === undefined))
-        origin = await this.restingOn(access, old, origin);
+      const origin = await this.joinOrigin(access, principal, old, roomAudience);
       const now = this.now();
       if (input.change === "fact") this.requireSources(old.scope, sources);
       // An edit, a fix or a changed fact, keeps the note's readers, so its evidence (and the room it was
@@ -930,12 +928,21 @@ export class Operations {
         let fresh: Note = {
           ...structuredClone(old),
           id: await this.newId(input.title ?? old.title),
-          title: oneLine(input.title ?? old.title),
-          body: input.body ?? old.body,
+          title,
+          body,
           scope,
           audience,
           owner: scope === "personal" ? userToken(principal.email) : old.owner,
-          sources: refs,
+          // Text it keeps still rests on the old sources, from now on in the version they have now.
+          sources:
+            title === old.title || body === old.body
+              ? [
+                  ...refs,
+                  ...old.sources
+                    .filter((s) => !refs.some((r) => r.uri === s.uri))
+                    .map(({ seen: _seen, ...s }) => ({ ...s, citedAt: now })),
+                ]
+              : refs,
           tags: input.tags ?? old.tags,
           pinned: input.pinned ?? old.pinned,
           validFrom: now,
@@ -988,8 +995,8 @@ export class Operations {
       );
       let next: Note = {
         ...structuredClone(old),
-        title: oneLine(input.title ?? old.title),
-        body: input.body ?? old.body,
+        title,
+        body,
         sources: [
           ...old.sources.map((s) => citedAgain(s, again.get(s.uri))),
           ...refs.filter((r) => !old.sources.some((s) => s.uri === r.uri)),
@@ -1058,22 +1065,11 @@ export class Operations {
     if (old === undefined) return undefined;
     if (old === "unknown" || room === "unknown") return "unknown";
     if (room.length === 1 && room[0]?.toLowerCase() === userToken(principal.email)) return [...old];
-    if (ownWords(note)) return [...room];
-    return access.meet(old, room);
-  }
-
-  /** `origin`, held to who could read the documents and other conversations the note cites. */
-  private async restingOn(access: Access, note: Note, origin: Note["origin"]): Promise<Note["origin"]> {
-    let held = origin;
-    for (const s of note.sources) {
-      if (held === undefined || held === "unknown") return held;
-      const a = s.audience;
-      if (!Array.isArray(a) || a.length === 0) return "unknown";
-      // The owner's own DM adds no limit, as in `joinOrigin`.
-      if (s.uri.startsWith("conversation:") && a.length === 1 && a[0]?.toLowerCase() === note.owner) continue;
-      held = await access.meet(held, a);
-    }
-    return held;
+    // What everyone heard doesn't limit the owner's own words either.
+    if (ownWords(note)) return room.includes("public") ? [...old] : [...room];
+    const met = await access.meet(old, room);
+    // Down to the owner alone, it would pass for something they said in their own DM.
+    return met.length === 1 && met[0]?.toLowerCase() === note.owner.toLowerCase() ? "unknown" : met;
   }
 
   /** Closes the pending proposals of a note that was replaced, archived or forgotten. */
@@ -1891,6 +1887,10 @@ const cutTo = (body: string, chars: number) =>
   body.slice(0, chars).replace(/[\uD800-\uDBFF]$/, "") + CUT_SHORT;
 
 /** A line break in a title would add lines of its own to the index everyone's agent reads. */
+/** Where a scheduled run's output ends up; any other room is itself. */
+const lastRoom = (room: Room): Room =>
+  room.kind === "scheduled" && room.destination ? lastRoom(room.destination) : room;
+
 const oneLine = (title: string) => title.replace(/\s+/g, " ").trim();
 
 /** Whether this person proposed it. An agent's name is the same for everyone it acts for, so it isn't enough. */

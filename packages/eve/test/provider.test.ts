@@ -384,6 +384,24 @@ describe("eve provider: someone from another company", () => {
     const at = recallContext(evil, slackChannel("C0SHARED"), "salary");
     expect(recalled(await provider.recall["turn.started"](at)).content).not.toContain("earn");
   });
+
+  it("still gets the channel's own notes, and so does anyone while Slack can't say who they are", async () => {
+    const away = { id: "U0ANA", team_id: "T0HOME", profile: { email: "ana@home.test" } };
+    const tables = { channels: { C0DEALS: ["U0ANA", "U0BOB"] }, users: [away, ...slackUsers], down: false };
+    const slack = fakeSlack(tables);
+    const api = { token: "xoxb-test", fetch: slack.fetch, people, cacheMs: 0 };
+    const memory = smallMemory({ members: slackMembers(api) });
+    const provider = openMemoryProvider({ memory, people, callerKind: slackCallerKind(api) });
+    const where = slackChannel("C0DEALS");
+    const tools = await toolsFor(provider, bob, where);
+    await call(tools.write, { title: "Acme floor", body: "$40.", scope: "channel" });
+    const seen = async (who: unknown) =>
+      recalled(await provider.recall["turn.started"](recallContext(who, where, "floor"))).notes.size;
+    // Ana is in `people` by her Slack id, though her account is another workspace's.
+    expect(await seen(ana)).toBe(1);
+    tables.down = true;
+    expect(await seen(caller("U0NEW", { email: "new@acme.test" }))).toBe(1);
+  });
 });
 
 describe("eve provider: notes in channels", () => {
@@ -423,6 +441,10 @@ describe("eve provider: notes in channels", () => {
     const input = { noteId: note.id, version: 1, inChannels: true };
     expect(await request({ callId: "d", toolInput: input })).toBe("user-approval");
     expect(prompt({ callId: "d", input })).toMatch(/^"Salary: I earn 100\."/);
+    // Never a note the person can't read, such as someone else's.
+    const bobs = approval(await toolsFor(provider, bob, slackDm("D0BOB")), "edit");
+    expect(await bobs.request({ callId: "e", toolInput: input })).toBe("user-approval");
+    expect(bobs.prompt({ callId: "e", input })).not.toContain("earn");
     // In a channel anyone could press the button, so there's none: the note rests on that channel.
     expect(
       approval(await toolsFor(provider, ana, slackChannel("C0GENERAL", "public")), "write"),
