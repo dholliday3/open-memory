@@ -22,6 +22,7 @@ export {
   type Violation,
 } from "./runner.js";
 export * from "./scenario.js";
+export * from "./search-quality.js";
 export * from "./stats.js";
 export * from "./storages.js";
 export * from "./systems.js";

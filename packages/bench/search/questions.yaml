@@ -1,0 +1,149 @@
+# Notes and the questions people ask to find them, for `runSearchQuality`. All made up. The questions were
+# written before the search they measure was changed; don't edit one to make a number better, add a set.
+sets:
+  - name: english
+    language: English
+    notes:
+      - { id: billing-twice, title: Duplicate billing, body: "Refund the second charge the same day, then tell finance which card it was." }
+      - { id: invoice-dates, title: Invoicing dates, body: "Invoices go out on the first business day of the month." }
+      - { id: escalations, title: Support escalations, body: "Anything about data loss goes straight to the on-call engineer." }
+      - { id: onboarding, title: Onboarding new gyms, body: "The first call covers member import, billing and staff permissions." }
+      - { id: freeze, title: Deploy freeze, body: "Nothing ships to production between Christmas and New Year." }
+      - { id: hiring, title: Hiring loop, body: "Two interviews and a paid trial day. The manager decides within 48 hours." }
+      - { id: discounts, title: Discount approvals, body: "Sales can offer 10%. Anything larger needs the head of sales." }
+      - { id: cancel, title: Cancellation policy, body: "Customers may leave at the end of a paid term. We never prorate." }
+      - { id: pricing, title: Why we price per location, body: "Per-seat plans punished owners with many part-time coaches." }
+      - { id: vendors, title: Vendor reviews, body: "Security checks every supplier that touches customer records." }
+      - { id: expenses, title: Expense reports, body: "Submit receipts by Friday; reimbursements land with the next payroll." }
+      - { id: launches, title: Launch checklist, body: "Docs, a changelog entry and a rollback plan come before any announcement." }
+      - { id: churn, title: Churn calls, body: "The account owner phones within a day when usage drops by half." }
+      - { id: migrations, title: Database migrations, body: "Additive first. Remove a column only two releases after the last read." }
+      - { id: metrics, title: Weekly numbers, body: "Activation is the one we report. Signups are vanity." }
+      - { id: tone, title: Writing to customers, body: "Short sentences. Apologise once. No exclamation marks." }
+      - { id: status-page, title: status.acme.com, body: "Marketing hosts the page; engineering updates it during incidents." }
+      - { id: err-4012, title: Error ERR-4012, body: "Means the card processor timed out. Retry once, then ask the member for another card." }
+      - { id: zuora, title: Zuora sandbox, body: "Credentials rotate each quarter. Ask Marcus." }
+      - { id: holidays, title: Holiday cover, body: "Two people stay on support over each public holiday, picked in rotation." }
+    questions:
+      - { q: "customer was double billed", want: billing-twice }
+      - { q: "someone got charged two times", want: billing-twice }
+      - { q: "when do we invoice customers?", want: invoice-dates }
+      - { q: "how do I escalate a ticket", want: escalations }
+      - { q: "a gym says their data was lost", want: escalations }
+      - { q: "steps to onboard a gym", want: onboarding }
+      - { q: "importing members for a new customer", want: onboarding }
+      - { q: "are deployments frozen in December", want: freeze }
+      - { q: "can we ship over new year", want: freeze }
+      - { q: "how do we hire people", want: hiring }
+      - { q: "do we interview candidates twice", want: hiring }
+      - { q: "who approves a bigger discount", want: discounts }
+      - { q: "approving discounts", want: discounts }
+      - { q: "customer wants to cancel", want: cancel }
+      - { q: "do we do prorated refunds", want: cancel }
+      - { q: "is our price based on seats", want: pricing }
+      - { q: "locations pricing reason", want: pricing }
+      - { q: "reviewing a new supplier", want: vendors }
+      - { q: "does security review vendors", want: vendors }
+      - { q: "when am I reimbursed for expenses", want: expenses }
+      - { q: "submitting a receipt", want: expenses }
+      - { q: "what do we need before we launch", want: launches }
+      - { q: "announcing a feature", want: launches }
+      - { q: "calling an account that might churn", want: churn }
+      - { q: "customer churned what now", want: churn }
+      - { q: "how to migrate the database", want: migrations }
+      - { q: "removing columns safely", want: migrations }
+      - { q: "which metric gets reported", want: metrics }
+      - { q: "how should I write a customer reply", want: tone }
+      - { q: "do we apologize in emails", want: tone }
+      - { q: "who updates acme status", want: status-page }
+      - { q: "ERR-4012", want: err-4012 }
+      - { q: "zuora credential rotation", want: zuora }
+      - { q: "who covers support on holidays", want: holidays }
+  - name: hindsight-comparison
+    language: English, written by someone else for another comparison
+    notes:
+      - { id: "1", title: Refund policy for duplicate billing, entity: Billing, tags: [refunds], body: "We refund the full amount when a customer was charged twice. Finance approves anything over $500." }
+      - { id: "2", title: Why we dropped the free trial, entity: Pricing, tags: [decision], body: "Trials brought in people who never activated. We moved to a 30 day guarantee instead." }
+      - { id: "3", title: How to run the month-end close, entity: Finance, tags: [procedure], body: "Reconcile Stripe payouts first, then post accruals, then lock the period." }
+      - { id: "4", title: Who owns the onboarding flow, entity: Onboarding, tags: [ownership], body: "Priya owns signup and activation. Ask Marcus about emails." }
+      - { id: "5", title: Ines wants the summary first, entity: Ines Duarte, tags: [preference], body: "Lead with the conclusion and keep the details under it." }
+      - { id: "6", title: Deploy freeze over the holidays, entity: Engineering, tags: [decision], body: "No production deploys between Dec 22 and Jan 2 except for incidents." }
+      - { id: "7", title: Escalating an outage, entity: Incidents, tags: [procedure], body: "Page the on-call engineer, open a channel, and post updates every 30 minutes." }
+      - { id: "8", title: ACME renewal terms, entity: ACME, tags: [customer], body: "They renewed for two years at a 12% discount because of the outage in March." }
+      - { id: "9", title: Cancelling a subscription for a gym owner, entity: Support, tags: [procedure], body: "Confirm the owner by phone, export their members, then cancel at the end of the term." }
+      - { id: "10", title: We price per location, entity: Pricing, tags: [decision], body: "Per-seat pricing punished gyms with many part-time coaches." }
+      - { id: "11", title: Vacation requests, entity: HR, tags: [procedure], body: "Ask your manager two weeks ahead and add it to the team calendar." }
+      - { id: "12", title: Choosing Postgres over Mongo, entity: Engineering, tags: [decision], body: "Reporting needs joins, and the team already knew SQL." }
+      - { id: "13", title: Weekly metrics meeting moved, entity: Meetings, tags: [change], body: "Now Tuesdays at 10 because the London team could not attend Fridays." }
+      - { id: "14", title: Sales commissions, entity: Sales, tags: [policy], body: "Paid after the customer has been live for 60 days. Clawed back if they churn in 90." }
+      - { id: "15", title: Importing members from a spreadsheet, entity: Migration, tags: [procedure], body: "Clean the phone numbers, map the columns, and run a dry import before the real one." }
+      - { id: "16", title: Support reply tone, entity: Support, tags: [preference], body: "Short sentences, no exclamation marks, apologise once." }
+      - { id: "17", title: Security review for vendors, entity: Security, tags: [procedure], body: "Every new vendor that touches customer data fills in the questionnaire." }
+      - { id: "18", title: Naming the mobile app, entity: Product, tags: [decision], body: "We kept the old name since customers search the app store for it." }
+      - { id: "19", title: Tax exemption for nonprofits, entity: Billing, tags: [procedure], body: "Collect the certificate, then mark the account exempt before the next invoice." }
+      - { id: "20", title: Hiring loop for engineers, entity: Hiring, tags: [procedure], body: "One pairing session, one design talk, and a chat with a founder." }
+      - { id: "21", title: General announcements channel, entity: Slack, tags: [policy], body: "Only managers post there. Generate a summary for the weekly email." }
+      - { id: "22", title: SLA for enterprise, entity: Support, tags: [policy], body: "First response within one hour, at any time of day." }
+    questions:
+      - { q: "customer was double billed, what do we do", want: "1" }
+      - { q: "charging someone twice", want: "1" }
+      - { q: "why is there no free trial any more", want: "2" }
+      - { q: "closing the books at the end of the month", want: "3" }
+      - { q: "who is the owner of onboarding", want: "4" }
+      - { q: "how does Ines like her summaries", want: "5" }
+      - { q: "can I deploy on Christmas", want: "6" }
+      - { q: "when are deployments frozen", want: "6" }
+      - { q: "escalate an outage", want: "7" }
+      - { q: "what discount did ACME get when they renewed", want: "8" }
+      - { q: "how do I cancel a gym's subscription", want: "9" }
+      - { q: "gym owner wants to cancel", want: "9" }
+      - { q: "is pricing per seat", want: "10" }
+      - { q: "how are prices set for multiple locations", want: "10" }
+      - { q: "requesting time off for vacations", want: "11" }
+      - { q: "why did we choose Postgres", want: "12" }
+      - { q: "when do we meet about metrics", want: "13" }
+      - { q: "when does a sales rep get paid commission", want: "14" }
+      - { q: "import members", want: "15" }
+      - { q: "importing a list of members from Excel", want: "15" }
+      - { q: "how should support replies sound", want: "16" }
+      - { q: "do vendors need reviewing", want: "17" }
+      - { q: "why keep the app's old name", want: "18" }
+      - { q: "customer is tax exempt", want: "19" }
+      - { q: "how do we hire an engineer", want: "20" }
+      - { q: "interviewing engineers", want: "20" }
+      - { q: "who can post announcements", want: "21" }
+      - { q: "enterprise response time", want: "22" }
+      - { q: "invoicing a nonprofit", want: "19" }
+      - { q: "generating the weekly summary email", want: "21" }
+  - name: other-languages
+    language: German, Spanish, French, Portuguese and Japanese
+    notes:
+      - { id: de-rechnung, title: Doppelte Rechnungen, body: "Die zweite Abbuchung wird am selben Tag erstattet." }
+      - { id: de-urlaub, title: Urlaubsantrag, body: "Zwei Wochen vorher beim Team anmelden." }
+      - { id: de-kuendigung, title: Kündigung, body: "Kunden können zum Ende der Laufzeit kündigen." }
+      - { id: es-facturas, title: Facturas duplicadas, body: "Se devuelve el segundo cobro el mismo día." }
+      - { id: es-precios, title: Precios por sede, body: "Cobrar por usuario castigaba a los gimnasios grandes." }
+      - { id: es-vacaciones, title: Vacaciones, body: "Avisar al equipo con dos semanas de antelación." }
+      - { id: fr-factures, title: Factures en double, body: "Le second paiement est remboursé le jour même." }
+      - { id: fr-conges, title: Demandes de congés, body: "Prévenir l'équipe deux semaines à l'avance." }
+      - { id: fr-remises, title: Remises commerciales, body: "Au-delà de 10 %, la direction des ventes décide." }
+      - { id: pt-reembolso, title: Reembolsos, body: "O segundo pagamento volta no mesmo dia." }
+      - { id: pt-contratacao, title: Contratação, body: "Duas entrevistas e um dia de teste pago." }
+      - { id: ja-refund, title: 返金 ポリシー, body: "二重 請求 は 当日 返金 する。" }
+    questions:
+      - { q: "Rechnung doppelt", want: de-rechnung }
+      - { q: "zweite Abbuchung erstatten", want: de-rechnung }
+      - { q: "Urlaub beantragen", want: de-urlaub }
+      - { q: "Kunde will kündigen", want: de-kuendigung }
+      - { q: "Laufzeit Ende Kündigung", want: de-kuendigung }
+      - { q: "factura duplicada", want: es-facturas }
+      - { q: "segundo cobro", want: es-facturas }
+      - { q: "precio por usuario", want: es-precios }
+      - { q: "pedir vacaciones", want: es-vacaciones }
+      - { q: "facture en double", want: fr-factures }
+      - { q: "demande de congés", want: fr-conges }
+      - { q: "remise de plus de 10 %", want: fr-remises }
+      - { q: "reembolso no mesmo dia", want: pt-reembolso }
+      - { q: "entrevista de contratação", want: pt-contratacao }
+      - { q: "返金", want: ja-refund }
+      - { q: "二重 請求", want: ja-refund }

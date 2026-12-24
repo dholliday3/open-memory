@@ -23,6 +23,7 @@ import { gitCommit, type ModelInfo, markdown, type Report, writeReport } from ".
 import { leakScenarios, orgbenchScenarios, runQa, runScenarioSuite } from "./run.js";
 import { formatResult, runScenario } from "./runner.js";
 import { ScenarioError } from "./scenario.js";
+import { loadSearchSets, runSearchQuality, type SearchScore, searchTable } from "./search-quality.js";
 import { STORAGES, type StorageName, storageConfig } from "./storages.js";
 import {
   EXTRACT_SYSTEM,
@@ -35,12 +36,16 @@ import {
 
 const USAGE = `usage:
   open-memory-bench scenarios [dir]
+  open-memory-bench search
   open-memory-bench run <suite> [options]
   open-memory-bench gate <report.json>... [--baseline <dir>] [--require <suites>]
 
 gate: checks reports against docs/evaluation.md section 8. Every scenario passes with 0 violations on
 every storage; a QA report has a complete pass and, against the report in --baseline with the same
 suite and config, no score worse beyond its 95% interval; every suite in --require has a report.
+
+search: asks the fixed questions in packages/bench/search/questions.yaml of every storage (Postgres when
+DATABASE_URL is set) and prints how often the right note came back, and how high. Free.
 
 suites without a model (free): scenarios, leak, orgbench
   --storage <list>          memory,files,postgres (default: all three when DATABASE_URL is set, else memory,files)
@@ -111,6 +116,24 @@ async function scenariosCommand(dir: string | undefined): Promise<number> {
   }
   console.log(`\nviolations: stored ${stored}, recalled ${recalled}; failed scenarios: ${failed}`);
   return failed > 0 ? 1 : 0;
+}
+
+async function searchCommand(world: RunEnvironment): Promise<number> {
+  const databaseUrl = world.env.DATABASE_URL;
+  const sets = await loadSearchSets();
+  const rows: Array<SearchScore & { storage: string }> = [];
+  for (const name of STORAGES.filter((s) => s !== "postgres" || databaseUrl)) {
+    const config = storageConfig(name, databaseUrl ? { databaseUrl } : {});
+    try {
+      for (const set of sets) rows.push({ storage: name, ...(await runSearchQuality(set, config.make)) });
+    } finally {
+      await config.end();
+    }
+  }
+  world.log(searchTable(rows));
+  for (const r of rows)
+    if (r.missed.length > 0) world.log(`\nmissed (${r.set}, ${r.storage}): ${r.missed.join("; ")}`);
+  return 0;
 }
 
 const OPTIONS = {
@@ -550,6 +573,7 @@ export async function main(argv: string[], world?: Partial<RunEnvironment>): Pro
   const [command, ...rest] = argv;
   try {
     if (command === "scenarios") return await scenariosCommand(rest[0]);
+    if (command === "search") return await searchCommand(env);
     if (command === "run") return await runCommand(rest, env);
     if (command === "gate") return await gateCommand(rest, env);
     console.error(USAGE);
