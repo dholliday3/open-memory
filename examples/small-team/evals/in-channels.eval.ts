@@ -10,7 +10,7 @@ export default defineEval({
     t.check(plain.reply, includes('"written":true'));
 
     await ana.send("save: Explain simply | Explain things simply to me. | in channels", { headers });
-    const asked = ana.requireInteraction({ prompt: /where others see my reply/ });
+    const asked = ana.requireInteraction({ prompt: /^"Explain simply: Explain things simply to me/ });
     const saved = await ana.respond([{ interactionId: asked.interactionId, optionId: "approve" }], {
       headers,
     });
