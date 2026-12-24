@@ -493,7 +493,8 @@ describe("team tier: approval can't widen past the sources", () => {
       change: "fact",
       sources: [{ uri: "doc:public/pricing" }],
     });
-    expect(fact.note.origin).toEqual(["channel:C-deal", "user:riley@example.com"]);
+    // The title is kept, so the new fact still rests on what the old one cited too.
+    expect(fact.note.origin).toEqual(['all:["channel:C-deal","public"]', "user:riley@example.com"]);
     expect(
       await refusal(memory.propose({ principal: riley, noteId: fact.note.id, scope: "department:sales" })),
     ).toBe("audience_too_wide");

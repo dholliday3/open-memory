@@ -34,7 +34,7 @@ timeline:
     expect: { includes: [edited-there], excludes: [made-there] }
   - in: pricing
     from: ana
-    edit: { note: edited-there, body: "Answer me in bullet points, Acme's $40 floor first." }
+    edit: { note: edited-there, body: "Answer me in bullet points, Acme's $40 floor first.", in_channels: true }
 probes:
   - in: general
     from: ana

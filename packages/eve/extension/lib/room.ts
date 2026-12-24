@@ -65,8 +65,11 @@ export function principalOf(
 ): Principal | undefined {
   if (!caller) return undefined;
   if (options.principal) return options.principal(caller);
-  if (caller.principalType !== "user" || str(caller.attributes.author_type) === "bot") {
-    const app = options.app?.(caller);
+  const bot = str(caller.attributes.author_type) === "bot";
+  if (caller.principalType !== "user" || bot) {
+    // An anonymous visitor isn't a run either, whatever the option would say.
+    const run = bot || caller.principalType === "runtime" || caller.principalType === "service";
+    const app = run ? options.app?.(caller) : undefined;
     return app ? appPrincipal(app) : undefined;
   }
   const id = str(caller.attributes.user_id) ?? caller.principalId;
@@ -84,8 +87,8 @@ export function principalOf(
  * - no space, on a web channel, is a web chat with the caller;
  * - anything else is undefined, and nothing is recalled or written.
  *
- * A run with no person (`apps`) posts to whoever is in the space, so a DM is a channel whose members are looked up
- * too. With no space, from a schedule or a web channel, nobody is there and its reply goes nowhere.
+ * A run with no person (`apps`) posts to whoever is in the space. In a DM that's looked up as a channel's members are,
+ * but a DM keeps no notes of its own. With no space, from a schedule or a web channel, nobody is there and its reply goes nowhere.
  */
 export function roomOf(
   principal: Principal,
@@ -95,7 +98,12 @@ export function roomOf(
   const space = conversation?.space;
   const app = principal.kind === "app";
   if (space) {
-    if (space.type === "direct" && app) return { kind: "channel", id: space.id, visibility: "private" };
+    if (space.type === "direct" && app)
+      return {
+        kind: "scheduled",
+        owner: principal,
+        destination: { kind: "channel", id: space.id, visibility: "private" },
+      };
     if (space.type === "direct") return { kind: "dm", principal };
     if (space.type === "shared")
       return {

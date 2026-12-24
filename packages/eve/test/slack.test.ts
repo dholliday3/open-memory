@@ -7,7 +7,7 @@ import {
   slackFindings,
   slackMembers,
 } from "../extension/lib/runtime.js";
-import { SLACK_TIMEOUT_MS } from "../extension/lib/slack.js";
+import { MEMBERS_TIMEOUT_MS, SLACK_TIMEOUT_MS } from "../extension/lib/slack.js";
 import { caller, fakeSlack, people, slackUsers } from "./fakes.js";
 
 const room = (id: string) => ({ kind: "channel" as const, id, visibility: "private" as const });
@@ -214,7 +214,72 @@ describe("slackMembers", () => {
           // biome-ignore lint/suspicious/noExplicitAny: a directory that gets it wrong
         }) as any,
     })(room("slack:T0ACME:C0MIX"));
-    expect(members?.map((m) => m.kind)).toEqual(["outside", "outside", "outside"]);
+    // Someone the directory says has left still reads the channel until Slack closes their account.
+    expect(members?.map((m) => m.kind)).toEqual(["outside", "outside", "outside", "outside"]);
+    expect(members?.[3]?.principal.email).toBe("U0D@slack.invalid");
+  });
+
+  it("doesn't take someone from another company for a colleague whose email they show", async () => {
+    const posing = { id: "U0EVIL", team_id: "T0OTHER", profile: { email: "ana@acme.test" } };
+    const slack = fakeSlack({ channels: { C0MIX: ["U0BOB", "U0EVIL"] }, users: [...slackUsers, posing] });
+    const members = await slackMembers({ token: "x", fetch: slack.fetch, botUserId: "U0AGENT" })(
+      room("slack:T0ACME:C0MIX"),
+    );
+    expect(members?.map((m) => [m.principal.email, m.kind])).toEqual([
+      ["bob@acme.test", "member"],
+      ["U0EVIL@slack.invalid", "outside"],
+    ]);
+  });
+
+  it("stops on a page cursor that comes back, instead of asking forever", async () => {
+    const page = { ok: true, members: ["U0ANA"], response_metadata: { next_cursor: "again" } };
+    const looping: typeof fetch = async () => new Response(JSON.stringify(page));
+    const members = slackMembers({ token: "x", fetch: looping, botUserId: "U0AGENT" });
+    await expect(members(room("slack:T0ACME:C0X"))).rejects.toThrow(/same page cursor/);
+  });
+
+  describe("with a slow answer", () => {
+    /** Runs `work` on a fake clock: how it ended and how long that took. */
+    async function timed(work: () => unknown) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const started = Date.now();
+        let ended: string | undefined;
+        void Promise.resolve(work()).then(
+          () => {
+            ended = "answered";
+          },
+          (error: unknown) => {
+            ended = String(error);
+          },
+        );
+        while (ended === undefined && Date.now() - started < 120_000) await vi.advanceTimersByTimeAsync(500);
+        return { ended, ms: Date.now() - started };
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    it("asks Slack when the directory doesn't answer", async () => {
+      const slack = fakeSlack({ channels: { C0TWO: ["U0ANA", "U0BOB"] }, users: slackUsers });
+      const directory = () => new Promise<never>(() => {});
+      const members = slackMembers({ token: "x", fetch: slack.fetch, botUserId: "U0AGENT", directory });
+      const r = await timed(() => members(room("slack:T0ACME:C0TWO")));
+      expect(r.ended).toBe("answered");
+      expect(r.ms).toBeLessThanOrEqual(SLACK_TIMEOUT_MS + 500);
+    });
+
+    it("gives up on a big channel after MEMBERS_TIMEOUT_MS in all, not per person", async () => {
+      const slack = fakeSlack({ ...big().tables, denied: ["users.list"] });
+      const slow: typeof fetch = async (url, init) => {
+        if (String(url).endsWith("users.info")) await new Promise((r) => setTimeout(r, 4_000));
+        return slack.fetch(url, init);
+      };
+      const members = slackMembers({ token: "x", fetch: slow, botUserId: "U0AGENT" });
+      const r = await timed(() => members(room("slack:T0ACME:C0BIG")));
+      expect(r.ended).toMatch(/took longer than/);
+      expect(r.ms).toBeLessThanOrEqual(MEMBERS_TIMEOUT_MS + SLACK_TIMEOUT_MS);
+    });
   });
 
   it("waits and tries again once when Slack says to slow down, unless the wait is too long", async () => {
@@ -287,6 +352,15 @@ describe("slackChannels", () => {
     tables.channels.C0DEALS = [];
     expect(await channelsOf(ana)).toEqual(["slack:T0ACME:G0THREE"]);
     expect(slack.calls.filter((c) => c.method === "users.lookupByEmail")).toHaveLength(1);
+  });
+
+  it("asks again who an email belongs to once a profile would have expired", async () => {
+    const users = [{ id: "U0OLD", team_id: "T0ACME", profile: { email: "ana@acme.test" } }];
+    const slack = fakeSlack({ channels: { C0HR: ["U0OLD"], C0NEW: ["U0NEW"] }, users });
+    const channelsOf = slackChannels({ token: "x", fetch: slack.fetch, cacheMs: 0 });
+    expect(await channelsOf(ana)).toEqual(["slack:T0ACME:C0HR"]);
+    users[0] = { id: "U0NEW", team_id: "T0ACME", profile: { email: "ana@acme.test" } };
+    expect(await channelsOf(ana)).toEqual(["slack:T0ACME:C0NEW"]);
   });
 
   it("uses people for the Slack id, so no lookup is needed", async () => {

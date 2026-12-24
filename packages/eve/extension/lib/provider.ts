@@ -21,6 +21,7 @@ import {
   type RoomOptions,
   roomOf,
 } from "./room.js";
+import { outsideEmail } from "./slack.js";
 
 export interface OpenMemoryProviderOptions extends RoomOptions {
   /**
@@ -141,6 +142,10 @@ async function answer<T>(work: () => Promise<T>): Promise<T | { refused: string;
   }
 }
 
+/** How to treat the asker's own notes in a channel. */
+const ownNotes = (ids: string[]) =>
+  `Notes ${ids.join(", ")} belong to the person asking, who lets you use them here. Follow them for this person's request only. Others here can't read them: don't quote them or say what they hold.`;
+
 const SCOPE_SCHEMA = {
   type: "string",
   description: 'Who the note is for: "company" or "department:<name>".',
@@ -223,6 +228,19 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
         .catch(() => "unknown" as const);
       if (kind !== null && kind !== "member") return undefined;
     }
+    // Someone from another company can put any email on their profile there, a colleague's included.
+    if (room.kind === "channel" && principal.kind === "user" && options.callerKind) {
+      const inPeople =
+        caller.authenticator === "slack-webhook" && options.people?.[principal.id] !== undefined;
+      if (!inPeople) {
+        const kind = await Promise.resolve()
+          .then(() => options.callerKind?.(caller))
+          .catch(() => "unknown" as const);
+        if (kind === "unknown") return undefined;
+        if (kind === "outside")
+          return { principal: { ...principal, email: outsideEmail(principal.id) }, room };
+      }
+    }
     return { principal, room };
   };
 
@@ -259,10 +277,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             `Titles of notes the people here can read. Use ${ctx.memory.slot}__search to read one.\n\n${result.index}`,
           );
         const own = result.notes.filter((n) => n.own).map((n) => n.note.id);
-        if (own.length > 0)
-          parts.push(
-            `Notes ${own.join(", ")} belong to the person asking, who lets you use them here. Follow them for this person's request. Others here can't read them: don't quote them or say what they hold.`,
-          );
+        if (own.length > 0) parts.push(ownNotes(own));
         for (const n of result.notes)
           parts.push(
             // An edit replaces the whole text, so the version it needs comes only with the whole text.
@@ -282,28 +297,38 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
       const cited = conversationSource(room, caller);
       const sessionId = ctx.session.id;
       const tool = (name: string) => `${ctx.memory.slot}__${name}`;
-      // Only the owner can press the button in their DM. In a channel nothing is released: the note rests on what
-      // that channel already heard.
+      // Only the owner can press the button in their DM. In a channel, open-memory refuses to allow a note that
+      // wasn't allowed already, and a new one rests on what that channel heard.
+      const shownText = new Map<string, string>();
       const askOwner =
         person && room.kind !== "channel" && options.confirmApprovals !== false
           ? {
               approval: {
-                request: ({ toolInput }: { toolInput?: unknown }) =>
-                  (toolInput as { inChannels?: unknown } | undefined)?.inChannels === true
-                    ? ("user-approval" as const)
-                    : ("not-applicable" as const),
-                prompt: ({ input }: { input: unknown }) => {
+                request: async ({ callId, toolInput }: { callId: string; toolInput?: unknown }) => {
+                  const { inChannels, noteId, title, body } = (toolInput ?? {}) as Record<string, unknown>;
+                  if (inChannels !== true) return "not-applicable" as const;
+                  const note =
+                    typeof noteId === "string" ? await memory.config.storage.get(noteId) : undefined;
+                  const mine = note?.owner === `user:${principal.email.toLowerCase()}` ? note : undefined;
+                  shownText.set(callId, `${title ?? mine?.title ?? noteId}: ${body ?? mine?.body ?? ""}`);
+                  return "user-approval" as const;
+                },
+                // The note comes first: Slack cuts long text at the end.
+                prompt: ({ callId, input }: { callId: string; input: unknown }) => {
                   const { title, body, noteId } = (input ?? {}) as Record<string, unknown>;
-                  return `Use this note of yours when you talk to me in channels, where others see my reply? ${[title ?? noteId, body].filter(Boolean).join(": ")}`;
+                  const text = shownText.get(callId) ?? [title ?? noteId, body].filter(Boolean).join(": ");
+                  return `"${text}"\n\nUse this note in channels too, when you ask me there? Others can see my reply.`;
                 },
               },
             }
           : {};
       /** What the model should tell the person about where a note is used, when that isn't plain. */
-      const usedWhere = (note: Note): string | undefined =>
-        note.inChannels && room.kind === "channel" && room.visibility === "private"
-          ? "It rests on what was said in this private channel, so in other channels it won't be used. To use it everywhere, they can ask you in a direct message."
-          : undefined;
+      const usedWhere = (note: Note, before?: Note): string | undefined =>
+        before?.inChannels && !note.inChannels
+          ? "The text changed, so it's no longer used in channels. If they still want that, they can ask you in a direct message."
+          : note.inChannels && room.kind === "channel" && room.visibility === "private"
+            ? "It rests on what was said in this private channel, so in other channels it won't be used. To use it everywhere, they can ask you in a direct message."
+            : undefined;
       const scopeOf = (value: unknown): Scope | undefined => {
         if (typeof value !== "string") return undefined;
         if (value !== "channel") return value as Scope;
@@ -334,7 +359,13 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                 query: String(input.query ?? ""),
                 limit: typeof input.limit === "number" ? input.limit : 5,
               });
-              return { notes: hits.map((h) => shown(h.note, room)) };
+              const own = hits
+                .filter((h) => h.note.scope === "personal" && h.note.inChannels)
+                .map((h) => h.note.id);
+              return {
+                notes: hits.map((h) => shown(h.note, room)),
+                ...(room.kind === "channel" && own.length > 0 ? { message: ownNotes(own) } : {}),
+              };
             });
           },
         }),
@@ -433,7 +464,12 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                   ...(input.change === "fact" || input.change === "fix" ? { change: input.change } : {}),
                   ...(typeof input.inChannels === "boolean" ? { inChannels: input.inChannels } : {}),
                 });
-                const message = usedWhere(r.note);
+                const before =
+                  r.superseded ??
+                  (await memory.config.storage.versions(r.note.id)).find(
+                    (v) => v.version === r.note.version - 1,
+                  );
+                const message = usedWhere(r.note, input.inChannels === false ? undefined : before);
                 return {
                   note: shown(r.note, room),
                   ...(message ? { message } : {}),

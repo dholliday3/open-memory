@@ -1,5 +1,5 @@
 import { channelScope } from "./note.js";
-import type { ResolvedOptions } from "./options.js";
+import { namesApp, type ResolvedOptions } from "./options.js";
 import type { AudienceToken, Principal, Room, RoomMember, Scope } from "./types.js";
 
 /** The token naming one person. Emails compare case-insensitively. */
@@ -35,6 +35,7 @@ export class Access {
 
   /** The principal's groups. A resolver that fails or answers nonsense gives no groups: narrower, never wider. */
   groupsOf(p: Principal): Promise<string[]> {
+    if (namesApp(p.email)) return Promise.resolve([]);
     const key = `${p.kind}:${p.id}:${p.email.toLowerCase()}`;
     let found = this.groupCache.get(key);
     if (!found) {
@@ -82,6 +83,8 @@ export class Access {
   }
 
   async tokensOf(p: Principal): Promise<Set<AudienceToken>> {
+    // A run the app didn't list, misspelled or made up, holds nothing.
+    if (namesApp(p.email) && !this.config.appOf(p)) return new Set();
     const base = await this.baseTokensOf(p);
     const here = this.present.get(p.email.toLowerCase());
     return here ? new Set([...base, ...here]) : base;
@@ -270,7 +273,7 @@ export class Access {
   }
 
   /** Who could read what was said in a room: the audience a conversation source gets. */
-  async roomAudience(room: Room, caller: Principal): Promise<AudienceToken[] | "unknown"> {
+  async roomAudience(room: Room, caller: Principal, speaking = true): Promise<AudienceToken[] | "unknown"> {
     const person = (p: Principal): AudienceToken[] | "unknown" => {
       const app = this.config.appOf(p);
       if (!app) return [userToken(p.email)];
@@ -283,19 +286,37 @@ export class Access {
       case "dm":
       case "web":
         return person(room.principal);
-      case "scheduled":
-        return person(room.owner);
+      case "scheduled": {
+        const own = person(room.owner);
+        if (room.destination?.kind !== "channel") return own;
+        // A run that posts in a channel also reads that channel's notes, so what it says may rest on them.
+        const there = await this.roomAudience(room.destination, room.owner, false);
+        if (own === "unknown" || this.config.appOf(room.owner)) return there;
+        return there.includes("public") ? own : there;
+      }
       case "channel": {
-        await this.enterChannel(room, caller, true);
+        await this.enterChannel(room, caller, speaking);
         const token = channelScope(room.id);
         const me = userToken(caller.email);
+        if (this.config.appOf(caller)) {
+          // Whoever joins later didn't hear what the run read elsewhere, so they must be able to read that too.
+          const read = person(caller);
+          const here = room.visibility === "public" ? ["public", token] : [token];
+          return read === "unknown" ? here : this.meet(here, read);
+        }
         if (room.visibility === "public")
           return (await this.tokensOf(caller)).has("public") ? ["public", token] : ["public", token, me];
         // The caller read it, and keeps that after leaving the channel.
-        const inIt = !this.config.appOf(caller) && this.present.get(caller.email.toLowerCase())?.has(token);
+        const inIt = this.present.get(caller.email.toLowerCase())?.has(token);
         return inIt ? [token, me] : [token];
       }
     }
+  }
+
+  /** The people in a private channel now, by their tokens: who heard what was said there. */
+  async heardBy(room: Room): Promise<AudienceToken[]> {
+    if (room.kind !== "channel" || room.visibility === "public") return [];
+    return ((await this.membersOf(room)) ?? []).map((m) => userToken(m.principal.email));
   }
 
   /** Looks up who is in a channel, gives each its token, and the caller too when they can read it. */
@@ -385,7 +406,7 @@ const impliedBy = (parts: readonly AudienceToken[], x: AudienceToken) =>
   parts.includes(x) || (x === "public" && parts.some((p) => p.startsWith("group:memory:")));
 
 /** Whether a reader with these tokens holds `t`: every part of an all-of token. */
-const holds = (reader: ReadonlySet<AudienceToken>, t: AudienceToken) =>
+export const holds = (reader: ReadonlySet<AudienceToken>, t: AudienceToken) =>
   atomsOf(t).every((x) => reader.has(x));
 
 function normalizeAtom(t: AudienceToken): AudienceToken {
@@ -412,7 +433,8 @@ export function roomKey(room: Room): string {
     case "web":
       return `web:${room.principal.email.toLowerCase()}`;
     case "channel":
-      return `channel:${room.id}`;
+      // A room id can't look like a thread of another room.
+      return `channel:${room.id.replace(/[%/]/g, encodeURIComponent)}`;
     case "scheduled":
       return `scheduled:${room.owner.email.toLowerCase()}${room.destination ? `>${roomKey(room.destination)}` : ""}`;
   }

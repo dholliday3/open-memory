@@ -18,9 +18,7 @@ export interface DirectoryPerson {
    * notes, so this decides what is recalled in every channel they're in: anything else counts as outside.
    */
   kind: RoomMember["kind"];
-  /** A bot of this workspace. */
-  bot?: boolean | undefined;
-  /** Left the company, or deactivated: not a reader. */
+  /** Left the company. Counts as outside for as long as Slack still lists them in a channel. */
   deleted?: boolean | undefined;
 }
 
@@ -82,6 +80,11 @@ const LOOKUPS_AT_ONCE = 8;
  */
 const LIST_ABOVE = LOOKUPS_AT_ONCE;
 const LIST_PAGES = 5;
+/**
+ * unmeasured: how long finding out who is in a channel may take in all, before its members count as unknown. eve
+ * waits for recall before the model answers. Whoever was looked up is kept, so the next turn gets further.
+ */
+export const MEMBERS_TIMEOUT_MS = 10_000;
 /** Where Slack profiles are shared, kept with the idempotency keys. */
 const USERS_KEY = "open-memory:cache:slack-users";
 
@@ -131,10 +134,42 @@ export class SlackApi {
   }
 }
 
+/** How long a profile is kept. */
+const CACHE_MS = 10 * 60_000;
+
+/** The email of someone from outside: their Slack id, never the address on their own company's profile. */
+export const outsideEmail = (id: string): string => `${id}@slack.invalid`;
+
+/** `work`, or an error once `ms` have passed. */
+async function inTime<T>(ms: number, what: string, work: Promise<T> | T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms} ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Pages through a Slack list. A cursor that comes back again would never end, so it's an error. */
+async function pages(read: (cursor: Record<string, string>) => Promise<string | undefined>): Promise<void> {
+  const seen = new Set<string>();
+  let cursor = await read({});
+  while (cursor) {
+    if (seen.has(cursor)) throw new Error("Slack sent the same page cursor twice");
+    seen.add(cursor);
+    cursor = await read({ cursor });
+  }
+}
+
 /** Slack users looked up with `users.info`, cached, and sorted into members, guests and outsiders. */
 function slackDirectory(options: SlackOptions) {
   const api = new SlackApi(options);
-  const ttl = options.cacheMs ?? 10 * 60_000;
+  const ttl = options.cacheMs ?? CACHE_MS;
   type Profiles = Record<string, { at: number; user: SlackUser }>;
   const users: Profiles = {};
   const fresh = (hit: Profiles[string] | undefined) => hit !== undefined && Date.now() - hit.at < ttl;
@@ -157,10 +192,10 @@ function slackDirectory(options: SlackOptions) {
     keepUser(id, (await api.call<{ user: SlackUser }>("users.info", { user: id })).user);
 
   /** Reads the workspace's people a page at a time. A failure only means the rest are looked up one by one. */
-  const listUsers = async (missing: () => string[]): Promise<void> => {
+  const listUsers = async (missing: () => string[], deadline: number): Promise<void> => {
     let cursor = "";
     try {
-      for (let page = 0; page < LIST_PAGES && missing().length > 0; page++) {
+      for (let page = 0; page < LIST_PAGES && missing().length > 0 && Date.now() < deadline; page++) {
         const r = await api.call<{ members: SlackUser[]; response_metadata?: { next_cursor?: string } }>(
           "users.list",
           { limit: "1000", ...(cursor ? { cursor } : {}) },
@@ -177,17 +212,19 @@ function slackDirectory(options: SlackOptions) {
   };
 
   /** The profiles of these users, in order, from the cache where it's fresh. */
-  const usersInfo = async (ids: readonly string[]): Promise<SlackUser[]> => {
+  const usersInfo = async (ids: readonly string[], deadline: number): Promise<SlackUser[]> => {
     const missing = () => ids.filter((id) => !fresh(users[id]));
     if (missing().length > 0) await readStore();
     const cold = missing().length;
-    if (cold > LIST_ABOVE) await listUsers(missing);
+    if (cold > LIST_ABOVE) await listUsers(missing, deadline);
     const queue = missing();
     if (cold > 0) {
       const errors: unknown[] = [];
       const worker = async () => {
         for (let id = queue.shift(); id !== undefined && errors.length === 0; id = queue.shift())
-          await lookUp(id).catch((error: unknown) => errors.push(error));
+          if (Date.now() > deadline)
+            errors.push(new Error(`Slack took longer than ${MEMBERS_TIMEOUT_MS} ms to say who everyone is`));
+          else await lookUp(id).catch((error: unknown) => errors.push(error));
       };
       // One failure stops the rest, and nothing is still running when this returns.
       await Promise.all(Array.from({ length: LOOKUPS_AT_ONCE }, worker));
@@ -201,31 +238,43 @@ function slackDirectory(options: SlackOptions) {
 
   const emailOf = (id: string, email: string | undefined) => options.people?.[id]?.email ?? email;
 
+  /** Someone as open-memory counts them, and whether to leave them out: a bot of this workspace, or a closed account. */
+  interface Reader {
+    email: string;
+    kind: RoomMember["kind"];
+    bot?: boolean;
+    closed?: boolean;
+  }
+  /** An email on another company's profile proves nothing here, so nobody outside is known by theirs. */
+  const outsider = (id: string): Reader => ({ email: outsideEmail(id), kind: "outside" });
+
   /** How a user counts in `team`. An unknown workspace or a missing email is outside. */
-  const fromSlack = (user: SlackUser, team: string): DirectoryPerson => {
+  const fromSlack = (user: SlackUser, team: string): Reader => {
     const email = emailOf(user.id, user.profile?.email);
     const outside =
       user.is_stranger === true || user.team_id === undefined || user.team_id !== team || email === undefined;
-    const kind: RoomMember["kind"] = outside
-      ? "outside"
-      : user.is_restricted || user.is_ultra_restricted
-        ? "guest"
-        : "member";
-    return { email, kind, bot: user.is_bot === true && user.team_id === team, deleted: user.deleted };
+    const flags = { bot: user.is_bot === true && user.team_id === team, closed: user.deleted === true };
+    if (outside) return { ...outsider(user.id), ...flags };
+    return { email, kind: user.is_restricted || user.is_ultra_restricted ? "guest" : "member", ...flags };
   };
 
-  const fromDirectory = (id: string, p: DirectoryPerson): DirectoryPerson => {
+  const fromDirectory = (id: string, p: DirectoryPerson): Reader => {
     const email = emailOf(id, p.email);
-    const known = email !== undefined && (p.kind === "member" || p.kind === "guest");
-    return { ...p, email, kind: known ? p.kind : "outside" };
+    // Only Slack can say an account is closed: until then someone who left still reads the channel.
+    if (email === undefined || p.deleted || (p.kind !== "member" && p.kind !== "guest")) return outsider(id);
+    return { email, kind: p.kind };
   };
 
   /** Who these users are, in order: from the app's own directory where it knows them, otherwise from Slack. */
-  const lookUpPeople = async (ids: readonly string[], team: string): Promise<DirectoryPerson[]> => {
-    const own = new Map<string, DirectoryPerson>();
+  const lookUpPeople = async (
+    ids: readonly string[],
+    team: string,
+    deadline = Date.now() + MEMBERS_TIMEOUT_MS,
+  ): Promise<Reader[]> => {
+    const own = new Map<string, Reader>();
     if (options.directory && ids.length > 0)
       try {
-        const found = await options.directory(ids, team);
+        const found = await inTime(SLACK_TIMEOUT_MS, "the directory", options.directory(ids, team));
         for (const id of ids) {
           const p = Object.hasOwn(found, id) ? found[id] : undefined;
           if (p) own.set(id, fromDirectory(id, p));
@@ -236,8 +285,8 @@ function slackDirectory(options: SlackOptions) {
         });
       }
     const rest = ids.filter((id) => !own.has(id));
-    for (const user of await usersInfo(rest)) own.set(user.id, fromSlack(user, team));
-    return ids.map((id) => own.get(id) as DirectoryPerson);
+    for (const user of await usersInfo(rest, deadline)) own.set(user.id, fromSlack(user, team));
+    return ids.map((id) => own.get(id) as Reader);
   };
 
   return { api, lookUpPeople };
@@ -271,24 +320,25 @@ export function slackMembers(options: SlackOptions): MembersResolver {
     const m = /^slack:([A-Z0-9]+):([CGD][A-Z0-9]+)$/.exec(room.id);
     if (!m) return undefined;
     const [, team, channel] = m as unknown as [string, string, string];
+    const deadline = Date.now() + MEMBERS_TIMEOUT_MS;
     const ids: string[] = [];
-    let cursor = "";
-    do {
+    await pages(async (cursor) => {
+      if (Date.now() > deadline) throw new Error(`Slack took longer than ${MEMBERS_TIMEOUT_MS} ms`);
       const page = await api.call<{ members: string[]; response_metadata?: { next_cursor?: string } }>(
         "conversations.members",
-        { channel, limit: "1000", ...(cursor ? { cursor } : {}) },
+        { channel, limit: "1000", ...cursor },
       );
       ids.push(...page.members);
-      cursor = page.response_metadata?.next_cursor ?? "";
-    } while (cursor);
+      return page.response_metadata?.next_cursor;
+    });
     const me = await botId();
     const others = [...new Set(ids)].filter((id) => id !== me);
     const members: RoomMember[] = [];
-    for (const [i, p] of (await lookUpPeople(others, team)).entries()) {
+    for (const [i, p] of (await lookUpPeople(others, team, deadline)).entries()) {
       const id = others[i] as string;
-      if (p.deleted || (p.bot && options.bots !== "outside")) continue;
+      if (p.closed || (p.bot && options.bots !== "outside")) continue;
       const kind = p.bot ? "outside" : p.kind;
-      members.push({ principal: { id, email: p.email ?? `${id}@slack.invalid`, kind: "user" }, kind });
+      members.push({ principal: { id, email: p.bot ? outsideEmail(id) : p.email, kind: "user" }, kind });
     }
     return members;
   };
@@ -300,19 +350,25 @@ export function slackMembers(options: SlackOptions): MembersResolver {
  * by email, in `people` or with `users.lookupByEmail`.
  */
 export function slackChannels(
-  options: Pick<SlackOptions, "token" | "people" | "apiUrl" | "fetch">,
+  options: Pick<SlackOptions, "token" | "people" | "apiUrl" | "fetch" | "cacheMs"> & {
+    /** The workspace id (`T…`), as eve names it in a channel's space id. Default: the token's own workspace. */
+    teamId?: string;
+  },
 ): ChannelsResolver {
   const api = new SlackApi(options);
-  const ids = new Map(Object.entries(options.people ?? {}).map(([id, p]) => [p.email.toLowerCase(), id]));
-  let team: string | undefined;
+  const known = new Map(Object.entries(options.people ?? {}).map(([id, p]) => [p.email.toLowerCase(), id]));
+  /** Slack ids by email, for as long as a profile is kept: an email can pass to someone else. */
+  const found = new Map<string, { at: number; id: string }>();
+  const ttl = options.cacheMs ?? CACHE_MS;
+  let team = options.teamId;
   /** Group DMs need a scope of their own (`mpim:read`), which many bots don't have. */
   let types = "public_channel,private_channel,mpim";
 
-  const page = async (user: string, cursor: string) => {
+  const page = async (user: string, cursor: Record<string, string>) => {
     const call = () =>
       api.call<{ channels: Array<{ id: string }>; response_metadata?: { next_cursor?: string } }>(
         "users.conversations",
-        { user, types, limit: "999", ...(cursor ? { cursor } : {}) },
+        { user, types, limit: "999", ...cursor },
       );
     try {
       return await call();
@@ -325,27 +381,28 @@ export function slackChannels(
 
   return async (principal) => {
     const email = principal.email.toLowerCase();
-    let user = ids.get(email);
+    const hit = found.get(email);
+    let user = known.get(email) ?? (hit && Date.now() - hit.at < ttl ? hit.id : undefined);
     if (user === undefined) {
-      const found = await api
+      const answer = await api
         .call<{ user: { id: string } }>("users.lookupByEmail", { email })
         .catch((error: unknown) => {
           // Someone who isn't in Slack, such as a person using only the web chat, is in no channel.
           if (String(error).includes("users_not_found")) return undefined;
           throw error;
         });
-      if (!found) return [];
-      user = found.user.id;
-      ids.set(email, user);
+      if (!answer) return [];
+      user = answer.user.id;
+      found.set(email, { at: Date.now(), id: user });
     }
     team ??= (await api.call<{ team_id: string }>("auth.test", {})).team_id;
+    const id = user;
     const rooms: string[] = [];
-    let cursor = "";
-    do {
-      const r = await page(user, cursor);
+    await pages(async (cursor) => {
+      const r = await page(id, cursor);
       rooms.push(...r.channels.map((c) => `slack:${team}:${c.id}`));
-      cursor = r.response_metadata?.next_cursor ?? "";
-    } while (cursor);
+      return r.response_metadata?.next_cursor;
+    });
     return rooms;
   };
 }
@@ -364,8 +421,8 @@ export function slackCallerKind(
     const id = typeof caller.attributes.user_id === "string" ? caller.attributes.user_id : undefined;
     const team = /^slack:([A-Z0-9]+):/.exec(caller.principalId)?.[1];
     if (!id || !team) return "outside";
-    const [person] = (await lookUpPeople([id], team)) as [DirectoryPerson];
-    return person.deleted ? "outside" : person.kind;
+    const [person] = await lookUpPeople([id], team);
+    return !person || person.closed ? "outside" : person.kind;
   };
 }
 

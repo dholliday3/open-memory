@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Access, actorOf, canRead, roomKey, simplify, userToken } from "./access.js";
+import { Access, actorOf, atomsOf, canRead, holds, roomKey, simplify, userToken } from "./access.js";
 import { fromRoom } from "./audience.js";
 import { OpenMemoryError, Refusal } from "./errors.js";
 import type {
@@ -334,8 +334,14 @@ export class Operations {
   ): Promise<AudienceAnswer[]> {
     if (sources.length === 0) return [];
     const resolver = this.config.audience ?? fromRoom();
+    // A source system knows people, not runs: it's asked as the person who answers for the run. Whether the run
+    // itself may read what it cites is checked against its own tokens.
+    const app = this.config.appOf(principal);
+    const asker: Principal = app
+      ? { id: this.config.personIdByEmail(app.owner) ?? app.owner, email: app.owner, kind: "agent" }
+      : principal;
     try {
-      const got = await resolver.audienceOf(sources, { principal, room, roomAudience });
+      const got = await resolver.audienceOf(sources, { principal: asker, room, roomAudience });
       return sources.map((_, i) => answerOf(got[i]));
     } catch (error) {
       this.config.logger.warn?.("audience resolver failed", { error: String(error) });
@@ -422,7 +428,9 @@ export class Operations {
       if (requested !== "personal" && room.kind === "channel") {
         const scope = channelScope(room.id);
         // The channel's note is for the channel: a document only named people can open doesn't make one.
-        const audience = (await access.meet(sourceAudience, [scope])).filter((t) => !t.includes("user:"));
+        const audience = (await access.meet(sourceAudience, [scope])).filter(
+          (t) => !atomsOf(t).some((x) => x.startsWith("user:")),
+        );
         if (
           (scope === requested || (await this.holds(principal, access, "notes.write:channel"))) &&
           canRead(audience, await access.readersOf(room, principal))
@@ -683,6 +691,9 @@ export class Operations {
     for (const n of notes) {
       if (!n.inChannels || n.scope !== "personal" || n.owner !== userToken(principal.email)) continue;
       if (!canRead(n.audience, [await access.tokensOf(principal)])) continue;
+      // Whatever else its own readers must hold, such as a group, everyone here must hold too.
+      const besidesOwner = n.audience.map((t) => atomsOf(t).filter((x) => x.toLowerCase() !== n.owner));
+      if (!besidesOwner.some((need) => readers.every((r) => need.every((x) => holds(r, x))))) continue;
       const ceiling = await this.ceiling(access, principal, room, n);
       if (ceiling === null || (ceiling !== "unknown" && canRead(ceiling, readers))) own.add(n.id);
     }
@@ -854,6 +865,20 @@ export class Operations {
       const access = new Access(this.config);
       const old = await this.changeable(access, principal, input.noteId, room);
       this.checkInChannels(input.inChannels, old.scope);
+      if (input.inChannels === true && !old.inChannels && room.kind === "channel")
+        throw new OpenMemoryError(
+          "bad_request",
+          "Only the note's owner, alone with the agent, can allow an existing note in channels. Ask them to do it in a direct message.",
+          ["inChannels"],
+        );
+      // The permission was for the text its owner saw. New text needs it given again.
+      const inChannels =
+        input.inChannels ??
+        (old.inChannels === true &&
+          (input.title === undefined || oneLine(input.title) === old.title) &&
+          (input.body === undefined || input.body === old.body) &&
+          (input.entity === undefined || input.entity === old.entity) &&
+          (input.tags === undefined || input.tags.join("\n") === old.tags.join("\n")));
       if (input.expectedVersion !== undefined && input.expectedVersion !== old.version)
         throw new Refusal(
           "stale_version",
@@ -872,7 +897,10 @@ export class Operations {
       // A source once marked untrusted stays so, however it's cited again.
       const untrusted = new Set(old.sources.filter((s) => s.untrusted).map((s) => s.uri));
       const refs = cited.map((r) => (untrusted.has(r.uri) ? { ...r, untrusted: true } : r));
-      const origin = await this.joinOrigin(access, principal, old, roomAudience);
+      let origin = await this.joinOrigin(access, principal, old, roomAudience);
+      // A changed fact cites its own sources, but any text it keeps still rests on the old ones.
+      if (input.change === "fact" && (input.title === undefined || input.body === undefined))
+        origin = await this.restingOn(access, old, origin);
       const now = this.now();
       if (input.change === "fact") this.requireSources(old.scope, sources);
       // An edit, a fix or a changed fact, keeps the note's readers, so its evidence (and the room it was
@@ -883,8 +911,14 @@ export class Operations {
           "audience_too_wide",
           "This edit cites something whose readers can't be worked out, so it can't go into a note others read. Record it as a new personal note instead.",
         );
+      // What was said in a private channel was heard by the people in it now, so a note read by some of them by
+      // name can still be corrected there.
+      const heard =
+        room.kind === "channel" && fromSources.includes(channelScope(room.id))
+          ? [...fromSources, ...(await access.heardBy(room))]
+          : fromSources;
       for (const t of old.audience)
-        if (!(await access.covers(fromSources, t)))
+        if (!(await access.covers(heard, t)))
           throw new Refusal(
             "audience_too_wide",
             `Not everyone who reads "${old.title}" could read where this edit came from. Make the edit somewhere they all can (a public channel for a company note), or write a personal note.`,
@@ -915,8 +949,8 @@ export class Operations {
         delete fresh.invalidAt;
         delete fresh.supersededBy;
         if (input.entity !== undefined) fresh.entity = input.entity;
-        if (input.inChannels === false) delete fresh.inChannels;
-        else if (input.inChannels) fresh.inChannels = true;
+        if (inChannels) fresh.inChannels = true;
+        else delete fresh.inChannels;
         fresh = await this.hook(fresh, principal, room, access, "edit");
         if (fresh.scope !== old.scope) await this.requireGrant(principal, access, fresh.scope);
         await this.config.storage.create(fresh);
@@ -987,8 +1021,8 @@ export class Operations {
       if (origin === undefined) delete next.origin;
       else next.origin = origin;
       if (input.entity !== undefined) next.entity = input.entity;
-      if (input.inChannels === false) delete next.inChannels;
-      else if (input.inChannels) next.inChannels = true;
+      if (inChannels) next.inChannels = true;
+      else delete next.inChannels;
       next = await this.hook(next, principal, room, access, "edit");
       if (next.scope !== old.scope) await this.requireGrant(principal, access, next.scope);
       if (!(await this.config.storage.update(next, old.version)))
@@ -1026,6 +1060,20 @@ export class Operations {
     if (room.length === 1 && room[0]?.toLowerCase() === userToken(principal.email)) return [...old];
     if (ownWords(note)) return [...room];
     return access.meet(old, room);
+  }
+
+  /** `origin`, held to who could read the documents and other conversations the note cites. */
+  private async restingOn(access: Access, note: Note, origin: Note["origin"]): Promise<Note["origin"]> {
+    let held = origin;
+    for (const s of note.sources) {
+      if (held === undefined || held === "unknown") return held;
+      const a = s.audience;
+      if (!Array.isArray(a) || a.length === 0) return "unknown";
+      // The owner's own DM adds no limit, as in `joinOrigin`.
+      if (s.uri.startsWith("conversation:") && a.length === 1 && a[0]?.toLowerCase() === note.owner) continue;
+      held = await access.meet(held, a);
+    }
+    return held;
   }
 
   /** Closes the pending proposals of a note that was replaced, archived or forgotten. */
@@ -1532,13 +1580,15 @@ export class Operations {
   /**
    * Deletes a note and its history, and the notes it replaced that the caller may also change, so an old
    * version of a forgotten fact doesn't survive. Personal notes: their writer only. Others: the edit grant.
+   * Pass the room to forget a channel's note from that channel; without it, the caller is alone with the agent.
    */
-  async forget(input: { principal: Principal; noteId: string }): Promise<void> {
-    this.checkCall(input?.principal);
+  async forget(input: { principal: Principal; noteId: string; room?: Room }): Promise<void> {
+    this.checkCall(input?.principal, input?.room);
     const { principal } = input;
     return this.run("forget", principal, async () => {
       const access = new Access(this.config);
-      const note = await this.changeable(access, principal, input.noteId, undefined, true);
+      const where: Room = input.room ?? { kind: "dm", principal };
+      const note = await this.changeable(access, principal, input.noteId, where, true);
       const gone = [note];
       const all = await this.config.storage.list();
       for (let i = 0; i < gone.length; i++) {
@@ -1547,10 +1597,7 @@ export class Operations {
           if (
             older.supersededBy === id &&
             !gone.some((g) => g.id === older.id) &&
-            canRead(
-              older.audience,
-              await this.readers(access, principal, { kind: "dm", principal }, [older]),
-            ) &&
+            canRead(older.audience, await this.readers(access, principal, where, [older])) &&
             (await this.mayChange(principal, access, older))
           )
             gone.push(older);

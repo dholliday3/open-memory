@@ -95,7 +95,11 @@ export async function buildMemory(
       ...(own.logger ? { logger: own.logger } : {}),
       ...(slack.botUserId ? { botUserId: slack.botUserId } : {}),
     });
-    options.channelsOf ??= slackChannels({ ...api, people });
+    options.channelsOf ??= slackChannels({
+      ...api,
+      people,
+      ...(slack.teamId ? { teamId: slack.teamId } : {}),
+    });
     if (own.people) options.lint = { onFinding: slackFindings({ ...api, people }), ...own.lint };
   }
 

@@ -104,7 +104,7 @@ slack: {
 },
 ```
 
-Mark guests `kind: "guest"`, or leave them out so Slack is asked: whoever you call a member counts as one who may read company notes. Who is in the channel always comes from Slack. When Slack doesn't answer, the channel gets only its own notes.
+Mark guests `kind: "guest"`, or leave them out so Slack is asked: whoever you call a member counts as one who may read company notes. Who is in the channel always comes from Slack. When Slack doesn't answer, or takes more than ten seconds in all, the channel gets only its own notes for that turn.
 
 **The Slack app.**
 
@@ -168,7 +168,7 @@ export default memory({
 });
 ```
 
-The run then gets recall and the `search`, `write`, `edit` and `propose` tools, for the company's and its channel's notes only, never anyone's personal ones. In a channel, the people there still limit what it recalls.
+Give a tidy that edits company notes no channel, or a public one: from a private channel it can't change them, because it has read that channel's notes. The run gets recall and the `search`, `write`, `edit` and `propose` tools, for the company's and its channel's notes only, never anyone's personal ones. In a channel, the people there still limit what it recalls.
 
 ## 7. Self-hosted or Vercel
 
@@ -192,7 +192,7 @@ In a test workspace, with temporary groups if the team has no departments yet: A
 5. **A press that isn't allowed.** Take `sales-leads` off Ben, redeploy, and have him press Approve on a waiting card. A reply under the card says he needs the grant, and the note stays Ana's. Put the group back afterwards.
 
 6. **A channel's note follows the channel.** In a private test channel, Ana: "Note for this channel: Acme's floor is $40." Ben, in the channel, asks and gets it; in a public channel nobody does. Add someone to the channel, and they get it there and in their DM. Remove them, and it's gone from their DM on the next message.
-7. **A preference that follows someone.** Ana, in her DM: "Explain things simply to me, in channels too." She presses the button to confirm. In a public channel, the agent then explains simply to Ana, and not to Ben. Add a guest to the channel, and it stops using the note there.
+7. **A preference that follows someone.** Ana, in her DM: "Explain things simply to me, in channels too." A button shows her the note; she presses it to confirm. In a public channel, the agent then explains simply to Ana, and not to Ben. Add a guest to the channel, and it stops using the note there.
 
 ## Using it with Prisma or Drizzle
 

@@ -363,3 +363,43 @@ sets:
       - { q: "entrevista de contratação", want: pt-contratacao }
       - { q: "返金", want: ja-refund }
       - { q: "二重 請求", want: ja-refund }
+
+  # Written after a review found that a look-alike word could outrank the word itself. Each note a question wants has
+  # the exact word; the others only share its stem.
+  - name: look-alikes
+    notes:
+      - { id: billing, title: Refund rules, body: "Billing errors are refunded the same day." }
+      - { id: bill-1, title: Bill's desk, body: "Bill sits by the window." }
+      - { id: bill-2, title: Bill's hours, body: "Bill works Monday to Thursday." }
+      - { id: bill-3, title: Bill and the printer, body: "Bill has the spare key." }
+      - { id: bill-4, title: Bill's lunch, body: "Bill is allergic to peanuts." }
+      - { id: bill-5, title: Bill's manager, body: "Bill reports to Ana." }
+      - { id: bill-6, title: Bill on call, body: "Bill covers weekends in March." }
+      - { id: marketing, title: Newsletter, body: "Marketing sends it on Tuesdays." }
+      - { id: market-1, title: Market size, body: "The market is 40,000 gyms." }
+      - { id: market-2, title: Market in Spain, body: "That market opens in May." }
+      - { id: market-3, title: Farmers market, body: "The market is on Saturdays." }
+      - { id: market-4, title: Market report, body: "The market report is due in June." }
+      - { id: market-5, title: Market prices, body: "Market prices went up." }
+      - { id: market-6, title: Market stall, body: "We share a market stall." }
+      - { id: stripe, title: Payment provider, body: "Payouts run through Stripe." }
+      - { id: stripe-1, title: Striped shirts, body: "Staff wear striped shirts." }
+      - { id: stripe-2, title: Striped cones, body: "Striped cones mark the course." }
+      - { id: stripe-3, title: Striped tape, body: "Striped tape marks the mats." }
+      - { id: stripe-4, title: Striped banner, body: "The striped banner is in storage." }
+      - { id: stripe-5, title: Striped bags, body: "Striped bags are for returns." }
+      - { id: cours, title: Horaires, body: "Les cours commencent à 9 h." }
+      - { id: cour-1, title: La cour, body: "La cour est fermée le soir." }
+      - { id: cour-2, title: Clé de la cour, body: "La cour a une seule clé." }
+      - { id: cour-3, title: Travaux dans la cour, body: "La cour sera repavée." }
+      - { id: cour-4, title: Vélos dans la cour, body: "La cour accueille les vélos." }
+      - { id: cour-5, title: Fête dans la cour, body: "La cour est réservée samedi." }
+    questions:
+      - { q: "billing", want: billing }
+      - { q: "who handles billing", want: billing }
+      - { q: "marketing", want: marketing }
+      - { q: "what does marketing send", want: marketing }
+      - { q: "Stripe", want: stripe }
+      - { q: "do we use Stripe", want: stripe }
+      - { q: "cours", want: cours }
+      - { q: "horaire des cours", want: cours }

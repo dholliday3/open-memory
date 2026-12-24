@@ -162,6 +162,23 @@ describe.skipIf(!databaseUrl)("postgres storage", () => {
     }
   });
 
+  it("drops the permission for channels when a version from before it edits the note", async () => {
+    const schema = await freshSchema(db);
+    const s = postgres(db, { schema });
+    const r = await openMemory({ storage: s, people }).write({
+      principal: ana,
+      room: { kind: "dm", principal: ana },
+      title: "Simply",
+      body: "Plain words.",
+      inChannels: true,
+      sources: [{ uri: "conversation:dm:ana@acme.test/m1" }],
+    });
+    if (!r.written) throw new Error("not written");
+    expect((await s.get(r.note.id))?.inChannels).toBe(true);
+    await db.query(`update "${schema}".notes set body = 'On leave in May.', version = 2`);
+    expect((await s.get(r.note.id))?.inChannels).toBeUndefined();
+  });
+
   it("refuses a schema newer than it knows, unless told a rollback is fine", async () => {
     const schema = await freshSchema(db);
     await db.query(`insert into "${schema}".schema_migrations (version, name) values (999, 'future')`);

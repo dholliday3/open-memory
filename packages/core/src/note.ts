@@ -18,7 +18,7 @@ export function departmentOf(scope: Scope): string | undefined {
 
 /** The scope of a channel's own notes, which is also the token of whoever is in it now. */
 export function channelScope(roomId: string): `channel:${string}` {
-  return `channel:${roomId.replace(/\s/g, encodeURIComponent)}`;
+  return `channel:${roomId.replace(/[%\s]/g, encodeURIComponent)}`;
 }
 
 export const isChannelScope = (scope: string): scope is `channel:${string}` => scope.startsWith("channel:");

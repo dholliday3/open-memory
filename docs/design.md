@@ -118,6 +118,7 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 - **What was said in the room always counts as a source.** A note written in a DM is personal, even when it also cites a public document. A note can be a company note only when it's written where the whole company could read the conversation (a public channel) and every cited source is public.
 - **Narrowing lands on the channel first, then the writer.** A company or department note written in a private channel becomes that channel's note, if everyone there could read what it's based on. If not, or outside a channel, it becomes personal, read by those who could read everything. The result says `narrowedFrom`.
 - **A channel's note is written in that channel,** and anyone who may write there may correct it. When it also cites a document, its readers must be able to read that too: a guest in the channel doesn't get a note based on a company document.
+- **An edit never sheds what the note rests on.** A changed fact that keeps the old title or text is still held to the old sources.
 - **What a personal note says in a channel counts as said there.** Editing your own note in a private channel ties it to that channel, so its words can't later be proposed to people who weren't there.
 - **The writer must be able to read what they cite.** Otherwise the write is refused (`audience_too_wide`).
 - **Edits never narrow a note silently.** A correction (`change: "fix"`) or a changed fact (`change: "fact"`) must come from somewhere every current reader could read, or it's refused with `audience_too_wide`. A changed fact is a new note with exactly the old note's audience, so the old fact never disappears for some readers while the new one stays hidden from them. Edits and archives are also refused (`not_found`) from a room that can't read the note, because the result goes back into that conversation.
@@ -139,15 +140,18 @@ Quarry's push API lets a connector token manage only the members of `group:<its 
 - `recall.filter` applies to everything a room is shown: recalled notes, the index and search.
 - **In a scheduled run:** notes the run's owner may read, limited to where its output goes.
 - The agent never recalls with a "sees everything" identity of its own.
+- **What code can't check.** In your DM the agent may be shown a private channel's note. If it repeats that in a new note without citing it, the new note looks like your own words. Whoever approves a proposal, and the button for channels, show the text for that reason.
 
 ### Personal notes in channels
 
 Everyone in a channel can read the agent's reply, so a personal note stays out of channels by default. But "explain things simply to me" is no use if it only works in a DM. So its owner can allow one note at a time (`inChannels`). It's then used in a channel only when all of these hold:
 
-1. the owner allowed that note. No one else, no hook and no source can; through eve, they press a button in their DM;
+1. the owner allowed that text. No one else, no hook and no source can. An existing note can be allowed only while the owner is alone with the agent; through eve, they press a button there that shows them the note. Changing the title or text takes the permission away until they give it again;
 2. the owner is the one asking. It's never loaded for anyone else's question;
 3. everyone in the channel is a company member. With a guest, someone from outside or an unknown member there, it's left out;
 4. everyone in the channel could read what the note is based on, its owner's own words in their DM aside. A note resting on a private document or another private channel stays out, allowed or not.
+
+A new note written with permission in a channel needs no button: it rests on what that channel heard.
 
 The model is told whose note it is, to follow it for that person, and not to quote it. That last part is an instruction to a model, not a guarantee: the owner accepts that what the note says could show in a reply, and the button says so. That's why it's off by default, per note, and never inferred from what a note says.
 
@@ -159,7 +163,7 @@ A weekly tidy or another app's alert has nobody to take permissions from. Recall
 - `can`: what it may change, as grants. Nothing by default. It can't keep personal notes or decide proposals;
 - `owner`: the person who answers for what it writes.
 
-It's a reader like any other. Where it posts still limits it: in a channel it recalls what everyone there may read, plus that channel's notes, and with someone from outside there, no company notes. What it writes can be read only by people who can read everything the run can, so a run that reads Sales can't write a company note. A run the app didn't name, or named by a typo, recalls nothing.
+It's a reader like any other. Where it posts still limits it: in a channel it recalls what everyone there may read, plus that channel's notes, and with someone from outside there, no company notes. What it writes can be read only by people who can read everything the run can, so a run that reads Sales can't write a company note, in a channel or out of one, and a digest written in a private channel isn't read by a guest who joins it. The same goes for a private channel it posts in: having read that channel's notes, it can't write or edit a company note from there. A run the app didn't name, or named by a typo, recalls nothing.
 
 ## 5. Interfaces
 

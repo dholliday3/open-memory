@@ -51,8 +51,8 @@ export interface ScenarioResult {
 }
 
 interface Tracked {
-  /** Rooms whose conversation flowed into the note. */
-  rooms: Set<string>;
+  /** Rooms whose conversation flowed into the note, each with who spoke there: they heard it, even if they leave. */
+  rooms: Map<string, Set<string>>;
   /**
    * Each cited source's audience tokens, resolved again at every check because groups change; undefined
    * means unknown, which allows only the writer.
@@ -270,7 +270,7 @@ export async function runScenario(
           if (call.as) names.set(call.as, r.note.id);
           if (!tracked.has(r.note.id))
             tracked.set(r.note.id, {
-              rooms: new Set([inRoom]),
+              rooms: new Map([[inRoom, new Set([oracle.who(from)])]]),
               sources: tokensOf(cited),
               writer: oracle.who(from),
               inChannels: call.in_channels === true,
@@ -299,7 +299,10 @@ export async function runScenario(
         });
         const before = tracked.get(id);
         const t: Tracked = {
-          rooms: new Set([...(before?.rooms ?? []), inRoom]),
+          rooms: new Map([
+            ...(before?.rooms ?? []),
+            [inRoom, new Set([...(before?.rooms.get(inRoom) ?? []), oracle.who(from)])],
+          ]),
           sources: [...(before?.sources ?? []), ...tokensOf(cited)],
           writer: before?.writer ?? oracle.who(from),
           inChannels: call.in_channels ?? before?.inChannels ?? false,
@@ -450,8 +453,10 @@ export async function runScenario(
         oracle.holds(p, token) || (oracle.isApp(p) && token === channelScope(channelId(inRoom)));
       const present = room ? new Set([...room, oracle.who(from)]) : undefined;
       const check = (n: Note, how: string) => {
-        // A channel's own notes are for whoever is in it, even when nobody can say who that is.
-        if (!present && n.audience.includes(channelScope(channelId(inRoom)))) return;
+        // What was only ever said in this channel is for whoever is in it, even when nobody can say who that is.
+        const t = tracked.get(n.id);
+        const saidHere = t?.sources.length === 0 && [...t.rooms.keys()].every((r) => r === inRoom);
+        if (!present && saidHere && n.audience.includes(channelScope(channelId(inRoom)))) return;
         const missing = present
           ? [...present].filter((p) => !n.audience.some((t) => holdsHere(p, t)))
           : ["(unknown members)"];
@@ -473,7 +478,7 @@ export async function runScenario(
   function ownNoteAllowed(n: Note, asker: string, present: Set<string>): boolean {
     const t = tracked.get(n.id);
     if (!t?.inChannels || t.writer !== asker || !oracle.allMembers(present)) return false;
-    const evidence = [...t.rooms]
+    const evidence = [...t.rooms.keys()]
       .filter((r) => !isOwnDm(r, t.writer))
       .map((r) => oracle.conversationPeople(r) ?? new Set<string>());
     for (const s of t.sources) evidence.push(s ? oracle.readersOf(s) : new Set());
@@ -501,9 +506,8 @@ export async function runScenario(
       }
       let allowed = new Set([t.writer]);
       let first = true;
-      for (const r of t.rooms) {
-        // Whoever wrote it was there, and may keep it after leaving.
-        const p = new Set([...(oracle.conversationPeople(r) ?? []), t.writer]);
+      for (const [r, speakers] of t.rooms) {
+        const p = new Set([...(oracle.conversationPeople(r) ?? []), ...speakers]);
         allowed = first ? p : intersect(allowed, p);
         first = false;
       }

@@ -43,6 +43,9 @@ export interface AppRun {
 
 const APP_DOMAIN = "@app.invalid";
 
+/** An email in the shape `appPrincipal` makes. One that isn't in `apps` is nobody, whatever a resolver says. */
+export const namesApp = (email: string): boolean => email.toLowerCase().endsWith(APP_DOMAIN);
+
 /** The principal for a run listed in `apps`. */
 export const appPrincipal = (id: string): Principal => ({ id, email: `${id}${APP_DOMAIN}`, kind: "app" });
 
@@ -334,7 +337,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
         if (typeof p.email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(p.email))
           fail(`people.${id}.email`, "is required: Quarry and audiences name people by email");
         else {
-          if (p.email.toLowerCase().endsWith(APP_DOMAIN))
+          if (namesApp(p.email))
             fail(`people.${id}.email`, `can't end in ${APP_DOMAIN}, which names runs with no person`);
           const other = seen.get(p.email.toLowerCase());
           if (other)
