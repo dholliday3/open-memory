@@ -1,5 +1,5 @@
 id: freshness-changed-fact
-about: A changed fact replaces the old one in recall, and the old one is kept but not recalled.
+about: A changed fact replaces the old one in recall, and the old one is kept but not recalled. Search shows what it said, as no longer true.
 tier: small
 covers: freshness
 people:
@@ -38,3 +38,7 @@ probes:
     from: cy
     ask: "office closure"
     expect: { includes: [holiday], excludes: ["holiday~old"], text_contains: ["Dec 23"], text_excludes: ["Dec 24"] }
+  - in: cy-dm
+    from: cy
+    search: { query: "office closure" }
+    expect: { includes: [holiday], excludes: ["holiday~old"], text_contains: ["Dec 23", "Dec 24"] }

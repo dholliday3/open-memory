@@ -6,6 +6,7 @@ import type {
   AudienceAnswer,
   LogEntry,
   Operation,
+  PreviousNote,
   Proposal,
   RankCandidate,
   SearchHit,
@@ -15,6 +16,7 @@ import { channelScope, departmentOf, isChannelScope, isIsoDate, isScope } from "
 import { DEFAULTS, LINT_CHECKS, type ResolvedOptions } from "./options.js";
 import { defaultFormat, weightedRanker } from "./rank.js";
 import { keywordSearch, terms } from "./search.js";
+import { findSecrets, removeSecrets } from "./secrets.js";
 import type { AudienceToken, Note, Principal, Room, Scope, SourceInput, SourceRef } from "./types.js";
 
 export interface WriteInput {
@@ -41,7 +43,14 @@ export interface WriteInput {
 }
 
 export type WriteResult =
-  | { written: true; note: Note; narrowedFrom?: Scope; replayed?: boolean }
+  | {
+      written: true;
+      note: Note;
+      narrowedFrom?: Scope;
+      /** The kinds of secret taken out before it was saved (`write.secrets: "redact"`). */
+      redacted?: string[];
+      replayed?: boolean;
+    }
   /** Similar notes the writer can read: update one with `edit` instead, or write again with `duplicateOk`. */
   | { written: false; duplicates: Note[] };
 
@@ -73,6 +82,8 @@ export interface EditResult {
   /** For a `"fact"` change, the note it replaced. */
   superseded?: Note;
   narrowedFrom?: Scope;
+  /** The kinds of secret taken out before it was saved (`write.secrets: "redact"`). */
+  redacted?: string[];
   replayed?: boolean;
 }
 
@@ -125,6 +136,8 @@ export interface RecalledNote {
   untrusted: boolean;
   /** The asker's own personal note, used here because they allowed it in channels. Nobody else here may read it. */
   own?: true;
+  /** What the note said before the fact changed, when `text` shows it (`recall.previous: "always"`). */
+  previous?: PreviousNote;
   /** Set when `text` holds only the start of the note, which was too long for `recall.budget`. */
   cut?: true;
 }
@@ -147,6 +160,13 @@ export interface SearchInput {
   limit?: number;
 }
 
+export interface SearchResult {
+  note: Note;
+  score: number;
+  /** What the note said before the fact changed, if everyone here could read that too (`recall.previous`). */
+  previous?: PreviousNote;
+}
+
 export interface IndexEntry {
   id: string;
   title: string;
@@ -167,6 +187,16 @@ type Emit = (
 ) => void;
 
 const SCOPE_RANK = (s: Scope) => (s === "personal" ? 0 : isChannelScope(s) ? 1 : s === "company" ? 3 : 2);
+
+/** The parts of a call that end up stored as text. */
+interface Texts {
+  title: string | undefined;
+  body: string | undefined;
+  entity: string | undefined;
+  tags: string[] | undefined;
+  sources: SourceInput[];
+  reason: string | undefined;
+}
 
 const NO_PERSONAL_NOTES =
   "This run has no person behind it, so it can't keep a personal note. Write it for the company, a department or the channel it posts in.";
@@ -195,7 +225,7 @@ export class Operations {
         await this.log({
           principal: actorOf(principal),
           action: "refusal",
-          detail: { op, code: error.code },
+          detail: { ...error.detail, op, code: error.code },
         });
         this.emit("refusal", { op, code: error.code, principal: actorOf(principal) });
       }
@@ -313,6 +343,54 @@ export class Operations {
       (!Array.isArray(tags) || tags.some((t) => typeof t !== "string" || t.includes("\u0000")))
     )
       throw new OpenMemoryError("bad_request", "tags must be a list of strings.", ["tags"]);
+  }
+
+  /**
+   * What a caller or a hook gave, checked for secrets (`write.secrets`): refused, or each one taken out and its
+   * kind added to `found`. Never says what the secret was.
+   */
+  private screened<T extends Partial<Texts>>(given: T, found: Set<string>): T {
+    const { secrets, secretPatterns: patterns } = this.config.write;
+    if (secrets === "off") return given;
+    const clean = <V>(field: string, text: V): V => {
+      if (typeof text !== "string") return text;
+      const kinds = findSecrets(text, patterns);
+      if (kinds.length === 0) return text;
+      if (secrets === "refuse")
+        throw new Refusal(
+          "holds_secret",
+          `The ${field} holds what looks like a secret (${kinds.join(", ")}), so nothing was saved. Notes are read again and shared. Save where the secret is kept instead, and leave the secret itself out.`,
+          { secret: kinds.join(", "), field },
+        );
+      for (const k of kinds) found.add(k);
+      return removeSecrets(text, patterns) as V;
+    };
+    const out: Partial<Texts> = { ...given };
+    for (const field of ["title", "entity", "reason"] as const)
+      if (given[field] !== undefined) out[field] = clean(field, given[field]);
+    if (given.body !== undefined) {
+      // A title such as "Stripe API token" says what the body is.
+      const lead = out.title === undefined ? "" : `${out.title}: `;
+      const whole = clean("body", `${lead}${given.body}`);
+      out.body = whole.startsWith(lead) ? whole.slice(lead.length) : clean("body", given.body);
+    }
+    // A kind's name is longer than some secrets.
+    if (found.size > 0) this.checkText(out.title, out.body);
+    if (given.tags) out.tags = given.tags.map((t) => clean("tags", t));
+    if (given.sources)
+      out.sources = given.sources.map((s) => ({
+        ...s,
+        uri: clean("source uri", s.uri),
+        ...(s.excerpt !== undefined ? { excerpt: clean("source excerpt", s.excerpt) } : {}),
+        ...(s.version !== undefined ? { version: clean("source version", s.version) } : {}),
+      }));
+    return out as T;
+  }
+
+  /** Whether a saved note holds a secret, which may be why it was replaced. */
+  private heldSecret(note: Note): boolean {
+    const { secrets, secretPatterns } = this.config.write;
+    return secrets !== "off" && findSecrets(`${note.title}\n${note.body}`, secretPatterns).length > 0;
   }
 
   private requireSources(scope: Scope, sources: readonly unknown[]): void {
@@ -560,6 +638,7 @@ export class Operations {
     principal: Principal,
     room: Room,
     access: Access,
+    found: Set<string>,
     kind: "write" | "edit" = "write",
     known?: AudienceToken[],
   ): Promise<Note> {
@@ -572,6 +651,24 @@ export class Operations {
     if (typeof out?.body === "string") result.body = out.body;
     if (Array.isArray(out?.tags)) result.tags = out.tags.filter((t) => typeof t === "string");
     if (typeof out?.entity === "string") result.entity = out.entity;
+    // Only what the hook brought in: an edit of something else mustn't be refused over text already saved.
+    const { secretPatterns } = this.config.write;
+    const brought = (before: string, after: string) => {
+      const had = findSecrets(before, secretPatterns);
+      return findSecrets(after, secretPatterns).some((k) => !had.includes(k));
+    };
+    Object.assign(
+      result,
+      this.screened(
+        {
+          ...(brought(note.title, result.title) ? { title: result.title } : {}),
+          ...(brought(note.body, result.body) ? { body: result.body } : {}),
+          ...(brought(note.entity ?? "", result.entity ?? "") ? { entity: result.entity } : {}),
+          ...(brought(note.tags.join("\n"), result.tags.join("\n")) ? { tags: result.tags } : {}),
+        },
+        found,
+      ),
+    );
     if (isScope(out?.scope) && out.scope !== note.scope) {
       // An edit keeps the note's scope and owner; moving it would strand it from its owner or readers.
       if (kind === "edit") await this.hookOverride(principal, note.id, "changed scope on an edit");
@@ -734,10 +831,12 @@ export class Operations {
         const prior = await this.replay(principal, room, "write", input.operationId, replayInput);
         if (!prior) return undefined;
         const narrowedFrom = prior.result.narrowedFrom as Scope | undefined;
+        const redacted = prior.result.redacted as string[] | undefined;
         return {
           written: true,
           note: prior.notes[0] as Note,
           ...(narrowedFrom ? { narrowedFrom } : {}),
+          ...(redacted ? { redacted } : {}),
           replayed: true,
         };
       };
@@ -758,12 +857,24 @@ export class Operations {
       const dept = departmentOf(requested);
       if (dept !== undefined && !this.config.departments.includes(dept))
         throw new OpenMemoryError("bad_request", `There's no department "${dept}".`, ["scope"]);
-      const sources = this.checkSources(input.sources);
+      const found = new Set<string>();
+      const { title, body, entity, tags, sources } = this.screened(
+        {
+          title: oneLine(input.title),
+          body: input.body,
+          entity: input.entity,
+          tags: input.tags ?? [],
+          sources: this.checkSources(input.sources),
+        },
+        found,
+      );
       this.requireSources(requested, sources);
       const access = new Access(this.config);
 
       if (!input.duplicateOk) {
-        const dupes = await this.duplicates(access, principal, room, input.title, input.entity);
+        // Two notes with a secret for an entity aren't about the same thing.
+        const about = entity === input.entity ? entity : undefined;
+        const dupes = await this.duplicates(access, principal, room, title, about);
         // The similar note may be this very request's, written by an overlapping try since the check above.
         if (dupes.length > 0) return (await replayed()) ?? { written: false, duplicates: dupes };
       }
@@ -778,29 +889,34 @@ export class Operations {
       await this.requireGrant(principal, access, placed.scope);
       const now = this.now();
       let note: Note = {
-        id: await this.newId(input.title),
-        title: oneLine(input.title),
+        id: await this.newId(title),
+        title,
         scope: placed.scope,
         audience: placed.audience,
         // Someone answers for every note, a run's too.
         owner: userToken(this.config.appOf(principal)?.owner ?? principal.email),
         sources: refs,
-        tags: [...(input.tags ?? [])],
+        tags: [...tags],
         validFrom: now,
         status: "approved",
         pinned: input.pinned === true,
         checkedAt: now,
         createdBy: actorOf(principal),
         version: 1,
-        body: input.body,
+        body,
         origin: roomAudience === "unknown" ? "unknown" : [...roomAudience],
       };
-      if (input.entity !== undefined) note.entity = input.entity;
+      if (entity !== undefined) note.entity = entity;
       if (input.inChannels) note.inChannels = true;
-      note = await this.hook(note, principal, room, access, "write", known);
+      note = await this.hook(note, principal, room, access, found, "write", known);
       if (note.scope !== placed.scope) await this.requireGrant(principal, access, note.scope);
       const narrowedFrom = placed.narrowedFrom;
-      const done = { noteId: note.id, ...(narrowedFrom ? { narrowedFrom } : {}) };
+      const redacted = found.size > 0 ? [...found] : undefined;
+      const done = {
+        noteId: note.id,
+        ...(narrowedFrom ? { narrowedFrom } : {}),
+        ...(redacted ? { redacted } : {}),
+      };
       const operation = this.operation(principal, "write", input.operationId, replayInput, done);
       // An overlapping try of the same request got there first: answer with its note.
       if (!(await this.config.storage.create(note, operation))) return (await replayed()) as WriteResult;
@@ -808,10 +924,20 @@ export class Operations {
         principal: actorOf(principal),
         action: "write",
         noteId: note.id,
-        detail: { scope: note.scope, room: roomKey(room), ...(narrowedFrom ? { narrowedFrom } : {}) },
+        detail: {
+          scope: note.scope,
+          room: roomKey(room),
+          ...(narrowedFrom ? { narrowedFrom } : {}),
+          ...(redacted ? { redacted: redacted.join(", ") } : {}),
+        },
       });
       this.emit("write", { noteId: note.id, scope: note.scope, narrowedFrom, principal: actorOf(principal) });
-      return { written: true, note, ...(narrowedFrom ? { narrowedFrom } : {}) };
+      return {
+        written: true,
+        note,
+        ...(narrowedFrom ? { narrowedFrom } : {}),
+        ...(redacted ? { redacted } : {}),
+      };
     });
   }
 
@@ -855,23 +981,40 @@ export class Operations {
       const prior = await this.replay(principal, room, "edit", input.operationId, replayInput);
       if (prior) {
         const [note, superseded] = prior.notes as [Note, Note | undefined];
-        return { note, ...(superseded ? { superseded } : {}), replayed: true };
+        const redacted = prior.result.redacted as string[] | undefined;
+        return {
+          note,
+          ...(superseded ? { superseded } : {}),
+          ...(redacted ? { redacted } : {}),
+          replayed: true,
+        };
       }
       this.checkText(input.title, input.body);
       this.checkTags(input.tags);
       if (input.change !== undefined && input.change !== "fix" && input.change !== "fact")
         throw new OpenMemoryError("bad_request", 'change must be "fix" or "fact".', ["change"]);
-      const sources = this.checkSources(input.sources);
+      const found = new Set<string>();
+      const given = this.screened(
+        {
+          title: input.title === undefined ? undefined : oneLine(input.title),
+          body: input.body,
+          entity: input.entity,
+          tags: input.tags,
+          sources: this.checkSources(input.sources),
+        },
+        found,
+      );
+      const { entity, tags, sources } = given;
       const access = new Access(this.config);
       const old = await this.changeable(access, principal, input.noteId, room);
       this.checkInChannels(input.inChannels, old.scope);
-      const title = oneLine(input.title ?? old.title);
-      const body = input.body ?? old.body;
+      const title = oneLine(given.title ?? old.title);
+      const body = given.body ?? old.body;
       const sameText =
         title === old.title &&
         body === old.body &&
-        (input.entity === undefined || input.entity === old.entity) &&
-        (input.tags === undefined || input.tags.join("\n") === old.tags.join("\n"));
+        (entity === undefined || entity === old.entity) &&
+        (tags === undefined || tags.join("\n") === old.tags.join("\n"));
       if (input.inChannels === true && !(old.inChannels && sameText) && lastRoom(room).kind === "channel")
         throw new OpenMemoryError(
           "bad_request",
@@ -927,7 +1070,7 @@ export class Operations {
         const scope = old.scope;
         let fresh: Note = {
           ...structuredClone(old),
-          id: await this.newId(input.title ?? old.title),
+          id: await this.newId(title),
           title,
           body,
           scope,
@@ -943,7 +1086,7 @@ export class Operations {
                     .map(({ seen: _seen, ...s }) => ({ ...s, citedAt: now })),
                 ]
               : refs,
-          tags: input.tags ?? old.tags,
+          tags: tags ?? old.tags,
           pinned: input.pinned ?? old.pinned,
           validFrom: now,
           checkedAt: now,
@@ -955,10 +1098,11 @@ export class Operations {
         else fresh.origin = origin;
         delete fresh.invalidAt;
         delete fresh.supersededBy;
-        if (input.entity !== undefined) fresh.entity = input.entity;
+        if (entity !== undefined) fresh.entity = entity;
         if (inChannels) fresh.inChannels = true;
         else delete fresh.inChannels;
-        fresh = await this.hook(fresh, principal, room, access, "edit");
+        fresh = await this.hook(fresh, principal, room, access, found, "edit");
+        const redacted = found.size > 0 ? [...found] : undefined;
         if (fresh.scope !== old.scope) await this.requireGrant(principal, access, fresh.scope);
         await this.config.storage.create(fresh);
         const retired: Note = { ...old, invalidAt: now, supersededBy: fresh.id, version: old.version + 1 };
@@ -974,11 +1118,16 @@ export class Operations {
           principal: actorOf(principal),
           action: "edit",
           noteId: old.id,
-          detail: { change: "fact", supersededBy: fresh.id },
+          detail: {
+            change: "fact",
+            supersededBy: fresh.id,
+            ...(redacted ? { redacted: redacted.join(", ") } : {}),
+          },
         });
         await this.record(principal, "edit", input.operationId, replayInput, {
           noteId: fresh.id,
           supersededId: old.id,
+          ...(redacted ? { redacted } : {}),
         });
         this.emit("write", {
           noteId: fresh.id,
@@ -986,7 +1135,7 @@ export class Operations {
           scope: fresh.scope,
           principal: actorOf(principal),
         });
-        return { note: fresh, superseded: retired };
+        return { note: fresh, superseded: retired, ...(redacted ? { redacted } : {}) };
       }
 
       // A document cited again takes the new citation: its version, excerpt and time.
@@ -1001,7 +1150,7 @@ export class Operations {
           ...old.sources.map((s) => citedAgain(s, again.get(s.uri))),
           ...refs.filter((r) => !old.sources.some((s) => s.uri === r.uri)),
         ],
-        tags: input.tags ?? old.tags,
+        tags: tags ?? old.tags,
         pinned: input.pinned ?? old.pinned,
         checkedAt: now,
         version: old.version + 1,
@@ -1027,10 +1176,11 @@ export class Operations {
       }
       if (origin === undefined) delete next.origin;
       else next.origin = origin;
-      if (input.entity !== undefined) next.entity = input.entity;
+      if (entity !== undefined) next.entity = entity;
       if (inChannels) next.inChannels = true;
       else delete next.inChannels;
-      next = await this.hook(next, principal, room, access, "edit");
+      next = await this.hook(next, principal, room, access, found, "edit");
+      const redacted = found.size > 0 ? [...found] : undefined;
       if (next.scope !== old.scope) await this.requireGrant(principal, access, next.scope);
       if (!(await this.config.storage.update(next, old.version)))
         throw new Refusal(
@@ -1041,11 +1191,18 @@ export class Operations {
         principal: actorOf(principal),
         action: "edit",
         noteId: next.id,
-        detail: { change: "fix", version: next.version },
+        detail: {
+          change: "fix",
+          version: next.version,
+          ...(redacted ? { redacted: redacted.join(", ") } : {}),
+        },
       });
-      await this.record(principal, "edit", input.operationId, replayInput, { noteId: next.id });
+      await this.record(principal, "edit", input.operationId, replayInput, {
+        noteId: next.id,
+        ...(redacted ? { redacted } : {}),
+      });
       this.emit("write", { noteId: next.id, version: next.version, principal: actorOf(principal) });
-      return { note: next };
+      return { note: next, ...(redacted ? { redacted } : {}) };
     });
   }
 
@@ -1298,6 +1455,7 @@ export class Operations {
         throw new OpenMemoryError("bad_request", 'decision must be "approve" or "reject".', ["decision"]);
       if (input.reason !== undefined && typeof input.reason !== "string")
         throw new OpenMemoryError("bad_request", "reason must be text.", ["reason"]);
+      const { reason } = this.screened({ reason: input.reason }, new Set());
       const access = new Access(this.config);
       const proposal =
         typeof input.proposalId === "string"
@@ -1398,7 +1556,7 @@ export class Operations {
         decision: input.decision,
         decidedBy: actorOf(principal),
         decidedAt: now,
-        ...(input.reason !== undefined ? { reason: input.reason } : {}),
+        ...(reason !== undefined ? { reason } : {}),
       };
       await this.config.storage.updateProposal(decided);
       await this.log({
@@ -1625,6 +1783,8 @@ export class Operations {
     hits: RankCandidate[];
     /** The asker's own notes used in this channel; see `ownHere`. */
     own: Set<string>;
+    /** What a visible note said before its fact changed, if this room may read that note too. */
+    previousOf(noteId: string): PreviousNote | undefined;
     membersUnknown: boolean;
   }> {
     const access = new Access(this.config);
@@ -1635,15 +1795,14 @@ export class Operations {
     const now = this.config.clock();
     const include = this.config.recall.includeStale;
     const filter = this.config.recall.filter;
+    const usable = (n: Note) =>
+      // A proposed note is still read by its current audience until a decision widens it.
+      (n.status === "approved" ||
+        n.status === "proposed" ||
+        (n.status === "stale" && include !== "exclude")) &&
+      (!filter || safeFilter(filter, n, room));
     const visible = stored.filter(
-      (n) =>
-        live(n, now) &&
-        // A proposed note is still read by its current audience until a decision widens it.
-        (n.status === "approved" ||
-          n.status === "proposed" ||
-          (n.status === "stale" && include !== "exclude")) &&
-        (own.has(n.id) || canRead(n.audience, readers)) &&
-        (!filter || safeFilter(filter, n, room)),
+      (n) => live(n, now) && (own.has(n.id) || canRead(n.audience, readers)) && usable(n),
     );
     const byId = new Map(visible.map((n) => [n.id, n]));
     const storedById = new Map(stored.map((n) => [n.id, n]));
@@ -1710,7 +1869,23 @@ export class Operations {
         foreign,
         "search",
       );
-    return { readers, visible, hits: out, own, membersUnknown };
+    const previousOf = (noteId: string): PreviousNote | undefined => {
+      const [last] = stored
+        .filter((n) => n.supersededBy === noteId && n.invalidAt !== undefined)
+        .sort((a, b) => Date.parse(b.invalidAt as string) - Date.parse(a.invalidAt as string));
+      // Never by the owner's permission for channels: that was for text they have replaced since.
+      if (!last || !canRead(last.audience, readers) || !usable(last) || this.heldSecret(last))
+        return undefined;
+      return {
+        id: last.id,
+        title: last.title,
+        body: last.body,
+        from: last.validFrom,
+        until: last.invalidAt as string,
+        ...(last.sources.some((s) => s.untrusted) ? { untrusted: true as const } : {}),
+      };
+    };
+    return { readers, visible, hits: out, own, previousOf, membersUnknown };
   }
 
   private async keys(note: Note): Promise<string[]> {
@@ -1723,7 +1898,7 @@ export class Operations {
     }
   }
 
-  async search(input: SearchInput): Promise<Array<{ note: Note; score: number }>> {
+  async search(input: SearchInput): Promise<SearchResult[]> {
     this.checkCall(input?.principal, input?.room);
     if (typeof input.query !== "string")
       throw new OpenMemoryError("bad_request", "query must be text.", ["query"]);
@@ -1731,7 +1906,10 @@ export class Operations {
     return this.run("search", input.principal, async () => {
       const limit = input.limit ?? this.config.recall.k;
       const c = await this.candidates(input.principal, input.room, input.query, limit);
-      return c.hits.slice(0, limit).map((h) => ({ note: h.note, score: h.score }));
+      return c.hits.slice(0, limit).map((h) => {
+        const previous = this.config.recall.previous === "off" ? undefined : c.previousOf(h.note.id);
+        return { note: h.note, score: h.score, ...(previous ? { previous } : {}) };
+      });
     });
   }
 
@@ -1790,7 +1968,10 @@ export class Operations {
         ...ranked.filter((r) => loaded(r.note)),
         ...ranked.filter((r) => !loaded(r.note)).slice(0, k),
       ];
-      const format = this.config.recall.format ?? defaultFormat;
+      const custom = this.config.recall.format ?? defaultFormat;
+      const { timezone } = this.config;
+      const format = (note: Note, previous?: PreviousNote) =>
+        custom(note, { timezone, ...(previous ? { previous } : {}) });
       const notes: RecalledNote[] = [];
       let used = 0;
       let omitted = 0;
@@ -1820,6 +2001,16 @@ export class Operations {
           ...(cut ? { cut } : {}),
         });
       }
+      // What was true comes after everything that is: earlier texts get only the room that's left.
+      if (this.config.recall.previous === "always")
+        for (const n of notes) {
+          const previous = n.cut ? undefined : c.previousOf(n.note.id);
+          if (!previous) continue;
+          const text = format(structuredClone(n.note), previous);
+          if (used + text.length - n.text.length > this.config.recall.budget) continue;
+          used += text.length - n.text.length;
+          Object.assign(n, { text, previous, untrusted: n.untrusted || previous.untrusted === true });
+        }
       const index = renderIndex(
         buildIndex(c.visible.filter(inIndex(room, c.own))),
         this.config.recall.alwaysLoaded,

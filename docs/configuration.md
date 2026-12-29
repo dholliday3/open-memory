@@ -53,6 +53,7 @@ All are optional unless marked required. "Preset" means the tier fills it in.
 | `changes` | none | `ChangeFeed`; `quarryChanges(client)`. `memory.pollChanges({ principal })` (an app principal) reads it from where it last stopped and marks every note citing a changed or removed source stale. A note records each source's version as it cites it (from the `audience` resolver, or `SourceInput.version`), and a change counts when its version differs from that one, whatever its date (an edit that cites the source again records the version it was based on); with no version recorded, a change dated before the note cited the source doesn't count. A feed whose cursor expired (it throws an error with `code: "cursor_expired"`) is read again from the start, and with `sources` set every cited source is re-read; `feed.restarted` says so. A page it can't read (a change with no `uri`, a bad date, an empty cursor) fails the poll and keeps the cursor where it was. Lint reads it too. Run it on a schedule, every few minutes |
 | `sources` | none | `SourceReader` that lint uses to re-read a cited source; `quarrySources(client)` |
 | `models` | none | `{ assist?: Assistant }` for the model-assisted steps |
+| `timezone` | `"UTC"` | The time zone dates are shown to the model in, and the one "today" is in when it writes: `"America/New_York"`. Notes are still stored with full UTC times |
 | `clock`, `ids`, `logger`, `tracer` | system clock, slug plus 6 random hex characters, silent, none | For tests and for your own logging and tracing |
 
 **Runs with no person (`apps`).** A schedule or another app's alert has nobody to take permissions from, so it recalls nothing until you list it:
@@ -128,7 +129,24 @@ or from code, `await migrate(pool, { schema })`. The eve extension does this on 
 | `write.dedupeThreshold` | unset until measured: only the same `entity` or the same title counts | Title-word overlap (0–1) that also counts as similar. A write that finds similar notes returns them instead of writing (`{ written: false, duplicates }`); write again with `duplicateOk: true` to add it anyway |
 | `write.maxNoteChars` | 25,000 until measured | Long notes are refused with a hint to split them by topic |
 | `write.directScopes` | every scope the tier has | The shared scopes (`company`, `department`) a person with the grant may write into without a proposal. It's checked before the grants: `["personal"]` sends every shared note through a proposal, whoever writes it, and someone with the write grant may still propose. Personal notes need only `notes.write:personal`, listed or not. Correcting a note that's already shared needs its edit grant, not this |
-| `write.beforeWrite` | none | `(note, ctx) → note or Refusal`. Redact, classify, or refuse. It may narrow scope and may not widen it |
+| `write.secrets` | `"refuse"` | What happens when a title, body, entity, tag, source or decision reason holds what looks like a key, token or password. `"refuse"`: nothing is saved (`holds_secret`), and the message names the kind and says to save where it's kept. `"redact"`: it's saved with `[secret removed: GitHub token]` in its place, and the result of a write or edit lists the kinds in `redacted`. `"off"`: it's saved. The log records the kind, never the text |
+| `write.secretPatterns` | `SECRET_PATTERNS` | What counts as a secret: a list of `{ name, pattern }`. It replaces the built-in list, so keep that and add yours with `[...SECRET_PATTERNS, { name: "Acme badge", pattern: /BADGE-\d{4}/ }]`, or drop a kind with `.filter()` |
+| `write.beforeWrite` | none | `(note, ctx) → note or Refusal`. Classify, reword or refuse. It may narrow scope and may not widen it. It runs after the check for secrets, and what it changes is checked too; if it does its own redacting, set `write.secrets: "off"` |
+
+**From 0.2.0 to 0.3.0.** No migration. Three things act differently:
+
+- a write, edit or decision whose text holds a key or password is refused (`write.secrets`);
+- search shows what a changed fact said before, for changes made under 0.2.0 too (`recall.previous`);
+- recalled text says "Saved" as well as "Checked", and `recall.format` gets a second argument.
+
+**What the check for secrets finds.** About forty kinds of key by the format their makers publish (AWS, GitHub, Slack, Stripe, Google and others), private keys, sign-in tokens (JWTs), signed links, a password inside a URL, and 16 or more mixed letters and digits in a row after a word such as "token" or "password", in a title too. It doesn't find:
+
+- a password someone chose, in a sentence ("the wifi password is bluebird"). The skill tells the model never to save one;
+- a key with no known format and no such word near it;
+- card, phone and ID numbers, which look like any other number. Add a pattern if you need them;
+- text that was saved before 0.3.0, or that a person types into a note's file. It isn't changed or hidden.
+
+Taking a secret out with an edit leaves it in the note's history. Forget the note to delete it for good, and change the secret either way.
 
 **Proposals (team tier).** `propose({ principal, noteId, scope })` asks for a note to be read by a department or the company; `decide({ principal, proposalId, decision, reason, noteVersion })` approves or rejects it (with `noteVersion`, the version the decider was shown, an approval of any other version is refused with `stale_version`); `proposals({ principal })` lists those the principal may decide and their own. Who may do what:
 
@@ -155,7 +173,8 @@ Groups are read again on every call, so taking someone out of `dept-sales` takes
 | `recall.k` | 20 until measured | How many notes search returns before the budget cut, besides pinned ones. A turn with no words to search for gets the best-ranked ones, so the most recent |
 | `recall.rank` | built-in: relevance, then recency, pinned first, nearer scope first | A function, or `{ weights }` for the built-in ranker |
 | `recall.includeStale` | measured; until then `"flagged"` | `"exclude"`, or `"flagged"` (shown with a stale marker) |
-| `recall.format` | built-in | `(note) → string` for how a note reads to the model. The default shows title, body, sources, `checked_at` and status |
+| `recall.previous` | `"search"` | Where to show what a note said before its fact changed (an edit with `change: "fact"`), and from and until when. `"search"`: with a search result, as `previous`. `"always"`: in recall too, if it fits `recall.budget`. `"off"`: nowhere. Only the last change is shown, and only when everyone in the room could read the earlier note itself; the owner's permission to use a note in channels doesn't count. Notes changed before 0.3.0 show theirs too |
+| `recall.format` | built-in | `(note, { timezone, previous }) → string` for how a note reads to the model. The default shows title, body, sources, the days it was saved and checked, and status, then `previous` when there is one |
 | `recall.filter` | none | `(note, room) → boolean`. May only drop notes. Applies to recall, the index and search |
 
 ### Lint and consolidation ("dreaming")

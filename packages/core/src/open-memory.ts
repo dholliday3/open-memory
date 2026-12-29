@@ -12,6 +12,7 @@ import {
   type RecallInput,
   type RecallResult,
   type SearchInput,
+  type SearchResult,
   type WriteInput,
   type WriteResult,
 } from "./operations.js";
@@ -51,7 +52,7 @@ export interface OpenMemory {
   /** The notes this room may read, ranked and within the budget, plus the always-loaded index. */
   recall(input: RecallInput): Promise<RecallResult>;
   /** Notes this room may read that match a query, most relevant first. */
-  search(input: SearchInput): Promise<Array<{ note: Note; score: number }>>;
+  search(input: SearchInput): Promise<SearchResult[]>;
   /** Titles of the notes this room may read, by scope. */
   index(input: { principal: Principal; room: Room }): Promise<IndexResult>;
   /** The append-only log, oldest first. */

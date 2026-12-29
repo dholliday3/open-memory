@@ -19,6 +19,7 @@ import type {
   TokensResolver,
   Tracer,
 } from "./interfaces.js";
+import { compileSecrets, SECRET_PATTERNS, type SecretPattern } from "./secrets.js";
 import type { Note, Principal, Room } from "./types.js";
 
 /** One person in the shared access config (the shape an eve agent's `config/access.ts` uses, plus a required email). */
@@ -99,6 +100,8 @@ export interface OpenMemoryOptions {
   sources?: SourceReader;
   models?: { assist?: Assistant };
   clock?: () => Date;
+  /** The time zone dates are shown to the model in, such as `"America/New_York"`. Default `"UTC"`. */
+  timezone?: string;
   ids?: (title: string) => string;
   logger?: Logger;
   tracer?: Tracer;
@@ -114,6 +117,13 @@ export interface OpenMemoryOptions {
      * whatever the grants say. Personal notes need only their grant, listed or not.
      */
     directScopes?: DirectScope[];
+    /**
+     * What happens to text that looks like a key, token or password. `"refuse"`: nothing is saved
+     * (`holds_secret`). `"redact"`: it's saved with `[secret removed: …]` in its place. `"off"`: it's saved.
+     */
+    secrets?: "refuse" | "redact" | "off";
+    /** What counts as a secret. To add your own kind: `[...SECRET_PATTERNS, { name, pattern }]`. */
+    secretPatterns?: readonly SecretPattern[];
     beforeWrite?: BeforeWrite;
   };
   recall?: {
@@ -123,6 +133,11 @@ export interface OpenMemoryOptions {
     k?: number;
     rank?: Ranker | { weights: Partial<RankWeights> };
     includeStale?: "exclude" | "flagged";
+    /**
+     * Where to show what a note said before the fact changed, to people who could read the earlier note.
+     * `"search"`: in search results. `"always"`: in recall too. `"off"`: nowhere.
+     */
+    previous?: "search" | "always" | "off";
     format?: Formatter;
     /** May only drop notes; anything else it returns is ignored and logged. */
     filter?: (note: Note, room: Room) => boolean;
@@ -170,6 +185,7 @@ export interface ResolvedOptions {
   sources: SourceReader | undefined;
   assist: Assistant | undefined;
   clock: () => Date;
+  timezone: string;
   ids: (title: string) => string;
   logger: Logger;
   tracer: Tracer | undefined;
@@ -179,6 +195,8 @@ export interface ResolvedOptions {
     dedupeThreshold: number | undefined;
     maxNoteChars: number;
     directScopes: DirectScope[];
+    secrets: "refuse" | "redact" | "off";
+    secretPatterns: readonly SecretPattern[];
     beforeWrite: BeforeWrite | undefined;
   };
   recall: {
@@ -187,6 +205,7 @@ export interface ResolvedOptions {
     k: number;
     rank: Ranker | { weights: RankWeights };
     includeStale: "exclude" | "flagged";
+    previous: "search" | "always" | "off";
     format: Formatter | undefined;
     filter: ((note: Note, room: Room) => boolean) | undefined;
   };
@@ -228,6 +247,7 @@ const TOP_KEYS = [
   "sources",
   "models",
   "clock",
+  "timezone",
   "ids",
   "logger",
   "tracer",
@@ -238,8 +258,17 @@ const TOP_KEYS = [
 ];
 const SECTION_KEYS: Record<string, string[]> = {
   models: ["assist"],
-  write: ["requireSources", "dedupe", "dedupeThreshold", "maxNoteChars", "directScopes", "beforeWrite"],
-  recall: ["budget", "alwaysLoaded", "k", "rank", "includeStale", "format", "filter"],
+  write: [
+    "requireSources",
+    "dedupe",
+    "dedupeThreshold",
+    "maxNoteChars",
+    "directScopes",
+    "secrets",
+    "secretPatterns",
+    "beforeWrite",
+  ],
+  recall: ["budget", "alwaysLoaded", "k", "rank", "includeStale", "previous", "format", "filter"],
   lint: ["checks", "consolidate", "autoApply", "contradictions", "onFinding"],
   index: ["keys"],
 };
@@ -427,6 +456,8 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
 
   for (const key of ["members", "channelsOf", "ids", "clock", "tokens"] as const)
     if (o[key] !== undefined && !isFn(o[key])) fail(key, "must be a function");
+  if (o.timezone !== undefined && !isTimezone(o.timezone))
+    fail("timezone", 'must be a time zone name, such as "America/New_York" or "UTC"');
   if (o.audience !== undefined && !(isObj(o.audience) && isFn(o.audience.audienceOf)))
     fail("audience", "must have an audienceOf(sources, context) method");
   if (o.search !== undefined && !(isObj(o.search) && isFn(o.search.search)))
@@ -482,6 +513,23 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     fail("write.directScopes", 'must list "personal", "company" or "department"');
   else if (tier === "small" && w.directScopes?.includes("department"))
     fail("write.directScopes", 'can\'t include "department" in the small tier, which has no departments');
+  if (w.secrets !== undefined && !["refuse", "redact", "off"].includes(w.secrets))
+    fail("write.secrets", 'must be "refuse", "redact" or "off"');
+  if (
+    w.secretPatterns !== undefined &&
+    !(
+      Array.isArray(w.secretPatterns) &&
+      w.secretPatterns.every(
+        (p) => isObj(p) && typeof p.name === "string" && p.name.trim() !== "" && p.pattern instanceof RegExp,
+      )
+    )
+  )
+    fail("write.secretPatterns", "must be a list of { name, pattern } with a RegExp");
+  else {
+    const loose = compileSecrets(w.secretPatterns ?? []).find((p) => "".search(p.pattern) !== -1);
+    if (loose)
+      fail("write.secretPatterns", `"${loose.name}" matches empty text, so it would match every note`);
+  }
   if (w.beforeWrite !== undefined && !isFn(w.beforeWrite)) fail("write.beforeWrite", "must be a function");
 
   const r = (o.recall ?? {}) as NonNullable<OpenMemoryOptions["recall"]>;
@@ -513,6 +561,8 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
   }
   if (r.includeStale !== undefined && !["exclude", "flagged"].includes(r.includeStale))
     fail("recall.includeStale", 'must be "exclude" or "flagged"');
+  if (r.previous !== undefined && !["search", "always", "off"].includes(r.previous))
+    fail("recall.previous", 'must be "search", "always" or "off"');
   if (r.format !== undefined && !isFn(r.format)) fail("recall.format", "must be a function");
   if (r.filter !== undefined && !isFn(r.filter)) fail("recall.filter", "must be a function");
 
@@ -597,6 +647,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     sources: o.sources,
     assist: o.models?.assist,
     clock: o.clock ?? (() => new Date()),
+    timezone: o.timezone ?? "UTC",
     ids: o.ids ?? slugId,
     logger: o.logger ?? {},
     tracer: o.tracer,
@@ -608,6 +659,8 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
       directScopes: Object.freeze([
         ...(w.directScopes ?? ["personal", "company", ...(t === "team" ? ["department" as const] : [])]),
       ]) as DirectScope[],
+      secrets: w.secrets ?? "refuse",
+      secretPatterns: deepFreeze(compileSecrets(w.secretPatterns ?? SECRET_PATTERNS)),
       beforeWrite: w.beforeWrite,
     }),
     recall: Object.freeze({
@@ -616,6 +669,7 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
       k: r.k ?? DEFAULTS.k,
       rank: isFn(r.rank) ? (r.rank as Ranker) : deepFreeze({ weights }),
       includeStale: r.includeStale ?? "flagged",
+      previous: r.previous ?? "search",
       format: r.format,
       filter: r.filter,
     }),
@@ -628,6 +682,16 @@ export function resolveOptions(input: OpenMemoryOptions): ResolvedOptions {
     }),
     index: Object.freeze({ keys: ix.keys }),
   });
+}
+
+function isTimezone(value: unknown): boolean {
+  if (typeof value !== "string" || value === "") return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Freezes plain objects and arrays all the way down. Only for values this library made itself. */

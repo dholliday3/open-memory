@@ -31,6 +31,7 @@ export type {
   RecallInput,
   RecallResult,
   SearchInput,
+  SearchResult,
   WriteInput,
   WriteResult,
 } from "./operations.js";
@@ -51,7 +52,8 @@ export {
   type Tier,
   type WriteContext,
 } from "./options.js";
-export { defaultFormat, weightedRanker } from "./rank.js";
+export { dayIn, defaultFormat, weightedRanker } from "./rank.js";
 export { keywordSearch, terms } from "./search.js";
+export { removeSecrets, SECRET_PATTERNS, type SecretPattern } from "./secrets.js";
 export { stem } from "./stem.js";
 export type * from "./types.js";

@@ -44,7 +44,7 @@ export default memory({
 
 The file name is the mount name: `memory.ts` gives `memory__notes` (the skill) and `memory__lint` (a schedule). eve evaluates this file only at runtime, and the extension builds nothing until first use, so `eve build` runs with none of these env vars set.
 
-Every `openMemory()` option (configuration.md section 3) goes in this object too, except `storage`. Wiring you set yourself, such as `audience` or `lint.onFinding`, wins over what the extension wires. The extension's own options:
+Every `openMemory()` option (configuration.md section 3) goes in this object too, except `storage`. Set `timezone` to your team's (`"America/New_York"`): the tools tell the model what day it is, and the default is UTC. Wiring you set yourself, such as `audience` or `lint.onFinding`, wins over what the extension wires. The extension's own options:
 
 | Option | Default | What it does |
 |---|---|---|

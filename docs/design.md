@@ -213,10 +213,12 @@ The core has no eve dependency, so other runtimes can use it through the same ca
 ## 7. Operations
 
 - **Write:** create or update a note in a scope the writer may write to, with its sources. The audience is computed, never taken from input.
+- **Secrets:** before anything is saved, its text is checked for keys, tokens and passwords, and refused if it holds one (`write.secrets`). It's code, not the model's judgement.
+- **Dates:** the write and edit tools tell the model today's date and to write real ones, since eve doesn't give it the date and "next Friday" means nothing a month later.
 - **Propose:** a draft aimed at a wider scope, waiting on an approver. It stays readable by its current audience while it waits.
 - **Approve or reject:** by someone with the grant. Rejecting keeps the draft in the proposer's personal scope. The proposer may reject (withdraw) their own proposal. A note edited after it was proposed must be proposed again (`stale_version`).
 - **How far a note can go:** each note records its `origin`, who could read the conversation it was written and edited in. Proposing and approving re-check every source now, together with the origin, and refuse a scope that someone in it couldn't read (`audience_too_wide`). The approver must be able to read them too. An edit made in the editor's own DM adds no limit. One exception, the owner's own words: a personal note written in its owner's DM, citing only that DM and documents, counts the DM as the owner's to share. Once approved, a note's origin becomes what its evidence allows, so a department note citing a public document can later go company-wide, while own words shared with a department stay there. A department note can only be proposed for the company, never moved to another department. What the agent said in that DM can include things the owner could read and others can't, so the approver is the check there. A note with no recorded origin can't be promoted.
-- **Edit:** people edit notes directly, in files or through the API. Each edit is a version. When a fact changes, rather than a typo being fixed, the old note gets `invalid_at` and `superseded_by` and the new note links back. Nothing true at some point is lost.
+- **Edit:** people edit notes directly, in files or through the API. Each edit is a version. When a fact changes, rather than a typo being fixed, the old note gets `invalid_at` and `superseded_by` and the new note links back. Nothing true at some point is lost. Search shows what the note said before and until when, to a room that could read the earlier note too: its own audience is checked again, since the new note may have been shared more widely since.
 - **Lint:**
   - re-check each note against its sources;
   - mark it `stale` when a source changed or vanished;
@@ -241,6 +243,8 @@ The core has no eve dependency, so other runtimes can use it through the same ca
 | Someone keeping a private channel's notes after leaving it | `channel:` tokens are checked against who is in the channel now, for the writer too |
 | A schedule or bot reading everything | It reads nothing until the app lists it in `apps` with what it reads, and never people's own notes |
 | Guests or outside users (Slack Connect) in a channel | They hold only their `user:` token and that channel's, never `public`, so company and department notes aren't recalled there. Connie's `packages/identity/src/outsiders.ts` shows how to tell who is outside |
+| A key or password pasted in a chat and saved for a whole room | A write that holds one is refused, whichever field it's in. The log names the kind, never the text |
+| What a note said before it was changed and shared more widely | Shown only to a room that could read the earlier note itself |
 | Untraceable changes | Every write, approval, edit and lint finding goes to the log, with who and why |
 
 ## 9. Data model (Postgres tier)
@@ -270,7 +274,7 @@ Each choice below comes from a measured result elsewhere. [docs/evaluation.md](e
 | Invalidate instead of overwriting, and keep validity windows | Zep / Graphiti's bitemporal edges | `valid_from`, `invalid_at` and `superseded_by` on notes |
 | Check new memories against similar ones at write time (add, update, delete or nothing) | Mem0; MERIT's structured store with update-on-write did best | `write.dedupe: "update-on-write"` |
 | Hybrid keyword and vector search, with context prefixes and reranking, cuts retrieval failures 49–67% | Anthropic, contextual retrieval | Quarry is already hybrid; `quarrySearch` joins it with the storage's own search. Embeddings and reranking without Quarry aren't built |
-| Index extracted key facts with each item (+9.4% recall@k), and filter time-bound questions by a parsed time range (+11.3% recall) | LongMemEval | `index.keys`; filtering by time isn't built |
+| Index extracted key facts with each item (+9.4% recall@k), and filter time-bound questions by a parsed time range (+11.3% recall) | LongMemEval | `index.keys`; real dates in notes and results; filtering by time isn't built |
 | Keep model judgement out of the read path. Leaks in multi-user systems come from wrong judgement calls | Eywa; PiSAs | Retrieval and permission checks are deterministic code; models only assist writing and lint |
 | Being recalled isn't being used: agents act on a correctly recalled value only 55% of the time, and stale memory causes confidently wrong actions | MERIT | Recall shows dates, sources and stale markers; the benchmarks measure use and stale-memory harm, not only recall |
 

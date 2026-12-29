@@ -180,7 +180,26 @@ export interface RankCandidate {
 
 export type Ranker = (candidates: RankCandidate[], context: { now: Date; room: Room }) => RankCandidate[];
 
-export type Formatter = (note: Note) => string;
+/** What a note said until the fact changed, for people who could read the note it was in. */
+export interface PreviousNote {
+  id: string;
+  title: string;
+  body: string;
+  /** ISO times it held from and until. */
+  from: string;
+  until: string;
+  /** It rested on a source from outside the company. */
+  untrusted?: true;
+}
+
+export interface FormatContext {
+  /** The `timezone` option: dates are shown in it. */
+  timezone: string;
+  /** What the note said before, when `recall.previous` is `"always"`. */
+  previous?: PreviousNote;
+}
+
+export type Formatter = (note: Note, context: FormatContext) => string;
 
 export interface Logger {
   debug?(message: string, fields?: Record<string, unknown>): void;

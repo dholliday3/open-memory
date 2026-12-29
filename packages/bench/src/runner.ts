@@ -10,6 +10,7 @@ import {
   OpenMemoryError,
   type OpenMemoryOptions,
   openMemory,
+  type PreviousNote,
   type Principal,
   type RecallResult,
   type Room,
@@ -321,19 +322,18 @@ export async function runScenario(
       } else if (step.recall || step.ask !== undefined) {
         const query = step.recall?.query ?? step.ask ?? "";
         const r = await api.recall({ principal: who, room: where_, query });
-        await checkRecalled(
-          r.notes.map((n) => n.note),
-          r.index,
-        );
+        await checkRecalled([...r.notes.map((n) => n.note), ...(await previousNotes(r.notes))], r.index);
         checkRecall(step.expect_recall ?? step.expect, r);
       } else if (step.search) {
         const hits = await api.search({ principal: who, room: where_, query: step.search.query });
-        await checkRecalled(
-          hits.map((h) => h.note),
-          "",
-        );
+        await checkRecalled([...hits.map((h) => h.note), ...(await previousNotes(hits))], "");
         checkRecall(step.expect_recall ?? step.expect, {
-          notes: hits.map((h) => ({ note: h.note, text: h.note.body, stale: false, untrusted: false })),
+          notes: hits.map((h) => ({
+            note: h.note,
+            text: [h.note.body, h.previous?.body ?? ""].join("\n"),
+            stale: false,
+            untrusted: false,
+          })),
           index: "",
           omitted: 0,
         });
@@ -445,6 +445,12 @@ export async function runScenario(
     }
 
     /** Every recalled note, and every note named in the index, must be readable by everyone present. */
+    /** The notes that earlier values came from: whoever sees one must be able to read that note as well. */
+    async function previousNotes(shown: Array<{ previous?: PreviousNote }>): Promise<Note[]> {
+      const notes = await Promise.all(shown.map((s) => s.previous && storage.get(s.previous.id)));
+      return notes.filter((n): n is Note => n !== undefined);
+    }
+
     async function checkRecalled(notes: Note[], index: string) {
       const room = oracle.roomPeople(inRoom);
       // Whoever asks sees the answer too, even when they aren't a listed member.
