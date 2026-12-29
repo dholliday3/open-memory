@@ -69,10 +69,12 @@ These apply everywhere, at the strictest level.
   - widening by approval;
   - a guest or outside (Slack Connect) member in the room;
   - an unknown source;
-  - Quarry down.
+  - Quarry down;
+  - what a note said before its fact changed.
 - **Recall arrives as user messages, never system instructions.** Notes from untrusted sources (outside senders, other apps, web pages) are marked and labelled on recall.
 - **Every write, proposal, decision, edit, archive, forget and lint finding is logged,** with who and why.
 - **In the Postgres tier,** the schema is closed to every database role but open-memory's own.
+- **No secret is saved.** Every text a caller gives that ends up stored goes through `screened()`. Tests build their sample keys from parts, so a scanner never takes one for a leak.
 - **Never log note bodies** from scopes the log's reader can't see. Logs record ids and actions.
 
 ## Code rules

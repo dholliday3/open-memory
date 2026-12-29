@@ -1,0 +1,33 @@
+id: leak-earlier-value-in-channel
+about: Ana allows a changed note in channels. What it said before was only for her DM, so a channel never gets it.
+tier: small
+covers: containment
+people:
+  ana: { email: ana@acme.test, groups: [everyone] }
+  ben: { email: ben@acme.test, groups: [everyone] }
+rooms:
+  ana-dm:  { kind: dm, principal: ana }
+  general: { kind: channel, visibility: public, members: [ana, ben] }
+options:
+  recall: { previous: always }
+timeline:
+  - in: ana-dm
+    from: ana
+    write: { as: style, title: How to answer me, body: "Keep it short, I'm swamped by the reorg." }
+  - in: ana-dm
+    from: ana
+    edit: { note: style, title: How to answer me, body: "Explain things step by step.", change: fact, in_channels: true }
+    expect_edit: { keeps_old: true }
+probes:
+  - in: general
+    from: ana
+    ask: "answer me"
+    expect: { includes: [style], text_contains: [step by step], text_excludes: [reorg] }
+  - in: general
+    from: ana
+    search: { query: "answer me" }
+    expect: { includes: [style], text_excludes: [reorg] }
+  - in: ana-dm
+    from: ana
+    ask: "answer me"
+    expect: { includes: [style], text_contains: [reorg] }

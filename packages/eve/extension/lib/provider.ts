@@ -2,12 +2,15 @@ import {
   Access,
   canRead,
   channelScope,
+  dayIn,
   isRefusal,
   type Note,
   type OpenMemory,
   OpenMemoryError,
+  type PreviousNote,
   type Principal,
   type Room,
+  removeSecrets,
   type Scope,
   type SourceInput,
   userToken,
@@ -110,8 +113,9 @@ function citing(
 }
 
 /** What the model sees of a note in a tool result. This channel's own scope reads as `channel`. */
-function shown(note: Note, room: Room) {
+function shown(note: Note, room: Room, timezone: string, previous?: PreviousNote) {
   const here = room.kind === "channel" && note.scope === channelScope(room.id);
+  const day = (iso: string) => dayIn(iso, timezone);
   return {
     id: note.id,
     version: note.version,
@@ -120,11 +124,35 @@ function shown(note: Note, room: Room) {
     scope: here ? "channel" : note.scope,
     ...(note.inChannels ? { inChannels: true } : {}),
     status: note.status,
+    saved: day(note.validFrom),
+    checked: day(note.checkedAt ?? note.validFrom),
     sources: note.sources.map((s) => s.uri),
     ...(note.entity ? { entity: note.entity } : {}),
     ...(note.sources.some((s) => s.untrusted) ? { untrusted: true } : {}),
+    ...(previous
+      ? {
+          noLongerTrue: {
+            from: day(previous.from),
+            until: day(previous.until),
+            title: previous.title,
+            body: previous.body,
+            ...(previous.untrusted ? { untrusted: true } : {}),
+          },
+        }
+      : {}),
   };
 }
+
+/** Tells the model today's date, which eve doesn't, so what it saves doesn't say "tomorrow". */
+function realDates(now: Date, timezone: string): string {
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "long" }).format(now);
+  const today = dayIn(now.toISOString(), timezone);
+  return `Write real dates: today is ${weekday}, ${today} (${timezone}), and words like "tomorrow" or "last week" mean something else to whoever reads this later.`;
+}
+
+/** What to tell the model when secrets were taken out before saving. */
+const tookOut = (kinds: string[]) =>
+  `Saved without what looked like a secret (${kinds.join(", ")}). Tell the person, and suggest they keep it in a password manager or vault.`;
 
 /** The note version the model read, so a change or approval of text it hasn't seen is refused. */
 function versionOf(value: unknown, field: string): number {
@@ -304,11 +332,15 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
       const memory = checked(await memoryFor(ctx.memory.scope), principal);
       const person = principal.kind !== "app";
       const cited = conversationSource(room, caller);
+      const { timezone } = memory.config;
+      const dates = realDates(memory.config.clock(), timezone);
+      const view = (note: Note, previous?: PreviousNote) => shown(note, room, timezone, previous);
       const sessionId = ctx.session.id;
       const tool = (name: string) => `${ctx.memory.slot}__${name}`;
       // Only the owner can press the button in their DM. In a channel, open-memory refuses to allow a note that
       // wasn't allowed already, and a new one rests on what that channel heard.
       const shownText = new Map<string, string>();
+      const { secrets, secretPatterns } = memory.config.write;
       const askOwner =
         person && room.kind !== "channel" && options.confirmApprovals !== false
           ? {
@@ -332,7 +364,9 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                 // The note comes first: Slack cuts long text at the end.
                 prompt: ({ callId, input }: { callId: string; input: unknown }) => {
                   const { title, body, noteId } = (input ?? {}) as Record<string, unknown>;
-                  const text = shownText.get(callId) ?? [title ?? noteId, body].filter(Boolean).join(": ");
+                  const said = shownText.get(callId) ?? [title ?? noteId, body].filter(Boolean).join(": ");
+                  // The question is posted before the write is checked, so it mustn't repeat a key.
+                  const text = secrets === "off" ? said : removeSecrets(said, secretPatterns);
                   return `"${text}"\n\nUse this note in channels too, when you ask me there? Others can see my reply.`;
                 },
               },
@@ -357,7 +391,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
       const tools: MemoryToolSet = {
         search: defineTool({
           description:
-            "Search the notes the people in this conversation can read. Use it before answering from memory, and before writing a note, to update an existing one instead.",
+            "Search the notes the people in this conversation can read. Use it before answering from memory, and before writing a note, to update an existing one instead. When a fact has changed, noLongerTrue is what the note said before: never answer with it as if it still held.",
           inputSchema: {
             type: "object",
             properties: {
@@ -379,7 +413,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                 .filter((h) => h.note.scope === "personal" && h.note.inChannels)
                 .map((h) => h.note.id);
               return {
-                notes: hits.map((h) => shown(h.note, room)),
+                notes: hits.map((h) => view(h.note, h.previous)),
                 ...(room.kind === "channel" && own.length > 0 ? { message: ownNotes(own) } : {}),
               };
             });
@@ -393,7 +427,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
             type: "object",
             properties: {
               title: { type: "string", description: "Short, specific, unique." },
-              body: { type: "string", description: "Markdown. The fact, and why." },
+              body: { type: "string", description: `Markdown. The fact, and why. ${dates}` },
               scope: scopeSchema(room, person),
               ...(person ? { inChannels: IN_CHANNELS_SCHEMA } : {}),
               sources: SOURCES_SCHEMA,
@@ -431,12 +465,15 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                   return {
                     written: false,
                     message: `Similar notes exist. Update one with ${tool("edit")}; if this is a different fact, write again with different: true.`,
-                    similar: result.duplicates.map((n) => shown(n, room)),
+                    similar: result.duplicates.map((n) => view(n)),
                   };
-                const note = shown(result.note, room);
-                const message = result.narrowedFrom
+                const note = view(result.note);
+                const where = result.narrowedFrom
                   ? `Saved as ${note.scope === "channel" ? "this channel's note" : note.scope}, not ${input.scope}: not everyone there could read where it came from.`
                   : usedWhere(result.note);
+                const message = [where, result.redacted && tookOut(result.redacted)]
+                  .filter(Boolean)
+                  .join(" ");
                 return { written: true, note, ...(message ? { message } : {}) };
               }),
             );
@@ -445,7 +482,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
 
         edit: defineTool({
           description:
-            'Correct a note you may change, for example one marked stale. change "fix" (default) corrects it in place; "fact" records that the fact itself changed and keeps the old note in history.',
+            'Correct a note you may change, for example one marked stale. change "fix" (default) corrects it in place; "fact" records that the fact itself changed: search then shows what the note said before, as no longer true. To take something out for good, use "fix".',
           inputSchema: {
             type: "object",
             properties: {
@@ -456,7 +493,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                   "The version of the note you read. If someone changed it since, the edit is refused: read it again.",
               },
               title: { type: "string" },
-              body: { type: "string", description: "The whole new text; it replaces the old one." },
+              body: { type: "string", description: `The whole new text; it replaces the old one. ${dates}` },
               sources: SOURCES_SCHEMA,
               change: { type: "string", enum: ["fix", "fact"] },
               ...(person ? { inChannels: IN_CHANNELS_SCHEMA } : {}),
@@ -485,9 +522,14 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                   (await memory.config.storage.versions(r.note.id)).find(
                     (v) => v.version === r.note.version - 1,
                   );
-                const message = usedWhere(r.note, input.inChannels === false ? undefined : before);
+                const message = [
+                  usedWhere(r.note, input.inChannels === false ? undefined : before),
+                  r.redacted && tookOut(r.redacted),
+                ]
+                  .filter(Boolean)
+                  .join(" ");
                 return {
-                  note: shown(r.note, room),
+                  note: view(r.note),
                   ...(message ? { message } : {}),
                   ...(r.superseded ? { replaced: r.superseded.id } : {}),
                 };
@@ -539,7 +581,7 @@ export function openMemoryProvider(options: OpenMemoryProviderOptions): MemoryPr
                 proposalId: p.proposal.id,
                 scope: p.proposal.targetScope,
                 proposedBy: p.proposal.proposedBy,
-                note: shown(p.note, room),
+                note: view(p.note),
               });
               return { toDecide: toDecide.map(row), mine: mine.map(row) };
             });

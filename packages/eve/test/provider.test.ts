@@ -653,3 +653,52 @@ describe("eve provider: tools", () => {
     expect(found.notes.map((n: { title: string }) => n.title)).toEqual(["Pricing page"]);
   });
 });
+
+describe("eve provider: dates and secrets", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: the schema is read as the model gets it
+  const bodyOf = (tool: any) => tool.inputSchema.properties.body.description as string;
+
+  it("tells the model today's date where it writes, in the team's time zone", async () => {
+    const at = { clock: () => new Date("2026-12-30T01:30:00.000Z") };
+    const utc = openMemoryProvider({ memory: smallMemory(at), people });
+    const ny = openMemoryProvider({ memory: smallMemory({ ...at, timezone: "America/New_York" }), people });
+    const tools = await toolsFor(ny, ana, slackDm());
+    expect(bodyOf(tools.write)).toContain("today is Tuesday, 2026-12-29 (America/New_York)");
+    expect(bodyOf(tools.edit)).toContain("2026-12-29");
+    expect(bodyOf((await toolsFor(utc, ana, slackDm())).write)).toContain("Wednesday, 2026-12-30 (UTC)");
+    const saved = await call(tools.write, { title: "Launch", body: "Launch is 2027-01-08." });
+    expect(saved.note).toMatchObject({ saved: "2026-12-29", checked: "2026-12-29" });
+  });
+
+  it("shows what a changed fact said before, apart from what holds now", async () => {
+    const { provider } = setup();
+    const tools = await toolsFor(provider, ana, slackDm());
+    const { note } = await call(tools.write, { title: "Office", body: "The office is in Reno." });
+    await call(
+      tools.edit,
+      { noteId: note.id, version: note.version, body: "The office is in Boise.", change: "fact" },
+      "call-2",
+    );
+    const { notes } = await call(tools.search, { query: "office" });
+    expect(notes).toHaveLength(1);
+    expect(notes[0].body).toBe("The office is in Boise.");
+    expect(notes[0].noLongerTrue).toMatchObject({ title: "Office", body: "The office is in Reno." });
+  });
+
+  it("answers a write that holds a key with a refusal the model can act on, without the key", async () => {
+    const key = `ghp_${"a1B2".repeat(9)}`;
+    const { provider } = setup();
+    const refused = await call((await toolsFor(provider, ana, slackDm())).write, { title: "CI", body: key });
+    expect(refused.refused).toBe("holds_secret");
+    expect(refused.message).toContain("GitHub token");
+    expect(refused.message).not.toContain(key);
+
+    const redacting = openMemoryProvider({ memory: smallMemory({ write: { secrets: "redact" } }), people });
+    const saved = await call((await toolsFor(redacting, ana, slackDm())).write, {
+      title: "CI",
+      body: `x ${key}`,
+    });
+    expect(saved.note.body).toBe("x [secret removed: GitHub token]");
+    expect(saved.message).toContain("Saved without what looked like a secret (GitHub token)");
+  });
+});
