@@ -1,6 +1,6 @@
 # @dholliday3/open-memory-eve
 
-[open-memory](https://github.com/dholliday3/open-memory) for [eve](https://www.npmjs.com/package/eve) agents: one mount file and one memory file give an agent team notes with sources, recalled only for the people allowed to read them. It works with eve 1.0.0 or later.
+[open-memory](https://github.com/dholliday3/open-memory) for [eve](https://www.npmjs.com/package/eve) agents: one mount file and one memory file give an agent team notes with sources, recalled only for the people allowed to read them. It works with eve 1.0.0 and later 1.x releases.
 
 ```sh
 pnpm add @dholliday3/open-memory-eve pg
@@ -25,7 +25,7 @@ import { notesMemory } from "@dholliday3/open-memory-eve/memory";
 export default notesMemory();
 ```
 
-That gives the agent tools to write and find notes, a skill that says when to use them, and the schedules that check notes against their sources. It creates its tables on first use, and `eve build` needs no env vars.
+That gives the agent tools to write and find notes, a skill that says when to use them, and a schedule that lints the notes. Add Quarry to the mount and a note is also marked stale when a document it cites changes. It creates its tables on first use, and `eve build` needs no env vars.
 
 - [Setup, step by step](https://github.com/dholliday3/open-memory/blob/main/docs/eve.md)
 - [Every option](https://github.com/dholliday3/open-memory/blob/main/docs/configuration.md)
